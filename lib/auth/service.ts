@@ -1,0 +1,175 @@
+import type { AuthCredentials, AuthProvider, AuthResult, StoredUser, User, UserSession } from "./types.ts";
+import { createSessionToken, hashPassword, verifyPassword, verifySessionToken } from "./crypto.ts";
+import { getUserStore, InMemoryUserStore } from "./store.ts";
+
+export const SESSION_COOKIE_NAME = "gocara_session";
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const GUEST_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD_LENGTH = 8;
+
+export function validateEmail(email?: string): { ok: boolean; reason?: string } {
+  if (!email || typeof email !== "string" || !email.trim()) {
+    return { ok: false, reason: "Email is required" };
+  }
+  if (!EMAIL_REGEX.test(email.trim())) {
+    return { ok: false, reason: "Please provide a valid email address" };
+  }
+  return { ok: true };
+}
+
+export function validatePassword(password?: string): { ok: boolean; reason?: string } {
+  if (!password || typeof password !== "string") {
+    return { ok: false, reason: "Password is required" };
+  }
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return { ok: false, reason: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long` };
+  }
+  return { ok: true };
+}
+
+export class AuthService implements AuthProvider {
+  readonly id = "gocara-credentials-provider";
+  private store: InMemoryUserStore;
+
+  constructor(store?: InMemoryUserStore) {
+    this.store = store ?? getUserStore();
+  }
+
+  async signIn(credentials: AuthCredentials): Promise<AuthResult> {
+    if (credentials.isGuest) {
+      return {
+        status: "unauthenticated",
+        reason: "Registered Gocara account required. Guest sessions are disabled.",
+      };
+    }
+
+    const emailValidation = validateEmail(credentials.email);
+    if (!emailValidation.ok) {
+      return { status: "unauthenticated", reason: emailValidation.reason! };
+    }
+    const email = credentials.email!;
+
+    if (!credentials.password) {
+      return { status: "unauthenticated", reason: "Password is required" };
+    }
+
+    const storedUser = await this.store.getUserByEmail(email);
+    if (!storedUser) {
+      return { status: "unauthenticated", reason: "Invalid email or password" };
+    }
+
+    const isMatch = await verifyPassword(credentials.password, storedUser.passwordHash);
+    if (!isMatch) {
+      return { status: "unauthenticated", reason: "Invalid email or password" };
+    }
+
+    const user = this.sanitizeUser(storedUser);
+    const session = this.buildSession(user, SESSION_TTL_MS);
+    const sessionToken = await createSessionToken(session);
+
+    return {
+      status: "authenticated",
+      user,
+      sessionToken,
+      expiresAt: session.expiresAt,
+    };
+  }
+
+  async signUp(credentials: AuthCredentials): Promise<AuthResult> {
+    const emailValidation = validateEmail(credentials.email);
+    if (!emailValidation.ok) {
+      return { status: "error", reason: emailValidation.reason! };
+    }
+    const email = credentials.email!;
+
+    const passwordValidation = validatePassword(credentials.password);
+    if (!passwordValidation.ok) {
+      return { status: "error", reason: passwordValidation.reason! };
+    }
+
+    const existingUser = await this.store.getUserByEmail(email);
+    if (existingUser) {
+      return { status: "error", reason: "Email is already registered" };
+    }
+
+    const passwordHash = await hashPassword(credentials.password!);
+    const id = `user-${typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID() : Math.random().toString(36).slice(2, 10)}`;
+    const name = credentials.name?.trim() || email.split("@")[0] || "Designer";
+
+    const storedUser: StoredUser = {
+      id,
+      email: email.trim().toLowerCase(),
+      name,
+      createdAt: new Date().toISOString(),
+      passwordHash,
+      isGuest: false,
+    };
+
+    await this.store.createUser(storedUser);
+
+    const user = this.sanitizeUser(storedUser);
+    const session = this.buildSession(user, SESSION_TTL_MS);
+    const sessionToken = await createSessionToken(session);
+
+    return {
+      status: "authenticated",
+      user,
+      sessionToken,
+      expiresAt: session.expiresAt,
+    };
+  }
+
+  async createGuestSession(): Promise<AuthResult> {
+    return {
+      status: "unauthenticated",
+      reason: "Guest sessions are disabled. Please sign in or create a Gocara account.",
+    };
+  }
+
+  async verifySession(sessionToken: string): Promise<UserSession | null> {
+    const session = await verifySessionToken(sessionToken);
+    if (!session || session.user.isGuest) return null;
+
+    // Verify registered account still exists
+    const user = await this.store.getUserById(session.user.id);
+    if (!user || user.isGuest) return null;
+
+    return session;
+  }
+
+  private sanitizeUser(storedUser: StoredUser): User {
+    return {
+      id: storedUser.id,
+      email: storedUser.email,
+      name: storedUser.name,
+      avatarUrl: storedUser.avatarUrl,
+      createdAt: storedUser.createdAt,
+      isGuest: storedUser.isGuest,
+    };
+  }
+
+  private buildSession(user: User, ttlMs: number): UserSession {
+    const now = Date.now();
+    const randomSuffix = typeof globalThis.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
+      : Math.random().toString(36).slice(2, 10);
+    return {
+      user,
+      sessionId: `sess-${randomSuffix}`,
+      issuedAt: now,
+      expiresAt: now + ttlMs,
+    };
+  }
+}
+
+// Global default instance
+let defaultAuthService: AuthService | null = null;
+
+export function getAuthService(): AuthService {
+  if (!defaultAuthService) {
+    defaultAuthService = new AuthService();
+  }
+  return defaultAuthService;
+}

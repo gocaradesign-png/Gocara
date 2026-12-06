@@ -1,0 +1,9 @@
+node_modules
+.next
+.git
+.gitignore
+.gocara-data
+tests
+*.log
+.env
+.env.local

@@ -1,0 +1,176 @@
+import type {
+  AuditCategory,
+  AuditEvidence,
+  AuditStatus,
+  EditableElement,
+  IssueSeverity,
+  ProjectType,
+  ProjectStatus,
+  ProjectTone,
+  UxScore,
+} from "../domain/index.ts";
+
+export interface UserRecord {
+  id: string;
+  email: string;
+  name: string;
+  passwordHash: string;
+  avatarUrl?: string;
+  createdAt: string;
+  isGuest?: boolean;
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  initial: string;
+  type: ProjectType;
+  status: ProjectStatus;
+  updated: string;
+  tone: ProjectTone;
+  description?: string;
+  ownerId?: string;
+  createdAt: string;
+  updatedAt: string;
+  tags?: string[];
+}
+
+export interface DesignInputRecord {
+  id: string;
+  projectId: string;
+  kind: "screenshot" | "website" | "figma";
+  status: "empty" | "ready" | "processing" | "unavailable" | "error";
+  createdAt: string;
+  updatedAt?: string;
+  source?: "uploaded-screenshot" | "website-capture" | "figma-capture";
+  file?: {
+    name: string;
+    mimeType: string;
+    sizeBytes?: number;
+  };
+  website?: { url: string };
+  figma?: { fileKey?: string; nodeId?: string; connectionState: "not-connected" | "connected" };
+  errorMessage?: string;
+}
+
+export interface AuditRecord {
+  id: string;
+  projectId: string;
+  inputIds: string[];
+  status: AuditStatus;
+  score?: UxScore;
+  issueIds: string[];
+  recommendationIds: string[];
+  provider?: string;
+  createdAt: string;
+  completedAt?: string;
+  errorMessage?: string;
+}
+
+export interface AuditIssueRecord {
+  id: string;
+  auditId: string;
+  category: AuditCategory;
+  severity: IssueSeverity;
+  title: string;
+  summary: string;
+  problem: string;
+  whyItMatters: string;
+  evidence?: AuditEvidence;
+  createdAt: string;
+}
+
+export interface VersionRecord {
+  id: string;
+  projectId: string;
+  label: string;
+  source: "input" | "improvement" | "manual";
+  createdAt: string;
+  createdBy?: string;
+  improvementId?: string;
+  designInputId?: string;
+  notes?: string;
+  score?: number;
+  issueCount?: number;
+  auditId?: string;
+  validationId?: string;
+  changes?: string[];
+  isCurrentVersion?: boolean;
+  scoreDelta?: number | null;
+}
+
+export interface EditorDocumentRecord {
+  id: string;
+  projectId: string;
+  versionId?: string;
+  width: number;
+  height: number;
+  backgroundColor: string;
+  elements: EditableElement[];
+  sourceDesignInputId?: string;
+  updatedAt: string;
+}
+
+export type BetaFeedbackType = "bug" | "ux-problem" | "feature-request" | "general";
+
+export type BetaFeedbackStatus = "recorded-locally";
+
+export interface BetaFeedbackRecord {
+  id: string;
+  type: BetaFeedbackType;
+  message: string;
+  tryingToDo?: string;
+  category?: string;
+  rating?: number;
+  projectId?: string;
+  userId?: string;
+  route: string;
+  workflowStep?: string;
+  appVersion: string;
+  createdAt: string;
+  status: BetaFeedbackStatus;
+}
+
+export type BetaUsageEventName =
+  | "project_created"
+  | "screenshot_audit_started"
+  | "website_audit_started"
+  | "figma_import_started"
+  | "audit_completed"
+  | "ai_fix_applied"
+  | "validation_completed"
+  | "export_completed"
+  | "feedback_submitted";
+
+export interface BetaUsageEventRecord {
+  id: string;
+  event: BetaUsageEventName;
+  projectId?: string;
+  createdAt: string;
+}
+
+export interface DatabaseSchema {
+  schemaVersion: number;
+  users: UserRecord[];
+  projects: ProjectRecord[];
+  designInputs: DesignInputRecord[];
+  audits: AuditRecord[];
+  issues: AuditIssueRecord[];
+  versions: VersionRecord[];
+  editorDocuments: EditorDocumentRecord[];
+  betaFeedbacks?: BetaFeedbackRecord[];
+  betaEvents?: BetaUsageEventRecord[];
+}
+
+export const INITIAL_DATABASE_SCHEMA: DatabaseSchema = {
+  schemaVersion: 1,
+  users: [],
+  projects: [],
+  designInputs: [],
+  audits: [],
+  issues: [],
+  versions: [],
+  editorDocuments: [],
+  betaFeedbacks: [],
+  betaEvents: [],
+};

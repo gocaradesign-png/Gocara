@@ -1,0 +1,12 @@
+{
+  "name": "Gocara Bridge",
+  "id": "gocara-bridge-plugin",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "networkAccess": {
+    "allowedDomains": ["*"],
+    "reasoning": "Synchronizes UX design improvements from local or remote Gocara workspace instances."
+  }
+}

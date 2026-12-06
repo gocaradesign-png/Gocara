@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Gocara Bridge</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    body {
+      background: #fbfcfb;
+      color: #1a221f;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      font-size: 13px;
+    }
+
+    header {
+      background: #ffffff;
+      border-bottom: 1px solid #e1e7e3;
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .logo-badge {
+      width: 28px;
+      height: 28px;
+      background: #236249;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 6px;
+    }
+
+    h1 {
+      font-size: 15px;
+      font-weight: 600;
+      color: #192721;
+    }
+
+    .subtitle {
+      font-size: 11px;
+      color: #61736b;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #236249;
+      box-shadow: 0 0 0 3px rgba(35, 98, 73, 0.15);
+    }
+
+    main {
+      flex: 1;
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: #ffffff;
+      border: 1px solid #e1e7e3;
+      border-radius: 8px;
+      padding: 16px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+    }
+
+    .form-group {
+      margin-bottom: 12px;
+    }
+
+    label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #4f6058;
+      margin-bottom: 6px;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #cbd5cf;
+      border-radius: 6px;
+      font-size: 14px;
+      color: #192721;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    input[type="text"]:focus {
+      border-color: #236249;
+      box-shadow: 0 0 0 3px rgba(35, 98, 73, 0.1);
+    }
+
+    .code-input {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      font-weight: 700;
+      font-size: 18px;
+      text-align: center;
+    }
+
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      border: none;
+      border-radius: 6px;
+      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .btn-primary {
+      width: 100%;
+      background: #236249;
+      color: #ffffff;
+      padding: 12px;
+      font-size: 13px;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: #1b4d3a;
+    }
+
+    .btn-primary:disabled {
+      background: #a0b6ab;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      background: #eef3f0;
+      color: #236249;
+      padding: 8px 12px;
+      font-size: 12px;
+    }
+
+    .btn-secondary:hover {
+      background: #e2ece6;
+    }
+
+    .advanced-toggle {
+      font-size: 11px;
+      color: #55685f;
+      background: none;
+      border: none;
+      padding: 0;
+      text-decoration: underline;
+      margin-top: 4px;
+      cursor: pointer;
+    }
+
+    .alert {
+      padding: 10px 14px;
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .alert-error {
+      background: #fdf2f2;
+      border: 1px solid #f8b4b4;
+      color: #9b1c1c;
+    }
+
+    .alert-success {
+      background: #f0fdf4;
+      border: 1px solid #bbf7d0;
+      color: #166534;
+    }
+
+    .diff-summary-card {
+      background: #edf6f2;
+      border: 1px solid #cce5da;
+      border-radius: 8px;
+      padding: 14px;
+    }
+
+    .diff-summary-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .diff-badge {
+      background: #236249;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 12px;
+    }
+
+    .diff-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 12px;
+      max-height: 240px;
+      overflow-y: auto;
+    }
+
+    .diff-item {
+      background: #ffffff;
+      border: 1px solid #e1e7e3;
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 12px;
+    }
+
+    .diff-item-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+    }
+
+    .node-tag {
+      font-family: monospace;
+      font-size: 11px;
+      color: #4b5e55;
+      background: #f2f5f3;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    .category-tag {
+      font-size: 10px;
+      text-transform: uppercase;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    .category-layout { background: #e0f2fe; color: #0369a1; }
+    .category-color { background: #fef3c7; color: #92400e; }
+    .category-typography { background: #f3e8ff; color: #7e22ce; }
+    .category-content { background: #dcfce7; color: #15803d; }
+    .category-geometry { background: #ffedd5; color: #c2410c; }
+
+    .diff-values {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+      font-size: 11px;
+      font-family: monospace;
+    }
+
+    .val-old {
+      color: #991b1b;
+      text-decoration: line-through;
+      background: #fee2e2;
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+
+    .val-arrow {
+      color: #718096;
+    }
+
+    .val-new {
+      color: #166534;
+      font-weight: 600;
+      background: #dcfce7;
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+
+    footer {
+      background: #ffffff;
+      border-top: 1px solid #e1e7e3;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo-badge">G</div>
+      <div>
+        <h1>Gocara Bridge</h1>
+        <div class="subtitle">Two-Way Mutation Pipeline</div>
+      </div>
+    </div>
+    <div class="status-dot" title="Ready to sync"></div>
+  </header>
+
+  <main>
+    <section class="card" id="connectionCard">
+      <div class="form-group">
+        <label for="syncCode">Sync Session Code</label>
+        <input type="text" id="syncCode" class="code-input" placeholder="ABC123" maxlength="6" autocomplete="off" spellcheck="false" autofocus>
+      </div>
+
+      <div id="advancedArea" style="display: none; margin-bottom: 12px;">
+        <div class="form-group">
+          <label for="serverUrl">Gocara Host URL</label>
+          <input type="text" id="serverUrl" value="http://localhost:3000">
+        </div>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+        <button type="button" class="advanced-toggle" id="toggleAdvanced">Server options</button>
+      </div>
+
+      <button type="button" class="btn-primary" id="btnFetch">
+        <span>Connect &amp; Fetch Improvements</span>
+      </button>
+
+      <div id="errorAlert" class="alert alert-error" style="display: none; margin-top: 12px;"></div>
+    </section>
+
+    <section id="previewSection" style="display: none;">
+      <div class="diff-summary-card">
+        <div class="diff-summary-header">
+          <strong>Pending Improvements</strong>
+          <span class="diff-badge" id="totalFixesBadge">0 Changes</span>
+        </div>
+        <p id="summaryText" style="font-size: 12px; color: #2e433a;"></p>
+
+        <div class="diff-list" id="diffList"></div>
+      </div>
+    </section>
+
+    <div id="successAlert" class="alert alert-success" style="display: none;"></div>
+  </main>
+
+  <footer id="actionFooter" style="display: none;">
+    <button type="button" class="btn-primary" id="btnApply">
+      <span>Review &amp; Accept (Apply to Canvas)</span>
+    </button>
+  </footer>
+
+  <script>
+    const syncCodeInput = document.getElementById("syncCode");
+    const serverUrlInput = document.getElementById("serverUrl");
+    const toggleAdvancedBtn = document.getElementById("toggleAdvanced");
+    const advancedArea = document.getElementById("advancedArea");
+    const btnFetch = document.getElementById("btnFetch");
+    const btnApply = document.getElementById("btnApply");
+    const errorAlert = document.getElementById("errorAlert");
+    const successAlert = document.getElementById("successAlert");
+    const previewSection = document.getElementById("previewSection");
+    const actionFooter = document.getElementById("actionFooter");
+    const diffList = document.getElementById("diffList");
+    const summaryText = document.getElementById("summaryText");
+    const totalFixesBadge = document.getElementById("totalFixesBadge");
+
+    let currentManifest = null;
+
+    toggleAdvancedBtn.addEventListener("click", () => {
+      advancedArea.style.display = advancedArea.style.display === "none" ? "block" : "none";
+    });
+
+    syncCodeInput.addEventListener("input", () => {
+      syncCodeInput.value = syncCodeInput.value.toUpperCase().replace(/[^23456789ABCDEFGHJKLMNPQRSTUVWXYZ]/g, "");
+    });
+
+    btnFetch.addEventListener("click", async () => {
+      const code = syncCodeInput.value.trim();
+      if (!code || code.length !== 6) {
+        showError("Please enter a valid 6-character sync code from Gocara.");
+        return;
+      }
+
+      hideError();
+      hideSuccess();
+      btnFetch.disabled = true;
+      btnFetch.innerText = "Connecting…";
+
+      try {
+        const host = serverUrlInput.value.trim().replace(/\/+$/, "");
+        const res = await fetch(`${host}/api/figma/sync-payload?code=${encodeURIComponent(code)}`);
+        const data = await res.json();
+
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Failed to retrieve sync session.");
+        }
+
+        currentManifest = data.manifest;
+        renderDiffPreview(currentManifest);
+      } catch (err) {
+        showError(err.message || "Failed to connect to Gocara.");
+      } finally {
+        btnFetch.disabled = false;
+        btnFetch.innerText = "Connect & Fetch Improvements";
+      }
+    });
+
+    function renderDiffPreview(manifest) {
+      if (!manifest || !manifest.mutations) {
+        showError("Received empty mutation payload.");
+        return;
+      }
+
+      previewSection.style.display = "block";
+      actionFooter.style.display = "flex";
+      diffList.innerHTML = "";
+
+      const summary = manifest.summary || {};
+      const parts = [];
+      if (summary.layoutFixes) parts.push(`${summary.layoutFixes} layout`);
+      if (summary.colorFixes) parts.push(`${summary.colorFixes} color`);
+      if (summary.typographyFixes) parts.push(`${summary.typographyFixes} typography`);
+      if (summary.contentFixes) parts.push(`${summary.contentFixes} content`);
+      if (summary.geometryFixes) parts.push(`${summary.geometryFixes} geometry`);
+
+      totalFixesBadge.innerText = `${manifest.totalMutations} Changes`;
+      summaryText.innerText = parts.length ? parts.join(", ") + " adjustments ready for review." : "No mutations found.";
+
+      manifest.mutations.forEach((mut) => {
+        const item = document.createElement("div");
+        item.className = "diff-item";
+
+        const header = document.createElement("div");
+        header.className = "diff-item-header";
+
+        const nodeTag = document.createElement("span");
+        nodeTag.className = "node-tag";
+        nodeTag.innerText = `Node #${mut.nodeId}`;
+
+        const catTag = document.createElement("span");
+        catTag.className = `category-tag category-${mut.category || "layout"}`;
+        catTag.innerText = mut.category || "change";
+
+        header.appendChild(nodeTag);
+        header.appendChild(catTag);
+
+        const desc = document.createElement("div");
+        desc.style.fontWeight = "500";
+        desc.innerText = mut.description;
+
+        const valRow = document.createElement("div");
+        valRow.className = "diff-values";
+        valRow.innerHTML = `<span class="val-old">${escapeHtml(String(mut.oldValue ?? "none"))}</span> <span class="val-arrow">➔</span> <span class="val-new">${escapeHtml(String(mut.newValue))}</span>`;
+
+        item.appendChild(header);
+        item.appendChild(desc);
+        item.appendChild(valRow);
+        diffList.appendChild(item);
+      });
+    }
+
+    btnApply.addEventListener("click", () => {
+      if (!currentManifest || !currentManifest.mutations) return;
+      btnApply.disabled = true;
+      btnApply.innerText = "Applying to Figma Canvas…";
+
+      parent.postMessage({
+        pluginMessage: {
+          type: "apply-mutations",
+          mutations: currentManifest.mutations,
+        }
+      }, "*");
+    });
+
+    window.onmessage = (event) => {
+      const msg = event.data.pluginMessage;
+      if (!msg) return;
+
+      if (msg.type === "apply-complete") {
+        btnApply.disabled = false;
+        btnApply.innerText = "Review & Accept (Apply to Canvas)";
+
+        if (msg.appliedCount > 0) {
+          showSuccess(`Successfully applied ${msg.appliedCount} improvements to canvas! Changes can be undone anytime with standard Undo (Ctrl/Cmd+Z).`);
+        } else {
+          showError(`Canvas update skipped: No matching Figma nodes found (${msg.errors ? msg.errors.join("; ") : "check node IDs"}).`);
+        }
+      }
+    };
+
+    function showError(msg) {
+      errorAlert.innerText = msg;
+      errorAlert.style.display = "block";
+    }
+
+    function hideError() {
+      errorAlert.style.display = "none";
+    }
+
+    function showSuccess(msg) {
+      successAlert.innerText = msg;
+      successAlert.style.display = "block";
+    }
+
+    function hideSuccess() {
+      successAlert.style.display = "none";
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement("div");
+      div.innerText = str;
+      return div.innerHTML;
+    }
+  </script>
+</body>
+</html>
