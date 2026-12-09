@@ -121,6 +121,66 @@ export class AuthService implements AuthProvider {
     };
   }
 
+  /**
+   * Sign in or register a user backed by a server-verified external OAuth identity (e.g. Google).
+   */
+  async signInWithVerifiedOAuth(profile: {
+    email: string;
+    name?: string;
+    avatarUrl?: string;
+    provider: "google";
+  }): Promise<AuthResult> {
+    const emailValidation = validateEmail(profile.email);
+    if (!emailValidation.ok) {
+      return { status: "error", reason: emailValidation.reason! };
+    }
+
+    const normalizedEmail = profile.email.trim().toLowerCase();
+    let storedUser = await this.store.getUserByEmail(normalizedEmail);
+
+    if (storedUser) {
+      if (storedUser.isGuest) {
+        return {
+          status: "unauthenticated",
+          reason: "Guest sessions cannot sign in with OAuth.",
+        };
+      }
+    } else {
+      // Generate an unguessable random credential hash so OAuth-created accounts cannot log in via password guessing
+      const randomBytes = new Uint8Array(32);
+      if (typeof globalThis.crypto?.getRandomValues === "function") {
+        globalThis.crypto.getRandomValues(randomBytes);
+      }
+      const randomSecret = Array.from(randomBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      const passwordHash = await hashPassword(randomSecret);
+      const id = `user-${typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID() : Math.random().toString(36).slice(2, 10)}`;
+      const name = profile.name?.trim() || normalizedEmail.split("@")[0] || "Designer";
+
+      const newUser: StoredUser = {
+        id,
+        email: normalizedEmail,
+        name,
+        ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+        createdAt: new Date().toISOString(),
+        passwordHash,
+        isGuest: false,
+      };
+
+      storedUser = await this.store.createUser(newUser);
+    }
+
+    const user = this.sanitizeUser(storedUser);
+    const session = this.buildSession(user, SESSION_TTL_MS);
+    const sessionToken = await createSessionToken(session);
+
+    return {
+      status: "authenticated",
+      user,
+      sessionToken,
+      expiresAt: session.expiresAt,
+    };
+  }
+
   async createGuestSession(): Promise<AuthResult> {
     return {
       status: "unauthenticated",

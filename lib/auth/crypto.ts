@@ -57,7 +57,15 @@ function hexToBytes(hex: string): Uint8Array {
   return bytes;
 }
 
-function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+export function getSessionSecret(): string {
+  return (
+    process.env.AUTH_SECRET?.trim() ||
+    process.env.SESSION_SECRET?.trim() ||
+    DEFAULT_SECRET
+  );
+}
+
+export function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.byteLength !== b.byteLength) return false;
   let diff = 0;
   for (let i = 0; i < a.byteLength; i++) {
@@ -160,25 +168,16 @@ async function getHmacKey(secret: string): Promise<CryptoKey> {
 }
 
 /**
- * Create a cryptographically signed, stateless session token using HMAC-SHA256.
- * Format: <header>.<payload>.<signature> (base64url encoded)
+ * Sign an arbitrary JSON-serializable payload with HMAC-SHA256 (<header>.<payload>.<sig>).
  */
-export async function createSessionToken(
-  session: UserSession,
-  secret: string = process.env.AUTH_SECRET || DEFAULT_SECRET,
+export async function signHmacPayload(
+  payload: Record<string, unknown>,
+  secret: string = getSessionSecret(),
 ): Promise<string> {
   const crypto = getCrypto();
   const encoder = new TextEncoder();
 
   const header = { alg: "HS256", typ: "JWT" };
-  const payload = {
-    sub: session.user.id,
-    user: session.user,
-    sessionId: session.sessionId,
-    iat: session.issuedAt,
-    exp: session.expiresAt,
-  };
-
   const headerB64 = base64UrlEncode(encoder.encode(JSON.stringify(header)));
   const payloadB64 = base64UrlEncode(encoder.encode(JSON.stringify(payload)));
   const signingInput = `${headerB64}.${payloadB64}`;
@@ -191,13 +190,12 @@ export async function createSessionToken(
 }
 
 /**
- * Verify a stateless session token, validate signature and expiration, and return the UserSession.
- * Returns null if the token is invalid, tampered, or expired.
+ * Verify an HMAC-SHA256 signed payload and return its parsed object if valid and unexpired.
  */
-export async function verifySessionToken(
+export async function verifyHmacPayload(
   token: string,
-  secret: string = process.env.AUTH_SECRET || DEFAULT_SECRET,
-): Promise<UserSession | null> {
+  secret: string = getSessionSecret(),
+): Promise<Record<string, unknown> | null> {
   if (!token || typeof token !== "string") return null;
 
   const parts = token.split(".");
@@ -225,24 +223,61 @@ export async function verifySessionToken(
     if (!isValid) return null;
 
     const payloadJson = decoder.decode(base64UrlDecode(payloadB64));
-    const payload = JSON.parse(payloadJson);
+    const payload = JSON.parse(payloadJson) as unknown;
 
-    if (!payload || typeof payload !== "object") return null;
-    if (typeof payload.exp !== "number" || payload.exp < Date.now()) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+    const record = payload as Record<string, unknown>;
+    if (typeof record.exp !== "number" || record.exp < Date.now()) {
       return null; // Expired
     }
 
-    if (!payload.user || !payload.user.id || !payload.sessionId) {
-      return null;
-    }
-
-    return {
-      user: payload.user,
-      sessionId: payload.sessionId,
-      issuedAt: payload.iat ?? Date.now(),
-      expiresAt: payload.exp,
-    };
+    return record;
   } catch {
     return null;
   }
+}
+
+/**
+ * Create a cryptographically signed, stateless session token using HMAC-SHA256.
+ * Format: <header>.<payload>.<signature> (base64url encoded)
+ */
+export async function createSessionToken(
+  session: UserSession,
+  secret: string = getSessionSecret(),
+): Promise<string> {
+  return signHmacPayload(
+    {
+      sub: session.user.id,
+      user: session.user,
+      sessionId: session.sessionId,
+      iat: session.issuedAt,
+      exp: session.expiresAt,
+    },
+    secret,
+  );
+}
+
+/**
+ * Verify a stateless session token, validate signature and expiration, and return the UserSession.
+ * Returns null if the token is invalid, tampered, or expired.
+ */
+export async function verifySessionToken(
+  token: string,
+  secret: string = getSessionSecret(),
+): Promise<UserSession | null> {
+  const payload = await verifyHmacPayload(token, secret);
+  if (!payload) return null;
+
+  const user = payload.user as UserSession["user"] | undefined;
+  const sessionId = payload.sessionId;
+  if (!user || typeof user !== "object" || !user.id || typeof sessionId !== "string") {
+    return null;
+  }
+
+  return {
+    user,
+    sessionId,
+    issuedAt: typeof payload.iat === "number" ? payload.iat : Date.now(),
+    expiresAt: payload.exp as number,
+  };
 }

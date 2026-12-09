@@ -1,8 +1,21 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/lib/auth/client";
+
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  google_not_configured:
+    "Google sign-in is not configured yet. Please configure Google OAuth credentials or sign in with email.",
+  google_cancelled: "Google sign-in was cancelled. Choose an account or sign in with email.",
+  google_state_invalid:
+    "Google sign-in verification expired or was invalid. Please try again.",
+  google_email_unverified:
+    "Your Google account email is not verified. Please use a verified Google account.",
+  google_auth_failed: "Unable to complete Google sign-in right now. Please try again.",
+};
+
+const emptySubscribe = () => () => {};
 import { GocaraLogo } from "@/components/brand/gocara-logo";
 import {
   GoogleIcon,
@@ -37,7 +50,18 @@ export function AuthCard({
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [oauthErrorDismissed, setOauthErrorDismissed] = useState(false);
   const [socialLoading, setSocialLoading] = useState<string | null>(null);
+
+  const oauthQueryError = useSyncExternalStore(
+    emptySubscribe,
+    () => {
+      const oauthError = new URLSearchParams(window.location.search).get("error");
+      return oauthError ? (OAUTH_ERROR_MESSAGES[oauthError] ?? null) : null;
+    },
+    () => null,
+  );
+  const displayedError = error ?? (oauthErrorDismissed ? null : oauthQueryError);
 
   // Client-side validation state
   const [touched, setTouched] = useState({
@@ -63,6 +87,7 @@ export function AuthCard({
   async function handleEmailAuth(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setOauthErrorDismissed(true);
 
     setTouched({ email: true, password: true, name: true });
 
@@ -106,8 +131,22 @@ export function AuthCard({
     }
   }
 
-  async function handleSocialLogin(provider: "Google" | "Figma" | "GitHub" | "Apple" | "X") {
+  function handleGoogleSignIn() {
     setError(null);
+    setOauthErrorDismissed(true);
+    setSocialLoading("Google");
+    const targetRedirect =
+      redirectTo && redirectTo.startsWith("/") && !redirectTo.startsWith("//")
+        ? redirectTo
+        : "/home";
+    const oauthUrl = new URL("/api/auth/google", window.location.origin);
+    oauthUrl.searchParams.set("redirect", targetRedirect);
+    window.location.assign(oauthUrl.toString());
+  }
+
+  async function handleSocialLogin(provider: "Figma" | "GitHub" | "Apple" | "X") {
+    setError(null);
+    setOauthErrorDismissed(true);
     setSocialLoading(provider);
 
     try {
@@ -258,7 +297,7 @@ export function AuthCard({
         <button
           type="button"
           disabled={loading || socialLoading !== null}
-          onClick={() => handleSocialLogin("Google")}
+          onClick={handleGoogleSignIn}
           style={{
             width: "100%",
             height: "46px",
@@ -401,7 +440,7 @@ export function AuthCard({
       </div>
 
       {/* Error Alert Box */}
-      {error && (
+      {displayedError && (
         <div
           role="alert"
           style={{
@@ -415,7 +454,7 @@ export function AuthCard({
             lineHeight: 1.4,
           }}
         >
-          {error}
+          {displayedError}
         </div>
       )}
 
