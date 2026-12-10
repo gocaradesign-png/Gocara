@@ -121,7 +121,24 @@ export async function downloadFigmaImage(options: {
       throw new FigmaProviderError("not_found", "The rendered Figma image is no longer available.");
     }
     if (response.status === 429) {
-      throw new FigmaProviderError("rate_limited", "The Figma API rate limit was reached.");
+      const retryAfter = response.headers.get("retry-after")?.trim() || undefined;
+      const figmaPlanTier = response.headers.get("x-figma-plan-tier")?.trim() || undefined;
+      const figmaRateLimitType = response.headers.get("x-figma-rate-limit-type")?.trim() || undefined;
+      const contentType = response.headers.get("content-type")?.trim() || undefined;
+      const diagnostics = {
+        layer: "figma-asset-download" as const,
+        host: options.url.origin,
+        // Log pathname only; never log signed S3 query parameters
+        path: options.url.pathname,
+        status: response.status,
+        ...(retryAfter ? { retryAfter } : {}),
+        ...(figmaPlanTier ? { figmaPlanTier } : {}),
+        ...(figmaRateLimitType ? { figmaRateLimitType } : {}),
+        ...(contentType ? { contentType } : {}),
+        errorType: "asset_download_429",
+      };
+      console.warn("[figma-import] Rendered Figma asset download returned HTTP 429.", diagnostics);
+      throw new FigmaProviderError("rate_limited", "The Figma API rate limit was reached.", diagnostics);
     }
     if (!response.ok) {
       throw new FigmaProviderError(

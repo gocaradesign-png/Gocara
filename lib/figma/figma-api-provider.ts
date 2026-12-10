@@ -234,7 +234,52 @@ export class FigmaApiProvider implements FigmaProvider {
         throw new FigmaProviderError("not_found", "The Figma file or node could not be found.");
       }
       if (response.status === 429) {
-        throw new FigmaProviderError("rate_limited", "The Figma API rate limit was reached.");
+        const retryAfter = response.headers.get("retry-after")?.trim() || undefined;
+        const figmaPlanTier = response.headers.get("x-figma-plan-tier")?.trim() || undefined;
+        const figmaRateLimitType = response.headers.get("x-figma-rate-limit-type")?.trim() || undefined;
+        const figmaUpgradeLink = response.headers.get("x-figma-upgrade-link")?.trim() || undefined;
+        const contentType = response.headers.get("content-type")?.trim() || undefined;
+
+        const rawText = await response.text().catch(() => "");
+        let parsedErr: string | undefined;
+        let errorType = "http_429";
+        try {
+          const parsed = JSON.parse(rawText) as { err?: unknown; error?: unknown; message?: unknown } | null;
+          if (parsed && typeof parsed === "object") {
+            errorType = "figma_json_429";
+            const candidate = parsed.err ?? parsed.error ?? parsed.message;
+            if (typeof candidate === "string" && candidate.trim()) {
+              parsedErr = candidate.trim();
+            }
+          }
+        } catch {
+          if (rawText.trim()) {
+            errorType = contentType?.includes("text/html") ? "edge_or_html_429" : "text_429";
+          }
+        }
+
+        const rawSnippet = (parsedErr ?? rawText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()).slice(0, 180);
+        const safeBodySnippet =
+          rawSnippet && !/figd_|bearer\s+|x-figma-token|token=/i.test(rawSnippet)
+            ? rawSnippet
+            : undefined;
+
+        const diagnostics = {
+          layer: "figma-rest-api" as const,
+          host: url.origin,
+          path: url.pathname,
+          status: response.status,
+          ...(retryAfter ? { retryAfter } : {}),
+          ...(figmaPlanTier ? { figmaPlanTier } : {}),
+          ...(figmaRateLimitType ? { figmaRateLimitType } : {}),
+          ...(figmaUpgradeLink ? { figmaUpgradeLink } : {}),
+          ...(contentType ? { contentType } : {}),
+          errorType,
+          ...(safeBodySnippet ? { safeBodySnippet } : {}),
+        };
+
+        console.warn("[figma-import] Upstream Figma REST API returned HTTP 429.", diagnostics);
+        throw new FigmaProviderError("rate_limited", "The Figma API rate limit was reached.", diagnostics);
       }
       if (!response.ok) {
         const errorBody = (await response.json().catch(() => null)) as { err?: unknown } | null;

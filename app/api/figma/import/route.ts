@@ -9,11 +9,21 @@ const MAX_IMPORT_REQUEST_BYTES = 4 * 1024;
 
 class InvalidImportRequestError extends Error {}
 
-function figmaErrorResponse(error: string, status: number) {
-  return NextResponse.json({ error }, {
-    status,
-    headers: { "Cache-Control": "no-store" },
-  });
+function figmaErrorResponse(
+  error: string,
+  status: number,
+  extra?: { headers?: Record<string, string>; diagnostics?: unknown },
+) {
+  return NextResponse.json(
+    {
+      error,
+      ...(extra?.diagnostics ? { diagnostics: extra.diagnostics } : {}),
+    },
+    {
+      status,
+      headers: { "Cache-Control": "no-store", ...(extra?.headers ?? {}) },
+    },
+  );
 }
 
 async function readImportRequest(request: Request): Promise<unknown> {
@@ -74,7 +84,26 @@ function providerErrorResponse(error: FigmaProviderError) {
     return figmaErrorResponse("Figma could not produce an image for this design.", 404);
   }
   if (error.code === "rate_limited") {
-    return figmaErrorResponse("The Figma API rate limit was reached. Try again later.", 429);
+    const d = error.diagnostics;
+    const parts: string[] = [];
+    if (d?.path) parts.push(`endpoint ${d.path}`);
+    if (d?.retryAfter) parts.push(`Retry-After ${d.retryAfter}s`);
+    if (d?.figmaRateLimitType) parts.push(`type=${d.figmaRateLimitType}`);
+    if (d?.figmaPlanTier) parts.push(`plan=${d.figmaPlanTier}`);
+    if (d?.safeBodySnippet) parts.push(d.safeBodySnippet);
+
+    const detailSuffix = parts.length ? ` (${parts.join("; ")})` : "";
+    const safeRetryAfter =
+      d?.retryAfter && /^[A-Za-z0-9 ,:-]{1,64}$/.test(d.retryAfter) ? d.retryAfter : undefined;
+    const headers: Record<string, string> | undefined = safeRetryAfter
+      ? { "Retry-After": safeRetryAfter }
+      : undefined;
+
+    return figmaErrorResponse(
+      `The Figma API rate limit was reached${detailSuffix}. Try again later.`,
+      429,
+      { headers, diagnostics: d },
+    );
   }
   if (error.code === "timeout") {
     return figmaErrorResponse("The Figma API request timed out. Try again later.", 504);

@@ -17,8 +17,26 @@ export type FigmaProviderErrorCode =
   | "unsupported"
   | "failed";
 
+export interface FigmaRateLimitDiagnostics {
+  layer: "figma-rest-api" | "figma-asset-download";
+  host: string;
+  path: string;
+  status: number;
+  retryAfter?: string;
+  figmaPlanTier?: string;
+  figmaRateLimitType?: string;
+  figmaUpgradeLink?: string;
+  contentType?: string;
+  errorType?: string;
+  safeBodySnippet?: string;
+}
+
 export class FigmaProviderError extends Error {
-  constructor(readonly code: FigmaProviderErrorCode, message?: string) {
+  constructor(
+    readonly code: FigmaProviderErrorCode,
+    message?: string,
+    readonly diagnostics?: FigmaRateLimitDiagnostics,
+  ) {
     super(message ?? "The Figma request failed.");
     this.name = "FigmaProviderError";
   }
