@@ -1,5 +1,12 @@
 import { NextResponse } from "next/server";
 import { getProjectService } from "@/lib/projects/service";
+import {
+  getWorkspaceProjectsCookieOptions,
+  isProjectAccessibleToUser,
+  readWorkspaceProjectsFromCookieHeader,
+  serializeWorkspaceProjectsCookie,
+  upsertProjectInCookieList,
+} from "@/lib/projects/workspace-cookie";
 import { getSession } from "@/lib/auth/server";
 import { getBetaService } from "@/lib/beta/service";
 
@@ -13,6 +20,16 @@ export async function GET(request: Request): Promise<NextResponse> {
 
     const session = await getSession();
     const service = getProjectService();
+
+    const cookieProjects = await readWorkspaceProjectsFromCookieHeader(
+      request.headers.get("cookie"),
+    );
+    for (const cookieProject of cookieProjects) {
+      if (isProjectAccessibleToUser(cookieProject, session?.user.id)) {
+        await service.ensureProjectExists(cookieProject);
+      }
+    }
+
     const projects = await service.listProjects({
       ownerId: session?.user.id,
       search,
@@ -64,7 +81,21 @@ export async function POST(request: Request): Promise<NextResponse> {
       // Non-blocking local metric logging
     }
 
-    return NextResponse.json({ project }, { status: 201, headers: { "Cache-Control": "no-store" } });
+    const existingCookieProjects = await readWorkspaceProjectsFromCookieHeader(
+      request.headers.get("cookie"),
+    );
+    const updatedCookieProjects = upsertProjectInCookieList(existingCookieProjects, project);
+    const signedCookieValue = await serializeWorkspaceProjectsCookie(updatedCookieProjects);
+
+    const response = NextResponse.json(
+      { project },
+      { status: 201, headers: { "Cache-Control": "no-store" } },
+    );
+    response.cookies.set({
+      ...getWorkspaceProjectsCookieOptions(),
+      value: signedCookieValue,
+    });
+    return response;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to create project";
     return NextResponse.json({ error: message }, { status: 500 });

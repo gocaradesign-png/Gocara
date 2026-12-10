@@ -180,6 +180,70 @@ export class ProjectService {
     return created;
   }
 
+  /**
+   * Ensure a verified project record (for example rehydrated across serverless workers)
+   * exists in this instance's database along with a baseline editor document.
+   */
+  async ensureProjectExists(project: Project): Promise<ProjectRecord> {
+    await this.db.init();
+    const existing = await this.db.projects.findById(project.id);
+    if (existing) {
+      return existing;
+    }
+
+    const now = new Date().toISOString();
+    const record: ProjectRecord = {
+      id: project.id,
+      name: project.name.trim() || "Untitled project",
+      initial: project.initial || project.name.trim()[0]?.toUpperCase() || "P",
+      type: project.type,
+      status: project.status || "Draft",
+      updated: project.updated || "Created just now",
+      tone: project.tone || "mint",
+      description: project.description || "A dedicated Gocara workspace for this experience.",
+      ownerId: project.ownerId,
+      createdAt: project.createdAt || now,
+      updatedAt: project.updatedAt || now,
+      tags: project.tags || [],
+    };
+
+    let created: ProjectRecord;
+    try {
+      created = await this.db.projects.create(record);
+    } catch {
+      const raced = await this.db.projects.findById(project.id);
+      if (raced) return raced;
+      throw new Error(`Failed to persist project '${project.id}'`);
+    }
+    const existingDoc = await this.db.versions.findEditorDocumentByProjectId(project.id);
+    if (!existingDoc) {
+      await this.db.versions.saveEditorDocument({
+        id: `doc-${project.id}`,
+        projectId: project.id,
+        width: 800,
+        height: 600,
+        backgroundColor: "#ffffff",
+        elements: [
+          {
+            id: `heading-${project.id}`,
+            type: "text",
+            text: record.name,
+            x: 40,
+            y: 40,
+            width: 320,
+            height: 48,
+            fontSize: 32,
+            fontWeight: 700,
+            color: "#1f2d28",
+          },
+        ],
+        updatedAt: record.updatedAt,
+      });
+    }
+
+    return created;
+  }
+
   async updateProject(projectId: string, updates: Partial<ProjectRecord>): Promise<Project | null> {
     await this.db.init();
     return await this.db.projects.update(projectId, updates);

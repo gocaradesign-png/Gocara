@@ -79,6 +79,31 @@ export class InMemoryUserStore {
     return stored;
   }
 
+  /**
+   * Cache a stateless HMAC-verified user inside the current worker instance when a
+   * separate serverless function created the user and issued their session cookie.
+   */
+  hydrateVerifiedUser(user: User): StoredUser {
+    const normalizedEmail = user.email.trim().toLowerCase();
+    const existing = this.usersById.get(user.id) ?? this.usersByEmail.get(normalizedEmail);
+    if (existing) {
+      return existing;
+    }
+
+    const hydrated: StoredUser = {
+      id: user.id,
+      email: normalizedEmail,
+      name: user.name,
+      ...(user.avatarUrl ? { avatarUrl: user.avatarUrl } : {}),
+      createdAt: user.createdAt,
+      passwordHash: "",
+      isGuest: Boolean(user.isGuest),
+    };
+    this.usersByEmail.set(normalizedEmail, hydrated);
+    this.usersById.set(hydrated.id, hydrated);
+    return hydrated;
+  }
+
   createGuestUser(): User {
     const randomSuffix = typeof globalThis.crypto?.randomUUID === "function"
       ? globalThis.crypto.randomUUID().slice(0, 8)

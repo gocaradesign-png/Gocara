@@ -77,6 +77,7 @@ export async function GET(request: NextRequest) {
       name: identity.name,
       avatarUrl: identity.avatarUrl,
       provider: "google",
+      providerAccountId: identity.sub,
     });
 
     if (

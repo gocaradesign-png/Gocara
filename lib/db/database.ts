@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { JsonFileStorageAdapter } from "./adapters/json-file-adapter.ts";
 import { MemoryStorageAdapter } from "./adapters/memory-adapter.ts";
@@ -68,12 +69,21 @@ export interface GetDatabaseOptions {
   forceNew?: boolean;
 }
 
+function resolveDefaultDataDir(): string {
+  const configured = process.env.GOCARA_DATA_DIR?.trim();
+  if (configured) return configured;
+  if (process.env.VERCEL === "1") {
+    return path.join(os.tmpdir(), ".gocara-data");
+  }
+  return ".gocara-data";
+}
+
 export function getDatabase(options?: GetDatabaseOptions): GocaraDatabase {
   if (options?.forceNew) {
     const adapter = options.memory
       ? new MemoryStorageAdapter(seedDemoData(INITIAL_DATABASE_SCHEMA))
       : new JsonFileStorageAdapter(
-        options.filePath || path.join(process.env.GOCARA_DATA_DIR || ".gocara-data", "gocara.json"),
+        options.filePath || path.join(resolveDefaultDataDir(), "gocara.json"),
         seedDemoData(INITIAL_DATABASE_SCHEMA),
       );
     return new GocaraDatabase(adapter);
@@ -81,7 +91,7 @@ export function getDatabase(options?: GetDatabaseOptions): GocaraDatabase {
 
   if (!globalThis.__gocaraDatabase) {
     const useMemory = options?.memory || process.env.GOCARA_DB_MEMORY === "true";
-    const dataDir = process.env.GOCARA_DATA_DIR || ".gocara-data";
+    const dataDir = resolveDefaultDataDir();
     const filePath = options?.filePath || path.join(dataDir, "gocara.json");
 
     const adapter = useMemory

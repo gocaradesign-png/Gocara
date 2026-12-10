@@ -1,14 +1,54 @@
 import { NextResponse } from "next/server";
 import { getProjectService } from "@/lib/projects/service";
+import {
+  findAccessibleCookieProject,
+  getWorkspaceProjectsCookieOptions,
+  isProjectAccessibleToUser,
+  readWorkspaceProjectsFromCookieHeader,
+  removeProjectFromCookieList,
+  serializeWorkspaceProjectsCookie,
+  upsertProjectInCookieList,
+} from "@/lib/projects/workspace-cookie";
+import { getSession } from "@/lib/auth/server";
+
+async function resolveProjectWithCookieFallback(
+  request: Request,
+  projectId: string,
+  viewerUserId?: string,
+) {
+  const service = getProjectService();
+  let result = await service.getProject(projectId);
+  const cookieProjects = await readWorkspaceProjectsFromCookieHeader(
+    request.headers.get("cookie"),
+  );
+
+  if (!result) {
+    const cookieProject = findAccessibleCookieProject(cookieProjects, projectId, viewerUserId);
+    if (cookieProject) {
+      await service.ensureProjectExists(cookieProject);
+      result = await service.getProject(projectId);
+    }
+  }
+
+  if (result && !isProjectAccessibleToUser(result.project, viewerUserId)) {
+    return { service, result: null, cookieProjects };
+  }
+
+  return { service, result, cookieProjects };
+}
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ projectId: string }> },
 ): Promise<NextResponse> {
   try {
     const { projectId } = await params;
-    const service = getProjectService();
-    const result = await service.getProject(projectId);
+    const session = await getSession();
+    const { result } = await resolveProjectWithCookieFallback(
+      request,
+      projectId,
+      session?.user.id,
+    );
 
     if (!result) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
@@ -36,14 +76,34 @@ export async function PATCH(
       return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });
     }
 
-    const service = getProjectService();
-    const updated = await service.updateProject(projectId, body);
+    const session = await getSession();
+    const { service, result, cookieProjects } = await resolveProjectWithCookieFallback(
+      request,
+      projectId,
+      session?.user.id,
+    );
 
+    if (!result) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    const updated = await service.updateProject(projectId, body);
     if (!updated) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ project: updated }, { headers: { "Cache-Control": "no-store" } });
+    const signedCookieValue = await serializeWorkspaceProjectsCookie(
+      upsertProjectInCookieList(cookieProjects, updated),
+    );
+    const response = NextResponse.json(
+      { project: updated },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+    response.cookies.set({
+      ...getWorkspaceProjectsCookieOptions(),
+      value: signedCookieValue,
+    });
+    return response;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to update project";
     return NextResponse.json({ error: message }, { status: 500 });
@@ -59,14 +119,36 @@ export async function DELETE(
     const { searchParams } = new URL(request.url);
     const archiveOnly = searchParams.get("archive") === "true";
 
-    const service = getProjectService();
-    const success = await service.deleteProject(projectId, archiveOnly);
+    const session = await getSession();
+    const { service, result, cookieProjects } = await resolveProjectWithCookieFallback(
+      request,
+      projectId,
+      session?.user.id,
+    );
 
+    if (!result) {
+      return NextResponse.json({ error: "Project not found or could not be deleted" }, { status: 404 });
+    }
+
+    const success = await service.deleteProject(projectId, archiveOnly);
     if (!success) {
       return NextResponse.json({ error: "Project not found or could not be deleted" }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true }, { headers: { "Cache-Control": "no-store" } });
+    const nextCookieProjects = archiveOnly
+      ? upsertProjectInCookieList(cookieProjects, { ...result.project, status: "Archived" })
+      : removeProjectFromCookieList(cookieProjects, projectId);
+    const signedCookieValue = await serializeWorkspaceProjectsCookie(nextCookieProjects);
+
+    const response = NextResponse.json(
+      { success: true },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+    response.cookies.set({
+      ...getWorkspaceProjectsCookieOptions(),
+      value: signedCookieValue,
+    });
+    return response;
   } catch {
     return NextResponse.json({ error: "Failed to delete project" }, { status: 500 });
   }

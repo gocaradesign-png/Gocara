@@ -129,6 +129,7 @@ export class AuthService implements AuthProvider {
     name?: string;
     avatarUrl?: string;
     provider: "google";
+    providerAccountId?: string;
   }): Promise<AuthResult> {
     const emailValidation = validateEmail(profile.email);
     if (!emailValidation.ok) {
@@ -153,7 +154,12 @@ export class AuthService implements AuthProvider {
       }
       const randomSecret = Array.from(randomBytes, (b) => b.toString(16).padStart(2, "0")).join("");
       const passwordHash = await hashPassword(randomSecret);
-      const id = `user-${typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID() : Math.random().toString(36).slice(2, 10)}`;
+      const sanitizedAccountId = profile.providerAccountId
+        ?.trim()
+        .replaceAll(/[^a-zA-Z0-9_-]/g, "");
+      const id = sanitizedAccountId
+        ? `user-${profile.provider}-${sanitizedAccountId}`
+        : `user-${typeof globalThis.crypto?.randomUUID === "function" ? globalThis.crypto.randomUUID() : Math.random().toString(36).slice(2, 10)}`;
       const name = profile.name?.trim() || normalizedEmail.split("@")[0] || "Designer";
 
       const newUser: StoredUser = {
@@ -192,10 +198,24 @@ export class AuthService implements AuthProvider {
     const session = await verifySessionToken(sessionToken);
     if (!session || session.user.isGuest) return null;
 
-    // Verify registered account still exists
-    const user = await this.store.getUserById(session.user.id);
-    if (!user || user.isGuest) return null;
+    // Verify against local store if present, otherwise accept the HMAC-verified
+    // stateless session across isolated serverless instances and cache locally.
+    const byId = await this.store.getUserById(session.user.id);
+    if (byId) {
+      if (byId.isGuest) return null;
+      return session;
+    }
 
+    const byEmail = await this.store.getUserByEmail(session.user.email);
+    if (byEmail) {
+      if (byEmail.isGuest) return null;
+      return {
+        ...session,
+        user: this.sanitizeUser(byEmail),
+      };
+    }
+
+    this.store.hydrateVerifiedUser(session.user);
     return session;
   }
 

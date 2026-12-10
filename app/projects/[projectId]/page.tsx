@@ -1,6 +1,14 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { AppShell } from "@/components/app-shell";
 import { getProjectService } from "@/lib/projects/service";
+import {
+  WORKSPACE_PROJECTS_COOKIE,
+  findAccessibleCookieProject,
+  isProjectAccessibleToUser,
+  readWorkspaceProjectsFromCookieValue,
+} from "@/lib/projects/workspace-cookie";
+import { getSession } from "@/lib/auth/server";
 import { ProjectWorkspace } from "@/components/project-workspace";
 import { ApplicationState } from "@/components/application-state";
 
@@ -21,9 +29,26 @@ export default async function ProjectPage({
 }) {
   const { projectId } = await params;
   const query = await searchParams;
+  const session = await getSession();
   const service = getProjectService();
-  const projectData = await service.getProject(projectId);
-  const project = projectData?.project;
+
+  let projectData = await service.getProject(projectId);
+  if (!projectData) {
+    const cookieStore = await cookies();
+    const cookieValue = cookieStore.get(WORKSPACE_PROJECTS_COOKIE)?.value;
+    const cookieProjects = await readWorkspaceProjectsFromCookieValue(cookieValue);
+    const cookieProject = findAccessibleCookieProject(cookieProjects, projectId, session?.user.id);
+    if (cookieProject) {
+      await service.ensureProjectExists(cookieProject);
+      projectData = await service.getProject(projectId);
+    }
+  }
+
+  const candidateProject = projectData?.project;
+  const project =
+    candidateProject && isProjectAccessibleToUser(candidateProject, session?.user.id)
+      ? candidateProject
+      : undefined;
 
   if (!project) {
     return (
