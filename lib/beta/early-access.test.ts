@@ -210,6 +210,21 @@ test("createBetaErrorRecovery turns raw errors into calm actionable messages wit
 
   const figmaRec = createBetaErrorRecovery("Invalid node", "figma");
   assert.equal(figmaRec.title, "Could not load this Figma frame");
+  assert.equal(figmaRec.message, "Invalid node");
+
+  const figmaDetailedRec = createBetaErrorRecovery(
+    "The Figma API request failed (HTTP 400): Invalid node IDs.\n    at requestJson (provider.ts:240)",
+    "figma",
+  );
+  assert.equal(figmaDetailedRec.title, "Could not load this Figma frame");
+  assert.equal(figmaDetailedRec.message, "The Figma API request failed (HTTP 400): Invalid node IDs.");
+  assert.equal(figmaDetailedRec.message.includes("provider.ts"), false);
+
+  const figmaEmptyRec = createBetaErrorRecovery("", "figma");
+  assert.equal(
+    figmaEmptyRec.message,
+    "Something went wrong while connecting or reading the Figma selection.",
+  );
 });
 
 test("Regression: Demo bundle Apply -> Validate -> Multi-format Export still operates cleanly", () => {

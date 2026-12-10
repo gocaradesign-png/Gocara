@@ -3,6 +3,8 @@ import { parseFigmaUrl } from "@/lib/domain";
 import { FigmaProviderError } from "@/lib/figma/provider";
 import { getFigmaProvider } from "@/lib/figma/registry";
 
+export const maxDuration = 30;
+
 const MAX_IMPORT_REQUEST_BYTES = 4 * 1024;
 
 class InvalidImportRequestError extends Error {}
@@ -80,7 +82,7 @@ function providerErrorResponse(error: FigmaProviderError) {
   if (error.code === "unsupported") {
     return figmaErrorResponse("This Figma operation is not available yet.", 501);
   }
-  return figmaErrorResponse("The Figma API request failed. Try again later.", 502);
+  return figmaErrorResponse(error.message || "The Figma API request failed. Try again later.", 502);
 }
 
 /**

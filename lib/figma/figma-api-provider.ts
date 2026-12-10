@@ -159,7 +159,7 @@ export class FigmaApiProvider implements FigmaProvider {
 
     const imagePayload = await this.requestJson(
       `/v1/images/${encodeURIComponent(fileKey)}`,
-      { ids: renderNodeId, format: "png", scale: "2" },
+      { ids: renderNodeId, format: "png", scale: "1" },
       request.signal,
     );
     const signedImageUrl = readFigmaImageUrl(imagePayload, renderNodeId);
@@ -237,7 +237,15 @@ export class FigmaApiProvider implements FigmaProvider {
         throw new FigmaProviderError("rate_limited", "The Figma API rate limit was reached.");
       }
       if (!response.ok) {
-        throw new FigmaProviderError("failed", "The Figma API request failed.");
+        const errorBody = (await response.json().catch(() => null)) as { err?: unknown } | null;
+        const figmaDetail =
+          errorBody && typeof errorBody.err === "string" && errorBody.err.trim()
+            ? `: ${errorBody.err.trim().slice(0, 160)}`
+            : "";
+        throw new FigmaProviderError(
+          "failed",
+          `The Figma API request failed (HTTP ${response.status})${figmaDetail}.`,
+        );
       }
 
       try {
@@ -250,7 +258,8 @@ export class FigmaApiProvider implements FigmaProvider {
       if (controller.signal.aborted) {
         throw new FigmaProviderError("timeout", "The Figma API request timed out.");
       }
-      throw new FigmaProviderError("failed", "The Figma API request could not be completed.");
+      const detail = error instanceof Error ? ` (${error.name})` : "";
+      throw new FigmaProviderError("failed", `The Figma API request could not be completed${detail}.`);
     } finally {
       clearTimeout(timeout);
       signal?.removeEventListener("abort", abortFromCaller);

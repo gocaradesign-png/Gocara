@@ -117,9 +117,6 @@ export async function downloadFigmaImage(options: {
       cache: "no-store",
     });
 
-    if (response.status === 401 || response.status === 403) {
-      throw new FigmaProviderError("unauthorized", "The rendered Figma image could not be downloaded.");
-    }
     if (response.status === 404) {
       throw new FigmaProviderError("not_found", "The rendered Figma image is no longer available.");
     }
@@ -127,7 +124,10 @@ export async function downloadFigmaImage(options: {
       throw new FigmaProviderError("rate_limited", "The Figma API rate limit was reached.");
     }
     if (!response.ok) {
-      throw new FigmaProviderError("failed", "The rendered Figma image could not be downloaded.");
+      throw new FigmaProviderError(
+        "failed",
+        `The rendered Figma image could not be downloaded (HTTP ${response.status}).`,
+      );
     }
 
     const bytes = await readBoundedResponseBytes(response, maxBytes);

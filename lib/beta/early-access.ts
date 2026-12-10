@@ -232,9 +232,16 @@ export function createBetaErrorRecovery(
   }
 
   if (sourceKind === "figma") {
+    const firstLine = raw.split(/\r?\n/, 1)[0]?.trim() ?? "";
+    const hasSecretPattern = /figd_|bearer\s+|token=|api_key=/i.test(firstLine);
+    const safeBackendMessage =
+      firstLine && !hasSecretPattern
+        ? firstLine.slice(0, 220)
+        : "Something went wrong while connecting or reading the Figma selection.";
+
     return {
       title: "Could not load this Figma frame",
-      message: "Something went wrong while connecting or reading the Figma selection.",
+      message: safeBackendMessage,
       suggestions: [
         "Verify the Figma file URL or node link and make sure Figma access is configured.",
         "Try again, or export the frame as an image and use Screenshot Upload.",
