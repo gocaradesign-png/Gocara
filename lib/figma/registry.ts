@@ -2,6 +2,7 @@ import "server-only";
 
 import { getEnvironmentConfig } from "@/lib/config/environment";
 import { FigmaApiProvider } from "@/lib/figma/figma-api-provider";
+import { selectFigmaCredentialSource } from "@/lib/figma/figma-oauth";
 import { UnavailableFigmaProvider, type FigmaProvider } from "@/lib/figma/provider";
 import type { FigmaIntegrationState, FigmaIntegrationStatus } from "@/lib/domain";
 
@@ -9,6 +10,13 @@ export interface FigmaProviderSelection {
   provider: FigmaProvider;
   state: FigmaIntegrationState;
   fallbackReason?: string;
+}
+
+export interface GetFigmaProviderOptions {
+  /** Per-user Figma OAuth access token. Always preferred over shared env tokens. */
+  userAccessToken?: string | null;
+  /** When true, never fall back to the shared FIGMA_ACCESS_TOKEN env variable. */
+  requireUserOAuth?: boolean;
 }
 
 const FIGMA_HOST_SUFFIX = ".figma.com";
@@ -31,18 +39,8 @@ function resolveFigmaApiBaseUrl(configuredBaseUrl: string): string | null {
   return url.origin;
 }
 
-export function getFigmaProvider(): FigmaProviderSelection {
+export function getFigmaProvider(options?: GetFigmaProviderOptions): FigmaProviderSelection {
   const environment = getEnvironmentConfig();
-  const accessToken = environment.figma.accessToken;
-
-  if (!accessToken) {
-    return {
-      provider: new UnavailableFigmaProvider(),
-      state: "not_configured",
-      fallbackReason: "No Figma access token is configured on the server.",
-    };
-  }
-
   const baseUrl = resolveFigmaApiBaseUrl(environment.figma.apiBaseUrl);
   if (!baseUrl) {
     return {
@@ -52,8 +50,29 @@ export function getFigmaProvider(): FigmaProviderSelection {
     };
   }
 
+  const credentialSelection = selectFigmaCredentialSource({
+    userAccessToken: options?.userAccessToken,
+    sharedAccessToken: environment.figma.accessToken,
+    requireUserOAuth: options?.requireUserOAuth,
+  });
+
+  if (!credentialSelection.allowed) {
+    return {
+      provider: new UnavailableFigmaProvider(),
+      state: "not_configured",
+      fallbackReason: credentialSelection.reason,
+    };
+  }
+
   return {
-    provider: new FigmaApiProvider(accessToken, baseUrl),
+    provider: new FigmaApiProvider(
+      credentialSelection.token,
+      baseUrl,
+      undefined,
+      undefined,
+      undefined,
+      credentialSelection.authScheme,
+    ),
     state: "configured",
   };
 }

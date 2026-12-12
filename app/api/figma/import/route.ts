@@ -1,5 +1,10 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getSession } from "@/lib/auth/server";
 import { parseFigmaUrl } from "@/lib/domain";
+import {
+  FIGMA_OAUTH_TOKEN_COOKIE,
+  resolveUserFigmaOAuthCredential,
+} from "@/lib/figma/figma-oauth";
 import { FigmaProviderError } from "@/lib/figma/provider";
 import { getFigmaProvider } from "@/lib/figma/registry";
 
@@ -75,7 +80,10 @@ function providerErrorResponse(error: FigmaProviderError) {
     return figmaErrorResponse("Figma is not configured on this server.", 503);
   }
   if (error.code === "unauthorized") {
-    return figmaErrorResponse("The Figma API rejected the server's configured access token.", 502);
+    return figmaErrorResponse(
+      "Your Figma connection expired or was rejected. Reconnect Figma and try again.",
+      401,
+    );
   }
   if (error.code === "not_found") {
     return figmaErrorResponse("The Figma file or node could not be found.", 404);
@@ -122,7 +130,20 @@ function providerErrorResponse(error: FigmaProviderError) {
  * supplied by the client. The response carries the validated image bytes and safe
  * reference metadata; it never carries a token or a signed asset URL.
  */
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const session = await getSession();
+  if (!session || session.user.isGuest) {
+    return figmaErrorResponse("Sign in to Gocara and connect Figma to import designs.", 401);
+  }
+
+  const credential = await resolveUserFigmaOAuthCredential({
+    userId: session.user.id,
+    cookieValue: request.cookies.get(FIGMA_OAUTH_TOKEN_COOKIE)?.value,
+  });
+  if (!credential) {
+    return figmaErrorResponse("Connect your Figma account before importing Figma frames.", 401);
+  }
+
   let body: unknown;
   try {
     body = await readImportRequest(request);
@@ -143,12 +164,13 @@ export async function POST(request: Request) {
     return figmaErrorResponse(validation.errorMessage, 400);
   }
 
-  const selection = getFigmaProvider();
+  const selection = getFigmaProvider({
+    userAccessToken: credential.accessToken,
+    requireUserOAuth: true,
+  });
   if (selection.state !== "configured") {
     return figmaErrorResponse(
-      selection.state === "not_configured"
-        ? "Figma is not configured on this server."
-        : "The Figma integration is not available on this server.",
+      selection.fallbackReason || "Connect your Figma account to import Figma designs.",
       503,
     );
   }

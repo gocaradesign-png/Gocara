@@ -29,9 +29,9 @@ const FIGMA_API_TIMEOUT_MS = 15_000;
 const MAX_FIGMA_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 /**
- * Talks to the Figma REST API from the server. The access token is injected through the
- * constructor and is only ever sent in the X-Figma-Token request header. It is never
- * written to a URL, a log line, a response body, or an error message.
+ * Talks to the Figma REST API from the server. The credential is injected through the
+ * constructor and is only ever sent via Authorization: Bearer (OAuth) or X-Figma-Token (PAT).
+ * It is never written to a URL, a log line, a response body, or an error message.
  */
 export class FigmaApiProvider implements FigmaProvider {
   readonly id = "figma-api";
@@ -47,6 +47,7 @@ export class FigmaApiProvider implements FigmaProvider {
     private readonly fetcher: typeof fetch = fetch,
     private readonly resolveDownloadUrl: FigmaDownloadUrlResolver = resolveFigmaDownloadUrl,
     private readonly timeoutMs = FIGMA_API_TIMEOUT_MS,
+    private readonly authScheme: "token" | "bearer" = "token",
   ) {}
 
   async inspectFile(request: FigmaFileInspectionRequest): Promise<FigmaFileSummary> {
@@ -215,7 +216,9 @@ export class FigmaApiProvider implements FigmaProvider {
     try {
       const response = await this.fetcher(url, {
         headers: {
-          "X-Figma-Token": this.accessToken,
+          ...(this.authScheme === "bearer"
+            ? { Authorization: `Bearer ${this.accessToken}` }
+            : { "X-Figma-Token": this.accessToken }),
           accept: "application/json",
         },
         signal: controller.signal,

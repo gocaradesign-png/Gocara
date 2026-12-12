@@ -281,3 +281,77 @@ export async function verifySessionToken(
     expiresAt: payload.exp as number,
   };
 }
+
+async function getAesGcmKey(secret: string): Promise<CryptoKey> {
+  const crypto = getCrypto();
+  const encoder = new TextEncoder();
+  const keyDigest = await crypto.subtle.digest(
+    "SHA-256",
+    encoder.encode(`gocara-aes-gcm:${secret}`),
+  );
+  return crypto.subtle.importKey(
+    "raw",
+    keyDigest,
+    { name: "AES-GCM" },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+/**
+ * Encrypt a sensitive JSON payload using AES-256-GCM so tokens stored inside
+ * server-readable HttpOnly cookies are confidential and integrity-protected.
+ * Format: enc1.<ivB64Url>.<ciphertextB64Url>
+ */
+export async function encryptSensitivePayload(
+  payload: Record<string, unknown>,
+  secret: string = getSessionSecret(),
+): Promise<string> {
+  const crypto = getCrypto();
+  const encoder = new TextEncoder();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await getAesGcmKey(secret);
+  const plaintext = encoder.encode(JSON.stringify(payload));
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    plaintext,
+  );
+  return `enc1.${base64UrlEncode(iv)}.${base64UrlEncode(new Uint8Array(encrypted))}`;
+}
+
+/**
+ * Decrypt and verify an AES-256-GCM envelope. Returns null if invalid, tampered, or expired.
+ */
+export async function decryptSensitivePayload(
+  token: string,
+  secret: string = getSessionSecret(),
+): Promise<Record<string, unknown> | null> {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts[0] !== "enc1") return null;
+  const [, ivB64, cipherB64] = parts;
+  if (!ivB64 || !cipherB64) return null;
+
+  try {
+    const crypto = getCrypto();
+    const decoder = new TextDecoder();
+    const iv = base64UrlDecode(ivB64);
+    const cipherBytes = base64UrlDecode(cipherB64);
+    const key = await getAesGcmKey(secret);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: iv as unknown as BufferSource },
+      key,
+      cipherBytes as unknown as BufferSource,
+    );
+    const parsed = JSON.parse(decoder.decode(new Uint8Array(decrypted))) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.exp === "number" && record.exp < Date.now()) {
+      return null;
+    }
+    return record;
+  } catch {
+    return null;
+  }
+}

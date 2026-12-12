@@ -1,6 +1,15 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+const FIGMA_OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  figma_not_configured: "Figma OAuth is not configured on this server yet.",
+  figma_cancelled: "Figma authorization was cancelled. Connect Figma when you are ready to import.",
+  figma_state_invalid: "Figma authorization verification expired or was invalid. Please try connecting again.",
+  figma_auth_failed: "Unable to complete Figma authorization. Please try connecting again.",
+};
+
+const emptySubscribe = () => () => {};
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { GocaraLogo } from "@/components/brand/gocara-logo";
@@ -45,6 +54,7 @@ import {
   trackBetaEvent,
 } from "@/lib/beta/early-access";
 import { BetaFeedbackModal } from "@/components/beta/beta-feedback-modal";
+import { CheckIcon, SyncIcon, WarningIcon } from "@/components/ui/icons";
 import { reconstructScreenshotFile } from "@/lib/reconstruction/screenshot-reconstructor";
 import {
   createAuditedWebsitePageEntry,
@@ -146,10 +156,24 @@ export function ProjectWorkspace({
   const [figmaInputValue, setFigmaInputValue] = useState(initialQuery?.figmaUrl ?? "");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [figmaErrorDismissed, setFigmaErrorDismissed] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [figmaConnected, setFigmaConnected] = useState<boolean | null>(null);
+  const [figmaDisconnecting, setFigmaDisconnecting] = useState(false);
   const [crawlProgress, setCrawlProgress] = useState<WebsiteCrawlProgressItem[]>([]);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [feedbackModalType, setFeedbackModalType] = useState<"bug" | "general">("general");
+
+  const figmaOAuthQueryError = useSyncExternalStore(
+    emptySubscribe,
+    () => {
+      const code = new URLSearchParams(window.location.search).get("figma_error");
+      return code ? (FIGMA_OAUTH_ERROR_MESSAGES[code] ?? FIGMA_OAUTH_ERROR_MESSAGES.figma_auth_failed) : null;
+    },
+    () => null,
+  );
+  const displayedErrorMessage =
+    errorMessage ?? (figmaErrorDismissed ? null : figmaOAuthQueryError);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const websiteUrlInputRef = useRef<HTMLInputElement | null>(null);
@@ -160,6 +184,30 @@ export function ProjectWorkspace({
       router.replace(`/login?redirect=${encodeURIComponent(`/projects/${project.id}`)}`);
     }
   }, [isAuthLoading, isAuthenticated, project.id, router]);
+
+  useEffect(() => {
+    if (!isAuthenticated || activeMethod !== "figma") return;
+    let cancelled = false;
+    async function loadFigmaStatus() {
+      try {
+        const res = await fetch("/api/auth/figma/status", { cache: "no-store" });
+        if (!res.ok) {
+          if (!cancelled) setFigmaConnected(false);
+          return;
+        }
+        const data = (await res.json()) as { connected?: boolean };
+        if (!cancelled) {
+          setFigmaConnected(Boolean(data.connected));
+        }
+      } catch {
+        if (!cancelled) setFigmaConnected(false);
+      }
+    }
+    void loadFigmaStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMethod, isAuthenticated]);
 
   const executeAuditRequest = useCallback(
     async (options: {
@@ -599,6 +647,35 @@ export function ProjectWorkspace({
     [executeAuditRequest, isDemo, isProcessing, project.id, project.name],
   );
 
+  const handleConnectFigma = useCallback(() => {
+    setErrorMessage(null);
+    setFigmaErrorDismissed(true);
+    const returnUrl = new URL(`/projects/${project.id}`, window.location.origin);
+    returnUrl.searchParams.set("source", "figma");
+    if (figmaInputValue.trim()) {
+      returnUrl.searchParams.set("figmaUrl", figmaInputValue.trim());
+    }
+    const authUrl = new URL("/api/auth/figma", window.location.origin);
+    authUrl.searchParams.set("redirect", `${returnUrl.pathname}${returnUrl.search}`);
+    window.location.assign(authUrl.toString());
+  }, [figmaInputValue, project.id]);
+
+  const handleDisconnectFigma = useCallback(async () => {
+    setFigmaDisconnecting(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetch("/api/auth/figma/disconnect", { method: "POST" });
+      if (res.ok) {
+        setFigmaConnected(false);
+        setStatusMessage(null);
+      }
+    } catch {
+      setErrorMessage("Could not disconnect Figma right now. Please try again.");
+    } finally {
+      setFigmaDisconnecting(false);
+    }
+  }, []);
+
   const runFigmaPipeline = useCallback(
     async (rawFigmaUrl: string) => {
       if (isProcessing) return;
@@ -610,6 +687,7 @@ export function ProjectWorkspace({
 
       setIsProcessing(true);
       setErrorMessage(null);
+      setFigmaErrorDismissed(true);
       setCrawlProgress([]);
       trackBetaEvent("figma_import_started", { projectId: project.id, isDemo });
       setStatusMessage("Importing Figma frame vector structure...");
@@ -621,6 +699,9 @@ export function ProjectWorkspace({
         });
 
         if (!res.ok) {
+          if (res.status === 401) {
+            setFigmaConnected(false);
+          }
           let message = "Unable to import Figma design. Ensure Figma API access is configured or try a screenshot.";
           try {
             const body: unknown = await res.json();
@@ -741,7 +822,23 @@ export function ProjectWorkspace({
       }
 
       if (initialQuery?.source === "figma" && initialQuery.figmaUrl) {
-        await runFigmaPipeline(initialQuery.figmaUrl);
+        const hasOAuthError =
+          typeof window !== "undefined" &&
+          Boolean(new URLSearchParams(window.location.search).get("figma_error"));
+        if (!hasOAuthError) {
+          try {
+            const statusRes = await fetch("/api/auth/figma/status", { cache: "no-store" });
+            const statusData = statusRes.ok
+              ? ((await statusRes.json()) as { connected?: boolean })
+              : { connected: false };
+            setFigmaConnected(Boolean(statusData.connected));
+            if (statusData.connected) {
+              await runFigmaPipeline(initialQuery.figmaUrl);
+            }
+          } catch {
+            setFigmaConnected(false);
+          }
+        }
       }
     }
 
@@ -807,10 +904,9 @@ export function ProjectWorkspace({
       {/* MINIMALIST TOP WORKSPACE BAR */}
       <header
         style={{
-          background: "rgba(252, 251, 247, 0.94)",
-          backdropFilter: "blur(16px)",
+          background: "#fcfbf7",
           borderBottom: "1px solid #e6e3da",
-          padding: "14px 28px",
+          padding: "12px 28px",
         }}
       >
         <div
@@ -824,16 +920,16 @@ export function ProjectWorkspace({
             gap: "16px",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "16px", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
             <Link href="/" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
               <GocaraLogo variant="compact" size={26} inverted idSuffix="workspace-launcher" />
             </Link>
-            <span style={{ color: "#d5d1c5", fontSize: "18px" }} aria-hidden="true">/</span>
+            <span style={{ color: "#d5d1c5", fontSize: "16px" }} aria-hidden="true">/</span>
             <Link href="/projects" style={{ fontSize: "14px", color: "#657082", textDecoration: "none", fontWeight: 500 }}>
               Projects
             </Link>
-            <span style={{ color: "#d5d1c5", fontSize: "18px" }} aria-hidden="true">/</span>
-            <span style={{ fontSize: "16px", fontWeight: 600, color: "#111622" }}>
+            <span style={{ color: "#d5d1c5", fontSize: "16px" }} aria-hidden="true">/</span>
+            <span style={{ fontSize: "15px", fontWeight: 500, color: "#111622" }}>
               {project.name}
             </span>
             <span className="early-access-pill" data-testid="early-access-badge">
@@ -841,7 +937,7 @@ export function ProjectWorkspace({
             </span>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <button
               type="button"
               className="beta-topbar-feedback-btn"
@@ -851,19 +947,22 @@ export function ProjectWorkspace({
                 setShowFeedbackModal(true);
               }}
             >
-              Give Feedback
+              Give feedback
             </button>
             <Link
               href="/projects"
               style={{
-                padding: "9px 16px",
-                borderRadius: "10px",
+                padding: "8px 16px",
+                minHeight: "36px",
+                borderRadius: "8px",
                 background: "#ffffff",
                 border: "1px solid #e6e3da",
                 color: "#111622",
                 fontSize: "14px",
-                fontWeight: 600,
+                fontWeight: 500,
                 textDecoration: "none",
+                display: "inline-flex",
+                alignItems: "center",
                 boxShadow: "0 1px 2px rgba(17, 22, 34, 0.04)",
               }}
             >
@@ -873,30 +972,30 @@ export function ProjectWorkspace({
         </div>
       </header>
 
-      {/* STREAMLINED EDITORIAL INGESTION WORKSPACE */}
+      {/* EDITORIAL INGESTION WORKSPACE */}
       <main
         style={{
           flex: 1,
           maxWidth: "820px",
           width: "100%",
           margin: "0 auto",
-          padding: "56px 24px",
+          padding: "48px 24px",
         }}
       >
         <div style={{ textAlign: "center", marginBottom: "32px" }}>
           <h1
             style={{
-              margin: "0 0 12px 0",
-              fontSize: "34px",
-              fontWeight: 700,
-              letterSpacing: "-0.03em",
+              margin: "0 0 8px 0",
+              fontSize: "32px",
+              fontWeight: 500,
+              letterSpacing: "-0.025em",
               color: "#111622",
             }}
           >
-            Analyze a Design in Dual-Pane Mode
+            Add a design to audit
           </h1>
           <p style={{ margin: 0, fontSize: "15px", color: "#3c4453", lineHeight: 1.6 }}>
-            Upload a screenshot, capture any live URL, or import a Figma frame to inspect friction pins, step-by-step fixes, and React Tailwind code side-by-side.
+            Upload a screenshot, capture a public URL, or import a Figma frame to inspect issues, stage fixes, and export code.
           </p>
         </div>
 
@@ -904,9 +1003,9 @@ export function ProjectWorkspace({
           style={{
             background: "#ffffff",
             border: "1px solid #e6e3da",
-            borderRadius: "20px",
-            padding: "28px",
-            boxShadow: "0 16px 40px -12px rgba(17, 22, 34, 0.08)",
+            borderRadius: "16px",
+            padding: "24px",
+            boxShadow: "0 2px 8px rgba(17, 22, 34, 0.04)",
           }}
         >
           {/* Clean 3-Method Selector */}
@@ -960,14 +1059,14 @@ export function ProjectWorkspace({
             })}
           </div>
 
-          {errorMessage && (() => {
+          {displayedErrorMessage && (() => {
             const sourceKind =
               activeMethod === "website"
                 ? "website"
                 : activeMethod === "figma"
                 ? "figma"
                 : "screenshot";
-            const recovery = createBetaErrorRecovery(errorMessage, sourceKind);
+            const recovery = createBetaErrorRecovery(displayedErrorMessage, sourceKind);
             return (
               <div
                 role="alert"
@@ -1100,15 +1199,19 @@ export function ProjectWorkspace({
                     background: item.status === "capturing" || item.status === "auditing" ? "#ffffff" : "transparent",
                   }}
                 >
-                  <span>
-                    {item.status === "audited"
-                      ? "✓"
-                      : item.status === "failed"
-                      ? "⚠"
-                      : item.status === "capturing" || item.status === "auditing"
-                      ? "⟳"
-                      : "○"}{" "}
-                    <strong>{item.title}</strong>{" "}
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                    <span style={{ display: "inline-flex", alignItems: "center" }}>
+                      {item.status === "audited" ? (
+                        <CheckIcon size={14} />
+                      ) : item.status === "failed" ? (
+                        <WarningIcon size={14} />
+                      ) : item.status === "capturing" || item.status === "auditing" ? (
+                        <SyncIcon size={14} />
+                      ) : (
+                        <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#94a3b8", display: "inline-block" }} />
+                      )}
+                    </span>
+                    <strong style={{ fontWeight: 500 }}>{item.title}</strong>
                     <span style={{ color: "#657082" }}>({item.route})</span>
                   </span>
                   <span>
@@ -1262,10 +1365,93 @@ export function ProjectWorkspace({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (figmaConnected !== true) return;
                 void runFigmaPipeline(figmaInputValue);
               }}
               style={{ display: "flex", flexDirection: "column", gap: "18px" }}
             >
+              <div
+                data-testid="figma-oauth-status-bar"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "12px",
+                  padding: "12px 14px",
+                  borderRadius: "10px",
+                  background: "#fcfbf7",
+                  border: "1px solid #e6e3da",
+                }}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13.5px", color: "#111622" }}>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: "8px",
+                        height: "8px",
+                        borderRadius: "50%",
+                        background: figmaConnected ? "#166534" : figmaConnected === false ? "#b45309" : "#94a3b8",
+                        display: "inline-block",
+                      }}
+                    />
+                    <span style={{ fontWeight: 600 }}>
+                      {figmaConnected === true
+                        ? "Figma Connected"
+                        : figmaConnected === false
+                        ? "Figma not connected"
+                        : "Checking Figma connection..."}
+                    </span>
+                  </div>
+                  {figmaConnected === false && (
+                    <span style={{ fontSize: "12.5px", color: "#657082" }}>
+                      Connect your Figma account before importing a frame.
+                    </span>
+                  )}
+                </div>
+
+                {figmaConnected === true ? (
+                  <button
+                    type="button"
+                    data-testid="disconnect-figma-btn"
+                    disabled={figmaDisconnecting || isProcessing}
+                    onClick={() => void handleDisconnectFigma()}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid #e6e3da",
+                      background: "#ffffff",
+                      color: "#3c4453",
+                      fontSize: "13px",
+                      fontWeight: 500,
+                      cursor: figmaDisconnecting ? "wait" : "pointer",
+                    }}
+                  >
+                    {figmaDisconnecting ? "Disconnecting..." : "Disconnect"}
+                  </button>
+                ) : figmaConnected === false ? (
+                  <button
+                    type="button"
+                    data-testid="connect-figma-btn"
+                    disabled={isProcessing}
+                    onClick={handleConnectFigma}
+                    style={{
+                      padding: "8px 16px",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "#111622",
+                      color: "#ffffff",
+                      fontSize: "13.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Connect Figma
+                  </button>
+                ) : null}
+              </div>
+
               <div>
                 <label
                   htmlFor="workspace-figma-url"
@@ -1292,13 +1478,16 @@ export function ProjectWorkspace({
                   }}
                 />
                 <p style={{ margin: "6px 0 0 0", fontSize: "12.5px", color: "#657082" }}>
-                  Figma connection required on the server to read and import the linked frame.
+                  {figmaConnected === true
+                    ? "Your connected Figma account will read and import the linked frame."
+                    : "Connect your Figma account first to enable Figma frame import."}
                 </p>
               </div>
 
               <button
                 type="submit"
-                disabled={isProcessing}
+                data-testid="import-figma-btn"
+                disabled={isProcessing || figmaConnected !== true}
                 style={{
                   minHeight: "48px",
                   padding: "12px 24px",
@@ -1308,7 +1497,12 @@ export function ProjectWorkspace({
                   color: "#ffffff",
                   fontSize: "15px",
                   fontWeight: 600,
-                  cursor: isProcessing ? "wait" : "pointer",
+                  opacity: figmaConnected !== true && !isProcessing ? 0.5 : 1,
+                  cursor: isProcessing
+                    ? "wait"
+                    : figmaConnected !== true
+                    ? "not-allowed"
+                    : "pointer",
                   boxShadow: "0 4px 12px rgba(17, 22, 34, 0.14)",
                 }}
               >
