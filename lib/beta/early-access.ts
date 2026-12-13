@@ -161,6 +161,17 @@ export function createBetaErrorRecovery(
   const lower = raw.toLowerCase();
 
   if (sourceKind === "website") {
+    const firstLine = raw.split(/\r?\n/, 1)[0]?.trim() ?? "";
+    const hasSecretPattern = /figd_|bearer\s+|token=|api_key=|password=/i.test(firstLine);
+    const safeBackendMessage =
+      firstLine && !hasSecretPattern
+        ? firstLine
+            .replace(/^Error:\s*/i, "")
+            .replace(/(?:[A-Za-z]:\\[^\s:)]+)/g, "[path]")
+            .trim()
+            .slice(0, 220)
+        : "";
+
     if (
       lower.includes("403") ||
       lower.includes("401") ||
@@ -171,7 +182,9 @@ export function createBetaErrorRecovery(
     ) {
       return {
         title: "Website blocked automated access",
-        message: "Something went wrong while scanning this website — it appears to block automated browser access.",
+        message:
+          safeBackendMessage ||
+          "This website appears to block automated browser access.",
         suggestions: [
           "Try again or test a different public page URL.",
           "If the site protects against bots, upload a screenshot of the page instead.",
@@ -196,7 +209,9 @@ export function createBetaErrorRecovery(
     ) {
       return {
         title: "Could not scan this website",
-        message: "Something went wrong while scanning this website.",
+        message:
+          safeBackendMessage ||
+          "The website could not be reached or timed out during capture.",
         suggestions: [
           "Check that the URL starts with https:// or http:// and is publicly reachable.",
           "Try again, or use another URL or screenshot upload.",
@@ -207,8 +222,10 @@ export function createBetaErrorRecovery(
     }
 
     return {
-      title: "Website scan interrupted",
-      message: "Something went wrong while scanning this website.",
+      title: "Website scan failed",
+      message:
+        safeBackendMessage ||
+        "The website capture service could not complete this scan.",
       suggestions: [
         "Try running the scan again or test with another public URL.",
         "You can also switch to Screenshot Upload to audit this view immediately.",

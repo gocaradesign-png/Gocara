@@ -10,6 +10,8 @@ import {
 const MAX_DISCOVERY_REQUEST_BYTES = 16 * 1024;
 const DISCOVERY_TIMEOUT_MS = 20_000;
 
+export const maxDuration = 60;
+
 class InvalidDiscoveryRequestError extends Error {
   constructor() {
     super("The website discovery request is invalid.");
@@ -100,15 +102,27 @@ export async function POST(request: Request) {
     }
     if (error instanceof WebsiteDiscoveryError) {
       if (error.code === "unavailable") {
-        return discoveryErrorResponse("Website page discovery is unavailable because no discovery engine is configured.", 503);
+        return discoveryErrorResponse(
+          error.detail || "Website page discovery is unavailable because no discovery engine is configured.",
+          503,
+        );
       }
       if (error.code === "timeout") {
-        return discoveryErrorResponse("Website page discovery timed out. Try again later.", 504);
+        return discoveryErrorResponse(
+          error.detail || "Website page discovery timed out. Try again later.",
+          504,
+        );
       }
       if (error.code === "blocked") {
-        return discoveryErrorResponse("Page discovery is limited to public pages on the saved website origin.", 403);
+        return discoveryErrorResponse(
+          error.detail || "Page discovery is limited to public pages on the saved website origin.",
+          403,
+        );
       }
-      return discoveryErrorResponse("Website page discovery failed. Try again later.", 502);
+      return discoveryErrorResponse(
+        error.detail || "Website page discovery failed while loading the target URL. Try again later.",
+        502,
+      );
     }
 
     console.error("Website page discovery request failed.", error instanceof Error ? error.name : "UnknownError");

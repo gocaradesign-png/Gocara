@@ -21,6 +21,8 @@ const MAX_BATCH_REQUEST_BYTES = 32 * 1024;
 const DISCOVERY_TIMEOUT_MS = 25_000;
 const CAPTURE_TIMEOUT_MS = 45_000;
 
+export const maxDuration = 60;
+
 interface ValidatedBatchRequestBody {
   websiteUrl: string;
   pages: string[];
@@ -107,9 +109,10 @@ function isValidBatchRequestBody(value: unknown): value is ValidatedBatchRequest
 
 function safeCaptureError(error: unknown): string {
   if (error instanceof WebsiteCaptureError) {
-    if (error.code === "unavailable") return "Website screenshot capture is unavailable right now.";
-    if (error.code === "timeout") return "This page took too long to capture. You can retry it.";
-    if (error.code === "blocked") return "This page or redirect was blocked because it left the public saved website origin.";
+    if (error.code === "unavailable") return error.detail || "Website screenshot capture is unavailable right now.";
+    if (error.code === "timeout") return error.detail || "This page took too long to capture. You can retry it.";
+    if (error.code === "blocked") return error.detail || "This page or redirect was blocked because it left the public saved website origin.";
+    return error.detail || "Website screenshot capture failed. You can retry this page.";
   }
   if (error instanceof ImageValidationError) {
     if (error.status === 413) return "The captured image was too large to display. You can retry this page.";
@@ -119,10 +122,10 @@ function safeCaptureError(error: unknown): string {
 }
 
 function discoveryErrorResponse(error: WebsiteDiscoveryError) {
-  if (error.code === "unavailable") return batchErrorResponse("Website page discovery is unavailable right now.", 503);
-  if (error.code === "timeout") return batchErrorResponse("Website page discovery timed out. Try again later.", 504);
-  if (error.code === "blocked") return batchErrorResponse("Pages must be discovered on the public saved website origin.", 403);
-  return batchErrorResponse("Website page discovery failed. Try again later.", 502);
+  if (error.code === "unavailable") return batchErrorResponse(error.detail || "Website page discovery is unavailable right now.", 503);
+  if (error.code === "timeout") return batchErrorResponse(error.detail || "Website page discovery timed out. Try again later.", 504);
+  if (error.code === "blocked") return batchErrorResponse(error.detail || "Pages must be discovered on the public saved website origin.", 403);
+  return batchErrorResponse(error.detail || "Website page discovery failed. Try again later.", 502);
 }
 
 export async function POST(request: Request) {

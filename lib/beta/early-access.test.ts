@@ -194,13 +194,25 @@ test("createBetaErrorRecovery turns raw errors into calm actionable messages wit
     "Error: page.goto: Timeout 30000ms exceeded.\n    at Object.capture (playwright.ts:45)",
     "website",
   );
-  assert.equal(timeoutRec.message, "Something went wrong while scanning this website.");
+  assert.equal(timeoutRec.title, "Could not scan this website");
+  assert.equal(timeoutRec.message, "page.goto: Timeout 30000ms exceeded.");
   assert.equal(timeoutRec.canRetry, true);
   assert.equal(timeoutRec.canChangeUrl, true);
   assert.equal(timeoutRec.message.includes("playwright.ts"), false);
 
+  const unavailableRec = createBetaErrorRecovery(
+    "No Chromium capture engine is installed on this server.",
+    "website",
+  );
+  assert.equal(unavailableRec.title, "Website scan failed");
+  assert.equal(unavailableRec.message, "No Chromium capture engine is installed on this server.");
+
+  const emptyWebsiteRec = createBetaErrorRecovery("", "website");
+  assert.equal(emptyWebsiteRec.message, "The website capture service could not complete this scan.");
+
   const blockedRec = createBetaErrorRecovery("HTTP 403 Forbidden Cloudflare access denied", "website");
   assert.equal(blockedRec.title, "Website blocked automated access");
+  assert.equal(blockedRec.message, "HTTP 403 Forbidden Cloudflare access denied");
   assert.equal(blockedRec.canChangeUrl, true);
 
   const screenshotRec = createBetaErrorRecovery("Failed to decode image buffer", "screenshot");

@@ -6,7 +6,24 @@ const nextConfig: NextConfig = {
     agentUpgrade: "security",
     turbopackPluginRuntimeStrategy: "forceWorkerThreads",
   },
-  serverExternalPackages: ["playwright", "playwright-core"],
+  serverExternalPackages: ["playwright", "playwright-core", "@sparticuz/chromium"],
+  outputFileTracingIncludes: {
+    "/api/website-captures": [
+      "./node_modules/@sparticuz/chromium/**/*",
+      "./node_modules/playwright-core/browsers.json",
+      "./node_modules/playwright-core/package.json",
+    ],
+    "/api/website-batch-captures": [
+      "./node_modules/@sparticuz/chromium/**/*",
+      "./node_modules/playwright-core/browsers.json",
+      "./node_modules/playwright-core/package.json",
+    ],
+    "/api/website-discoveries": [
+      "./node_modules/@sparticuz/chromium/**/*",
+      "./node_modules/playwright-core/browsers.json",
+      "./node_modules/playwright-core/package.json",
+    ],
+  },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

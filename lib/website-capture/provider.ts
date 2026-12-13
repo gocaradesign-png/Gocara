@@ -42,15 +42,21 @@ export type WebsiteCaptureErrorCode = "unavailable" | "timeout" | "blocked" | "f
 export type WebsiteDiscoveryErrorCode = "unavailable" | "timeout" | "blocked" | "failed";
 
 export class WebsiteCaptureError extends Error {
-  constructor(readonly code: WebsiteCaptureErrorCode) {
-    super("Website screenshot capture failed.");
+  constructor(
+    readonly code: WebsiteCaptureErrorCode,
+    readonly detail?: string,
+  ) {
+    super(detail || "Website screenshot capture failed.");
     this.name = "WebsiteCaptureError";
   }
 }
 
 export class WebsiteDiscoveryError extends Error {
-  constructor(readonly code: WebsiteDiscoveryErrorCode) {
-    super("Website page discovery failed.");
+  constructor(
+    readonly code: WebsiteDiscoveryErrorCode,
+    readonly detail?: string,
+  ) {
+    super(detail || "Website page discovery failed.");
     this.name = "WebsiteDiscoveryError";
   }
 }

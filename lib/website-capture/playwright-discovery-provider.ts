@@ -1,10 +1,13 @@
 import "server-only";
 
-import { existsSync } from "node:fs";
-import { chromium, type Browser } from "playwright-core";
+import type { Browser } from "playwright-core";
 import { type DiscoveredWebsitePage, type WebsitePageDiscoverySource } from "@/lib/domain";
-import { getEnvironmentConfig } from "@/lib/config/environment";
 import { createSafeEgressProxy, resolvePublicWebsiteUrl, UnsafeWebsiteDestinationError } from "@/lib/website-capture/safe-egress-proxy";
+import {
+  ChromiumUnavailableError,
+  launchCaptureBrowser,
+  sanitizeCaptureFailureDetail,
+} from "@/lib/website-capture/chromium-runtime";
 import {
   filterAndPrioritizeDiscoveredLinks,
   type RawDiscoveredLinkCandidate,
@@ -67,7 +70,6 @@ function discoveredPage(url: URL, source: WebsitePageDiscoverySource, title?: st
 
 export class PlaywrightWebsiteDiscoveryProvider implements WebsiteDiscoveryProvider {
   readonly id = "playwright-chromium";
-  private readonly executablePath = getEnvironmentConfig().websiteCapture.chromiumExecutablePath;
 
   async discover(request: WebsiteDiscoveryRequest): Promise<DiscoveredWebsitePage[]> {
     let browser: Browser | undefined;
@@ -82,26 +84,13 @@ export class PlaywrightWebsiteDiscoveryProvider implements WebsiteDiscoveryProvi
       await resolvePublicWebsiteUrl(startUrl.toString());
     } catch (error) {
       if (error instanceof UnsafeWebsiteDestinationError) throw new WebsiteDiscoveryError("blocked");
-      throw new WebsiteDiscoveryError("failed");
+      throw new WebsiteDiscoveryError("failed", "The website address could not be resolved.");
     }
-
-    const executablePath = this.executablePath ?? chromium.executablePath();
-    if (!existsSync(executablePath)) throw new WebsiteDiscoveryError("unavailable");
 
     try {
       proxy = await createSafeEgressProxy();
       if (request.signal.aborted) throw new WebsiteDiscoveryError("timeout");
-      browser = await chromium.launch({
-        executablePath,
-        headless: true,
-        proxy: { server: proxy.url, bypass: "" },
-        args: [
-          "--proxy-bypass-list=<-loopback>",
-          "--disable-background-networking",
-          "--disable-webrtc",
-          "--disable-quic",
-        ],
-      });
+      browser = await launchCaptureBrowser(proxy.url);
       if (request.signal.aborted) throw new WebsiteDiscoveryError("timeout");
 
       const context = await browser.newContext({
@@ -190,10 +179,14 @@ export class PlaywrightWebsiteDiscoveryProvider implements WebsiteDiscoveryProvi
       return pages;
     } catch (error) {
       if (error instanceof WebsiteDiscoveryError) throw error;
+      if (error instanceof ChromiumUnavailableError) {
+        throw new WebsiteDiscoveryError("unavailable", error.message);
+      }
       if (request.signal.aborted) throw new WebsiteDiscoveryError("timeout");
       if (error instanceof Error && error.name === "TimeoutError") throw new WebsiteDiscoveryError("timeout");
-      console.error("Website page discovery failed.", error instanceof Error ? error.name : "UnknownError");
-      throw new WebsiteDiscoveryError("failed");
+      const detail = sanitizeCaptureFailureDetail(error);
+      console.error("Website page discovery failed.", error instanceof Error ? error.name : "UnknownError", detail);
+      throw new WebsiteDiscoveryError("failed", detail);
     } finally {
       await closeBrowser(browser);
       await closeProxy(proxy?.server);

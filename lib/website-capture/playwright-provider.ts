@@ -1,9 +1,12 @@
 import "server-only";
 
-import { existsSync } from "node:fs";
-import { chromium, type Browser } from "playwright-core";
-import { getEnvironmentConfig } from "@/lib/config/environment";
+import type { Browser } from "playwright-core";
 import { resolvePublicWebsiteUrl, createSafeEgressProxy, UnsafeWebsiteDestinationError } from "@/lib/website-capture/safe-egress-proxy";
+import {
+  ChromiumUnavailableError,
+  launchCaptureBrowser,
+  sanitizeCaptureFailureDetail,
+} from "@/lib/website-capture/chromium-runtime";
 import {
   WebsiteCaptureError,
   type CapturedWebsiteImage,
@@ -20,7 +23,9 @@ const NAVIGATION_TIMEOUT_MS = 18_000;
 const NETWORK_IDLE_WAIT_MS = 3_000;
 const PAGE_SETTLE_MS = 500;
 const MAX_PAGE_REQUESTS = 260;
-const MAX_PNG_SAFE_BYTES = 7.5 * 1024 * 1024;
+// Base64 expands binary size by ~33%; keeping image bytes <= 2.8 MB ensures JSON responses stay under Vercel's 4.5 MB limit.
+const MAX_PNG_SAFE_BYTES = 2.8 * 1024 * 1024;
+const MAX_JPEG_JSON_SAFE_BYTES = 3.1 * 1024 * 1024;
 
 async function closeBrowser(browser: Browser | undefined) {
   if (browser && browser.isConnected()) await browser.close().catch(() => undefined);
@@ -33,7 +38,6 @@ async function closeProxy(server: Awaited<ReturnType<typeof createSafeEgressProx
 
 export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider {
   readonly id = "playwright-chromium";
-  private readonly executablePath = getEnvironmentConfig().websiteCapture.chromiumExecutablePath;
 
   async capture(request: WebsiteCaptureRequest): Promise<CapturedWebsiteImage> {
     let browser: Browser | undefined;
@@ -47,26 +51,13 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
       if (error instanceof UnsafeWebsiteDestinationError) {
         throw new WebsiteCaptureError("blocked");
       }
-      throw new WebsiteCaptureError("failed");
+      throw new WebsiteCaptureError("failed", "The website address could not be resolved.");
     }
-
-    const executablePath = this.executablePath ?? chromium.executablePath();
-    if (!existsSync(executablePath)) throw new WebsiteCaptureError("unavailable");
 
     try {
       proxy = await createSafeEgressProxy();
       if (request.signal.aborted) throw new WebsiteCaptureError("timeout");
-      browser = await chromium.launch({
-        executablePath,
-        headless: true,
-        proxy: { server: proxy.url, bypass: "" },
-        args: [
-          "--proxy-bypass-list=<-loopback>",
-          "--disable-background-networking",
-          "--disable-webrtc",
-          "--disable-quic",
-        ],
-      });
+      browser = await launchCaptureBrowser(proxy.url);
       if (request.signal.aborted) throw new WebsiteCaptureError("timeout");
 
       const effectiveViewport =
@@ -366,12 +357,23 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
         imageBytes = new Uint8Array(
           await page.screenshot({
             type: "jpeg",
-            quality: 88,
+            quality: 82,
             fullPage: true,
             animations: "disabled",
             timeout: NAVIGATION_TIMEOUT_MS,
           }),
         );
+        if (imageBytes.byteLength > MAX_JPEG_JSON_SAFE_BYTES) {
+          imageBytes = new Uint8Array(
+            await page.screenshot({
+              type: "jpeg",
+              quality: 68,
+              fullPage: true,
+              animations: "disabled",
+              timeout: NAVIGATION_TIMEOUT_MS,
+            }),
+          );
+        }
       }
 
       const pngDims = mimeType === "image/png" ? parsePngDimensions(imageBytes) : null;
@@ -391,12 +393,16 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
       };
     } catch (error) {
       if (error instanceof WebsiteCaptureError) throw error;
+      if (error instanceof ChromiumUnavailableError) {
+        throw new WebsiteCaptureError("unavailable", error.message);
+      }
       if (request.signal.aborted) throw new WebsiteCaptureError("timeout");
       if (error instanceof Error && error.name === "TimeoutError") {
         throw new WebsiteCaptureError("timeout");
       }
-      console.error("Website screenshot capture failed.", error instanceof Error ? error.name : "UnknownError");
-      throw new WebsiteCaptureError("failed");
+      const detail = sanitizeCaptureFailureDetail(error);
+      console.error("Website screenshot capture failed.", error instanceof Error ? error.name : "UnknownError", detail);
+      throw new WebsiteCaptureError("failed", detail);
     } finally {
       await closeBrowser(browser);
       await closeProxy(proxy?.server);

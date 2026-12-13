@@ -13,6 +13,8 @@ import { reconstructEditorDocumentFromDom } from "@/lib/reconstruction/website-d
 const MAX_CAPTURE_REQUEST_BYTES = 16 * 1024;
 const CAPTURE_TIMEOUT_MS = 45_000;
 
+export const maxDuration = 60;
+
 class InvalidCaptureRequestError extends Error {
   constructor() {
     super("The website capture request is invalid.");
@@ -161,15 +163,27 @@ export async function POST(request: Request) {
     }
     if (error instanceof WebsiteCaptureError) {
       if (error.code === "unavailable") {
-        return captureErrorResponse("Website screenshot capture is unavailable because no capture engine is configured.", 503);
+        return captureErrorResponse(
+          error.detail || "Website screenshot capture is unavailable because no capture engine is configured.",
+          503,
+        );
       }
       if (error.code === "timeout") {
-        return captureErrorResponse("Website screenshot capture timed out. Try again later.", 504);
+        return captureErrorResponse(
+          error.detail || "Website screenshot capture timed out before the page finished loading. Try again later.",
+          504,
+        );
       }
       if (error.code === "blocked") {
-        return captureErrorResponse("Only public HTTP or HTTPS websites can be captured.", 403);
+        return captureErrorResponse(
+          error.detail || "Only public HTTP or HTTPS websites can be captured.",
+          403,
+        );
       }
-      return captureErrorResponse("Website screenshot capture failed. Try again later.", 502);
+      return captureErrorResponse(
+        error.detail || "Website screenshot capture failed while loading the target URL. Try again later.",
+        502,
+      );
     }
 
     console.error("Website capture request failed.", error instanceof Error ? error.name : "UnknownError");
