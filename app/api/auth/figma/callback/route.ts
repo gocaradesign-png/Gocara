@@ -106,7 +106,14 @@ export async function GET(request: NextRequest) {
       expires: new Date(credential.expiresAt),
     });
     return response;
-  } catch {
+  } catch (error) {
+    const rawReason = error instanceof Error ? error.message : "UnknownError";
+    const firstLine = rawReason.split(/\r?\n/, 1)[0]?.trim() || "TokenExchangeError";
+    const safeReason =
+      /fig[dur]_|basic\s+|bearer\s+|client_secret|access_token|refresh_token|code=/i.test(firstLine)
+        ? "Figma OAuth token exchange failed."
+        : firstLine.slice(0, 160);
+    console.warn("[figma-oauth] Token exchange failed in callback.", { reason: safeReason });
     return buildReturnResponse(request, verifiedState.redirectTo, {
       figma_error: "figma_auth_failed",
     });

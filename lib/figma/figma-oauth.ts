@@ -26,6 +26,7 @@ export interface FigmaOAuthConfig {
 
 export interface FigmaOAuthTokenResponse {
   user_id?: string | number;
+  user_id_string?: string;
   access_token?: string;
   refresh_token?: string;
   expires_in?: number;
@@ -230,17 +231,17 @@ export async function exchangeFigmaCodeForTokens(params: {
   fetchImpl?: typeof fetch;
 }): Promise<FigmaOAuthTokenResult> {
   const doFetch = params.fetchImpl ?? fetch;
+  const basicAuth = Buffer.from(`${params.clientId}:${params.clientSecret}`, "utf8").toString("base64");
   const body = new URLSearchParams({
-    client_id: params.clientId,
-    client_secret: params.clientSecret,
-    redirect_uri: params.redirectUri,
-    code: params.code,
     grant_type: "authorization_code",
+    code: params.code,
+    redirect_uri: params.redirectUri,
   });
 
   const response = await doFetch(params.tokenEndpoint || FIGMA_OAUTH_TOKEN_URL, {
     method: "POST",
     headers: {
+      Authorization: `Basic ${basicAuth}`,
       "Content-Type": "application/x-www-form-urlencoded",
       Accept: "application/json",
     },
@@ -271,9 +272,10 @@ export async function exchangeFigmaCodeForTokens(params: {
       ? payload.refresh_token.trim()
       : undefined;
 
+  const rawFigmaUserId = payload.user_id_string ?? payload.user_id;
   const figmaUserId =
-    payload.user_id !== undefined && payload.user_id !== null && String(payload.user_id).trim()
-      ? String(payload.user_id).trim()
+    rawFigmaUserId !== undefined && rawFigmaUserId !== null && String(rawFigmaUserId).trim()
+      ? String(rawFigmaUserId).trim()
       : undefined;
 
   return {

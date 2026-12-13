@@ -92,20 +92,31 @@ test("Figma OAuth state validation enforces signature, user binding, expiry, and
   assert.equal(sanitizeFigmaReturnPath("/projects/abc?source=figma"), "/projects/abc?source=figma");
 });
 
-test("Figma OAuth token exchange succeeds with valid response and rejects exchange failures cleanly", async () => {
+test("Figma OAuth token exchange uses HTTP Basic Auth, handles user_id_string, and rejects failures cleanly", async () => {
+  const expectedBasic = Buffer.from("figma-client-123:figma-secret-abc", "utf8").toString("base64");
+
   const mockSuccessFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input.toString();
     assert.equal(url, "https://api.figma.com/v1/oauth/token");
     assert.equal(init?.method, "POST");
+
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("Authorization"), `Basic ${expectedBasic}`);
+    assert.equal(headers.get("Content-Type"), "application/x-www-form-urlencoded");
+
     const params = new URLSearchParams(String(init?.body ?? ""));
     assert.equal(params.get("grant_type"), "authorization_code");
     assert.equal(params.get("code"), "auth-code-xyz");
-    assert.equal(params.get("client_id"), "figma-client-123");
-    assert.equal(params.get("client_secret"), "figma-secret-abc");
+    assert.equal(
+      params.get("redirect_uri"),
+      "https://gocara-pi.vercel.app/api/auth/figma/callback",
+    );
+    assert.equal(params.has("client_id"), false);
+    assert.equal(params.has("client_secret"), false);
 
     return new Response(
       JSON.stringify({
-        user_id: "987654321",
+        user_id_string: "987654321098765432",
         access_token: "figu_oauth_secret_token_value",
         refresh_token: "figr_refresh_secret_value",
         expires_in: 7776000,
@@ -125,8 +136,28 @@ test("Figma OAuth token exchange succeeds with valid response and rejects exchan
   assert.equal(token.accessToken, "figu_oauth_secret_token_value");
   assert.equal(token.refreshToken, "figr_refresh_secret_value");
   assert.equal(token.expiresInSeconds, 7776000);
-  assert.equal(token.figmaUserId, "987654321");
+  assert.equal(token.figmaUserId, "987654321098765432");
   assert.equal(token.scope, "file_content:read");
+
+  // Falls back to legacy user_id if user_id_string is absent
+  const mockLegacyUserIdFetch = (async () =>
+    new Response(
+      JSON.stringify({
+        user_id: 123456789,
+        access_token: "figu_oauth_fallback_token",
+        expires_in: 3600,
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    )) as typeof fetch;
+
+  const legacyToken = await exchangeFigmaCodeForTokens({
+    code: "auth-code-legacy",
+    clientId: "figma-client-123",
+    clientSecret: "figma-secret-abc",
+    redirectUri: "https://gocara-pi.vercel.app/api/auth/figma/callback",
+    fetchImpl: mockLegacyUserIdFetch,
+  });
+  assert.equal(legacyToken.figmaUserId, "123456789");
 
   // Failure path: HTTP error from Figma token endpoint
   const mockFailureFetch = (async () =>
