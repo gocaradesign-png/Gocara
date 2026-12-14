@@ -123,17 +123,25 @@ export async function POST(request: Request) {
         projectId,
       });
       const imageBase64 = Buffer.from(validatedImage.bytes).toString("base64");
+      const payload = {
+        ok: true,
+        mimeType: validatedImage.mimeType,
+        width: capturedImage.width,
+        height: capturedImage.height,
+        viewport: viewportValue,
+        ...(capturedImage.title ? { title: capturedImage.title } : {}),
+        imageBase64,
+        reconstruction,
+      };
+      // Keep JSON payload cleanly inside Vercel's 4.5 MB non-streaming limit.
+      if (
+        Buffer.byteLength(JSON.stringify(payload), "utf8") > 4_200_000 &&
+        reconstruction.document?.reconstruction?.capturedWebsiteSnapshot
+      ) {
+        delete reconstruction.document.reconstruction.capturedWebsiteSnapshot;
+      }
       return NextResponse.json(
-        {
-          ok: true,
-          mimeType: validatedImage.mimeType,
-          width: capturedImage.width,
-          height: capturedImage.height,
-          viewport: viewportValue,
-          ...(capturedImage.title ? { title: capturedImage.title } : {}),
-          imageBase64,
-          reconstruction,
-        },
+        payload,
         {
           status: 200,
           headers: { "Cache-Control": "no-store" },

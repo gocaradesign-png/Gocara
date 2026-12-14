@@ -10,6 +10,7 @@ export interface DesignArtifactSnapshot {
   revision: number;
   projectName: string;
   document: EditorDocument;
+  baselineDocument?: EditorDocument;
   appliedChangeIds: string[];
   appliedChangesSummary: StructuredDesignChange[];
   html: string;
@@ -525,12 +526,14 @@ export function computeTargetBoxPercent(
 ): TargetBoxPercent {
   const safeWidth = docWidth > 0 ? docWidth : 800;
   const safeHeight = docHeight > 0 ? docHeight : 600;
-  const leftPercent = clampPercent((region.x / safeWidth) * 100, 2, 86);
-  const topPercent = clampPercent((region.y / safeHeight) * 100, 2, 88);
-  const rawWidth = Math.round((region.width / safeWidth) * 100);
-  const rawHeight = Math.round((region.height / safeHeight) * 100);
-  const widthPercent = Math.max(10, Math.min(96 - leftPercent, rawWidth));
-  const heightPercent = Math.max(6, Math.min(94 - topPercent, rawHeight));
+  const leftPercent = Number(Math.max(0.4, Math.min(95, (region.x / safeWidth) * 100)).toFixed(2));
+  const topPercent = Number(Math.max(0.2, Math.min(96, (region.y / safeHeight) * 100)).toFixed(2));
+  const rawWidth = Number(((region.width / safeWidth) * 100).toFixed(2));
+  const rawHeight = Number(((region.height / safeHeight) * 100).toFixed(2));
+  const minWidth = safeWidth > 1000 ? 3.5 : 8;
+  const minHeight = safeHeight > 2000 ? 0.45 : 4;
+  const widthPercent = Number(Math.max(minWidth, Math.min(98 - leftPercent, rawWidth)).toFixed(2));
+  const heightPercent = Number(Math.max(minHeight, Math.min(98 - topPercent, rawHeight)).toFixed(2));
 
   return {
     leftPercent,
@@ -957,6 +960,9 @@ export function buildDualPaneFixesFromAudit(
       const effectiveBg =
         matchedElement.backgroundColor && matchedElement.backgroundColor !== "transparent"
           ? matchedElement.backgroundColor
+          : document.reconstruction?.elementBackdrops?.[matchedElement.id] &&
+            document.reconstruction.elementBackdrops[matchedElement.id] !== "transparent"
+          ? document.reconstruction.elementBackdrops[matchedElement.id]!
           : document.backgroundColor;
 
       if (
@@ -1786,6 +1792,422 @@ function escapeHtmlText(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
+export interface RenderEditorHtmlOptions {
+  baselineDocument?: EditorDocument;
+  baselineImageSrc?: string;
+}
+
+export interface DocumentElementDiff {
+  elementId: string;
+  before: EditableElement;
+  after: EditableElement;
+  changedProperties: Array<keyof EditableElement>;
+  boxPercent: {
+    leftPercent: number;
+    topPercent: number;
+    widthPercent: number;
+    heightPercent: number;
+  };
+  resolvedBackdropColor: string;
+  borderColor?: string;
+}
+
+const TRACKED_ELEMENT_DIFF_KEYS: ReadonlyArray<keyof EditableElement> = [
+  "text",
+  "x",
+  "y",
+  "width",
+  "height",
+  "fontSize",
+  "fontWeight",
+  "color",
+  "backgroundColor",
+  "borderRadius",
+  "padding",
+  "alignment",
+];
+
+function safeVisualImageSrc(value: string | undefined): string | undefined {
+  if (!value || typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (/^(data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+|blob:https?:\/\/[^\s"'<>]+|https?:\/\/[^\s"'<>]+)$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+export function resolveElementBackdropColor(
+  element: EditableElement,
+  document: EditorDocument,
+): string {
+  const ownBg = safeCssColor(element.backgroundColor, "transparent");
+  if (ownBg !== "transparent") return ownBg;
+
+  const recordedBackdrop = safeCssColor(
+    document.reconstruction?.elementBackdrops?.[element.id],
+    "transparent",
+  );
+  if (recordedBackdrop !== "transparent") return recordedBackdrop;
+
+  const cx = element.x + element.width / 2;
+  const cy = element.y + element.height / 2;
+
+  const enclosing = document.elements
+    .filter((candidate) => {
+      if (candidate.id === element.id || candidate.type !== "container") return false;
+      const bg = safeCssColor(candidate.backgroundColor, "transparent");
+      if (bg === "transparent") return false;
+      return (
+        cx >= candidate.x &&
+        cx <= candidate.x + candidate.width &&
+        cy >= candidate.y &&
+        cy <= candidate.y + candidate.height
+      );
+    })
+    .sort((a, b) => a.width * a.height - b.width * b.height);
+
+  if (enclosing.length > 0) {
+    return safeCssColor(enclosing[0]!.backgroundColor, "#ffffff");
+  }
+
+  const rootBg = safeCssColor(document.backgroundColor, "#ffffff");
+  return rootBg === "transparent" ? "#ffffff" : rootBg;
+}
+
+export function computeDocumentElementDiffs(
+  baselineDocument: EditorDocument,
+  modifiedDocument: EditorDocument,
+): DocumentElementDiff[] {
+  const docW = modifiedDocument.width > 0 ? modifiedDocument.width : 1440;
+  const docH = modifiedDocument.height > 0 ? modifiedDocument.height : 900;
+  const baselineById = new Map(baselineDocument.elements.map((el) => [el.id, el]));
+  const borderColors = modifiedDocument.reconstruction?.borderColors ?? {};
+  const diffs: DocumentElementDiff[] = [];
+
+  for (const afterEl of modifiedDocument.elements) {
+    const beforeEl = baselineById.get(afterEl.id);
+    if (!beforeEl || afterEl.width <= 0 || afterEl.height <= 0) continue;
+
+    const changedProperties = TRACKED_ELEMENT_DIFF_KEYS.filter(
+      (key) => !Object.is(beforeEl[key], afterEl[key]),
+    );
+    if (changedProperties.length === 0) continue;
+
+    const boxY =
+      afterEl.type === "button" && afterEl.height > beforeEl.height
+        ? Math.max(0, Math.round(beforeEl.y - (afterEl.height - beforeEl.height) / 2))
+        : afterEl.y;
+
+    const leftPercent = Number(Math.max(0, Math.min(99, (afterEl.x / docW) * 100)).toFixed(4));
+    const topPercent = Number(Math.max(0, Math.min(99.5, (boxY / docH) * 100)).toFixed(4));
+    const widthPercent = Number(
+      Math.max(0.5, Math.min(100 - leftPercent, (afterEl.width / docW) * 100)).toFixed(4),
+    );
+    const heightPercent = Number(
+      Math.max(0.25, Math.min(100 - topPercent, (afterEl.height / docH) * 100)).toFixed(4),
+    );
+
+    diffs.push({
+      elementId: afterEl.id,
+      before: beforeEl,
+      after: afterEl,
+      changedProperties,
+      boxPercent: {
+        leftPercent,
+        topPercent,
+        widthPercent,
+        heightPercent,
+      },
+      resolvedBackdropColor: resolveElementBackdropColor(beforeEl, baselineDocument),
+      ...(borderColors[afterEl.id] ? { borderColor: borderColors[afterEl.id] } : {}),
+    });
+  }
+
+  return diffs;
+}
+
+export function buildWebsiteCssOverridesFromDiffs(
+  diffs: DocumentElementDiff[],
+): string {
+  const rules: string[] = [];
+
+  for (const diff of diffs) {
+    const safeId = diff.elementId.replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!safeId) continue;
+
+    const { after, changedProperties } = diff;
+    const decls: string[] = [];
+
+    if (changedProperties.includes("color") && after.color) {
+      const fg = safeCssColor(after.color, "");
+      if (fg && fg !== "transparent") decls.push(`color: ${fg} !important;`);
+    }
+    if (changedProperties.includes("backgroundColor") && after.backgroundColor) {
+      const bgVal = safeCssColor(after.backgroundColor, "");
+      if (bgVal) decls.push(`background-color: ${bgVal} !important;`);
+    }
+    if (changedProperties.includes("fontSize") && typeof after.fontSize === "number") {
+      const fs = Math.max(11, Math.min(72, Math.round(after.fontSize)));
+      decls.push(`font-size: ${fs}px !important;`, "line-height: 1.45 !important;");
+    }
+    if (changedProperties.includes("fontWeight") && typeof after.fontWeight === "number") {
+      const fw = Math.max(300, Math.min(900, Math.round(after.fontWeight)));
+      decls.push(`font-weight: ${fw} !important;`);
+    }
+    if (changedProperties.includes("height") && typeof after.height === "number") {
+      const minH = Math.max(16, Math.min(1200, Math.round(after.height)));
+      decls.push(`min-height: ${minH}px !important;`);
+    }
+    if (changedProperties.includes("width") && typeof after.width === "number") {
+      const minW = Math.max(16, Math.min(3840, Math.round(after.width)));
+      decls.push(`min-width: ${minW}px !important;`);
+    }
+    if (changedProperties.includes("padding") && typeof after.padding === "number") {
+      const padV = Math.max(0, Math.min(64, Math.round(after.padding)));
+      if (after.type === "button") {
+        const padH = Math.max(10, Math.min(64, Math.round(padV * 1.4)));
+        decls.push(`padding: ${padV}px ${padH}px !important;`);
+      } else {
+        decls.push(`padding: ${padV}px !important;`);
+      }
+    }
+    if (changedProperties.includes("borderRadius") && typeof after.borderRadius === "number") {
+      const rad = Math.max(0, Math.min(48, Math.round(after.borderRadius)));
+      decls.push(`border-radius: ${rad}px !important;`);
+    }
+    if (changedProperties.includes("alignment") && after.alignment) {
+      const align = after.alignment === "center" || after.alignment === "right" ? after.alignment : "left";
+      decls.push(`text-align: ${align} !important;`);
+    }
+
+    if (decls.length > 0) {
+      rules.push(`[data-gocara-id="${safeId}"] { ${decls.join(" ")} }`);
+    }
+  }
+
+  return rules.join("\n    ");
+}
+
+function renderWebsiteDomToHtml(
+  document: EditorDocument,
+  componentTitle: string,
+  options?: RenderEditorHtmlOptions,
+): string {
+  const capturedSnapshot = document.reconstruction?.capturedWebsiteSnapshot;
+  const baselineDoc = options?.baselineDocument;
+
+  if (capturedSnapshot && capturedSnapshot.bodyHtml) {
+    const diffs = baselineDoc ? computeDocumentElementDiffs(baselineDoc, document) : [];
+    const overrideCss = buildWebsiteCssOverridesFromDiffs(diffs);
+    const htmlClassAttr = capturedSnapshot.htmlClass
+      ? ` class="${escapeHtmlText(capturedSnapshot.htmlClass)}"`
+      : "";
+    const htmlStyleAttr = capturedSnapshot.htmlStyle
+      ? ` style="${escapeHtmlText(capturedSnapshot.htmlStyle)}"`
+      : "";
+    const bodyClassAttr = capturedSnapshot.bodyClass
+      ? ` class="${escapeHtmlText(capturedSnapshot.bodyClass)}"`
+      : "";
+    const bodyStyleAttr = capturedSnapshot.bodyStyle
+      ? ` style="${escapeHtmlText(capturedSnapshot.bodyStyle)}"`
+      : "";
+
+    return `<!doctype html>
+<html lang="en"${htmlClassAttr}${htmlStyleAttr}>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtmlText(componentTitle)}</title>
+  <style data-gocara-captured-css="true">${capturedSnapshot.cssText}</style>
+  <style data-gocara-preview-guards="true">
+    html, body { margin: 0; overflow-x: clip; }
+    a[href] { cursor: default; }
+  </style>
+  <style data-gocara-applied-overrides="true">
+    ${overrideCss}
+  </style>
+</head>
+<body${bodyClassAttr}${bodyStyleAttr} data-document-id="${escapeHtmlText(document.id)}" data-source="website-dom" data-layout="website-captured-dom" data-override-count="${diffs.length}">
+  ${capturedSnapshot.bodyHtml}
+</body>
+</html>`;
+  }
+
+  const docW = document.width > 0 ? document.width : 1440;
+  const docH = document.height > 0 ? document.height : 900;
+  const lightSurface = isLightHexColor(document.backgroundColor);
+  const bg = safeCssColor(document.backgroundColor, "#ffffff");
+  const defaultInk = lightSurface ? "#111622" : "#f8fafc";
+  const borderColors = document.reconstruction?.borderColors ?? {};
+  const safeBaseSrc = safeVisualImageSrc(options?.baselineImageSrc);
+
+  const scaleCqw = (px: number) => `${Number(((px / docW) * 100).toFixed(4))}cqw`;
+
+  const renderPositionedElement = (
+    el: EditableElement,
+    box: { leftPercent: number; topPercent: number; widthPercent: number; heightPercent: number },
+    backdropColor: string,
+  ): string => {
+    const idAttr = `data-element-id="${escapeHtmlText(el.id)}"`;
+    const boxStyle = `position:absolute;left:${box.leftPercent}%;top:${box.topPercent}%;width:${box.widthPercent}%;height:${box.heightPercent}%;`;
+    const fontSizeCss = scaleCqw(Math.max(11, Math.min(72, el.fontSize ?? 16)));
+    const fontWeight = el.fontWeight ?? (el.type === "button" ? 600 : 400);
+    const padCss = scaleCqw(Math.max(0, Math.min(48, el.padding ?? (el.type === "button" ? 10 : 4))));
+    const radiusCss = scaleCqw(Math.max(0, Math.min(48, el.borderRadius ?? (el.type === "button" ? 8 : 4))));
+    const align = el.alignment === "center" || el.alignment === "right" ? el.alignment : "left";
+    const borderHex = safeCssColor(borderColors[el.id], "");
+
+    if (el.type === "button") {
+      const btnBg =
+        safeCssColor(el.backgroundColor, "transparent") !== "transparent"
+          ? safeCssColor(el.backgroundColor, "#111622")
+          : "#111622";
+      const btnColor = safeCssColor(el.color, "#ffffff");
+      const borderRule = borderHex && borderHex !== "transparent" ? `border:1px solid ${borderHex};` : "border:none;";
+      return `<button type="button" class="gc-web-btn" ${idAttr} style="${boxStyle}background:${btnBg};color:${btnColor};font-size:${fontSizeCss};font-weight:${fontWeight};padding:0 ${padCss};border-radius:${radiusCss};${borderRule}">${escapeHtmlText(el.text ?? "Continue")}</button>`;
+    }
+
+    if (el.type === "input") {
+      const inpBg = safeCssColor(el.backgroundColor, "#ffffff");
+      const inpColor = safeCssColor(el.color, "#111622");
+      const inpBorder = borderHex && borderHex !== "transparent" ? borderHex : "#cbd5e1";
+      return `<input type="text" readonly class="gc-web-input" ${idAttr} value="${escapeHtmlText(el.text ?? "Input field")}" style="${boxStyle}background:${inpBg === "transparent" ? "#ffffff" : inpBg};color:${inpColor};font-size:${fontSizeCss};padding:0 ${padCss};border-radius:${radiusCss};border:1px solid ${inpBorder};" />`;
+    }
+
+    if (el.type === "image") {
+      const imgBorder = borderHex && borderHex !== "transparent" ? borderHex : "#d5d1c5";
+      return `<div class="gc-web-img" ${idAttr} style="${boxStyle}border:1px dashed ${imgBorder};border-radius:${radiusCss};font-size:${scaleCqw(12)};">${escapeHtmlText(el.text ?? "Media")}</div>`;
+    }
+
+    if (el.type === "container") {
+      const cBg = safeCssColor(el.backgroundColor, "transparent");
+      const cInk = safeCssColor(el.color, defaultInk);
+      const cBorder = borderHex && borderHex !== "transparent" ? `border:1px solid ${borderHex};` : "";
+      if (safeBaseSrc) {
+        return `<div class="gc-web-container-patch" ${idAttr} style="${boxStyle}border-radius:${radiusCss};padding:${padCss};${cBg !== "transparent" ? `background:${cBg};opacity:0.12;` : ""}${cBorder}"></div>`;
+      }
+      return `<div class="gc-web-container" ${idAttr} style="${boxStyle}background:${cBg};color:${cInk};border-radius:${radiusCss};padding:${padCss};${cBorder}"></div>`;
+    }
+
+    const ink = safeCssColor(el.color, isLightHexColor(backdropColor) ? "#111622" : "#f8fafc");
+    const surfaceBg = safeBaseSrc
+      ? backdropColor
+      : safeCssColor(el.backgroundColor, "transparent");
+    const textPad = el.padding !== undefined ? `padding:0 ${padCss};` : "";
+    return `<div class="gc-web-text" ${idAttr} style="${boxStyle}min-height:${box.heightPercent}%;height:auto;background:${surfaceBg};color:${ink};font-size:${fontSizeCss};font-weight:${fontWeight};text-align:${align};border-radius:${radiusCss};${textPad}">${escapeHtmlText(el.text ?? "")}</div>`;
+  };
+
+  let layerHtml = "";
+  let layoutMode = "website-spatial";
+
+  if (safeBaseSrc && baselineDoc) {
+    layoutMode = "website-visual-diff";
+    const diffs = computeDocumentElementDiffs(baselineDoc, document);
+    const patchedNodesHtml = diffs
+      .map((diff) =>
+        renderPositionedElement(diff.after, diff.boxPercent, diff.resolvedBackdropColor),
+      )
+      .join("\n      ");
+    layerHtml = `<img class="gc-web-base" src="${escapeHtmlText(safeBaseSrc)}" alt="${escapeHtmlText(componentTitle)}" />
+      ${patchedNodesHtml}`;
+  } else {
+    const ordered = [...document.elements].sort((a, b) => {
+      if (a.type === "container" && b.type !== "container") return -1;
+      if (a.type !== "container" && b.type === "container") return 1;
+      return a.y - b.y || a.x - b.x;
+    });
+    layerHtml = ordered
+      .map((el) =>
+        renderPositionedElement(
+          el,
+          {
+            leftPercent: Number(Math.max(0, Math.min(99, (el.x / docW) * 100)).toFixed(4)),
+            topPercent: Number(Math.max(0, Math.min(99.5, (el.y / docH) * 100)).toFixed(4)),
+            widthPercent: Number(Math.max(0.5, (el.width / docW) * 100).toFixed(4)),
+            heightPercent: Number(Math.max(0.25, (el.height / docH) * 100).toFixed(4)),
+          },
+          resolveElementBackdropColor(el, document),
+        ),
+      )
+      .join("\n      ");
+  }
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtmlText(componentTitle)}</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: ${bg};
+      color: ${defaultInk};
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .gc-web-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: ${docW} / ${docH};
+      container-type: inline-size;
+      overflow: hidden;
+      background: ${bg};
+    }
+    .gc-web-base {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+    }
+    .gc-web-text {
+      display: flex;
+      align-items: center;
+      line-height: 1.35;
+      overflow-wrap: break-word;
+      z-index: 4;
+    }
+    .gc-web-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+      z-index: 6;
+      box-shadow: 0 2px 8px rgba(17, 22, 34, 0.14);
+    }
+    .gc-web-input {
+      z-index: 5;
+    }
+    .gc-web-img {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(248, 250, 252, 0.72);
+      color: ${defaultInk};
+      z-index: 2;
+    }
+    .gc-web-container, .gc-web-container-patch {
+      pointer-events: none;
+      z-index: 1;
+    }
+  </style>
+</head>
+<body>
+  <main class="gc-web-stage" data-document-id="${escapeHtmlText(document.id)}" data-source="website-dom" data-layout="${layoutMode}">
+    ${layerHtml}
+  </main>
+</body>
+</html>`;
+}
+
 /**
  * Renders an EditorDocument into a self-contained, sandbox-safe responsive HTML document
  * without external network assets, scripts, or baked-in annotation stickers.
@@ -1793,7 +2215,11 @@ function escapeHtmlText(value: string): string {
 export function renderEditorDocumentToHtml(
   document: EditorDocument,
   componentTitle = "Gocara Redesigned UI",
+  options?: RenderEditorHtmlOptions,
 ): string {
+  if (document.source === "website-dom") {
+    return renderWebsiteDomToHtml(document, componentTitle, options);
+  }
   const lightSurface = isLightHexColor(document.backgroundColor);
   const bg = safeCssColor(document.backgroundColor, "#ffffff");
   const defaultInk = lightSurface ? "#111622" : "#f8fafc";
@@ -2055,14 +2481,21 @@ export function createDesignSnapshot(
   appliedChangeIds: string[] = [],
   appliedChangesSummary: StructuredDesignChange[] = [],
   revision = 0,
+  baselineDocument?: EditorDocument,
 ): DesignArtifactSnapshot {
-  const html = renderEditorDocumentToHtml(document, projectName);
+  const effectiveBaseline = baselineDocument ?? (revision === 0 ? document : undefined);
+  const html = renderEditorDocumentToHtml(
+    document,
+    projectName,
+    effectiveBaseline ? { baselineDocument: effectiveBaseline } : undefined,
+  );
   const tsx = generateDualPaneReactTailwindCode(document, projectName);
   return {
     id: `${document.id}-rev-${revision}`,
     revision,
     projectName,
     document,
+    ...(effectiveBaseline ? { baselineDocument: effectiveBaseline } : {}),
     appliedChangeIds: [...appliedChangeIds],
     appliedChangesSummary: [...appliedChangesSummary],
     html,
@@ -2328,12 +2761,14 @@ export function applyFixesToDesignSnapshot(
     elements: nextElements,
   };
 
+  const baselineDoc = currentSnapshot.baselineDocument ?? currentSnapshot.document;
   const nextSnapshot = createDesignSnapshot(
     nextDoc,
     currentSnapshot.projectName,
     Array.from(appliedIds),
     nextSummaries,
     currentSnapshot.revision + 1,
+    baselineDoc,
   );
 
   return {

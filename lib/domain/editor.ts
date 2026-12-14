@@ -9,6 +9,15 @@ export type EditorDocumentSource =
   | "website-raster"
   | "manual";
 
+export interface CapturedWebsiteHtmlSnapshot {
+  htmlClass?: string;
+  bodyClass?: string;
+  htmlStyle?: string;
+  bodyStyle?: string;
+  cssText: string;
+  bodyHtml: string;
+}
+
 export interface DesignReconstructionMeta {
   source: Exclude<EditorDocumentSource, "manual">;
   confidence: number;
@@ -20,6 +29,8 @@ export interface DesignReconstructionMeta {
   elementRoles?: Record<string, string>;
   borderColors?: Record<string, string>;
   sourceTags?: Record<string, string>;
+  elementBackdrops?: Record<string, string>;
+  capturedWebsiteSnapshot?: CapturedWebsiteHtmlSnapshot;
 }
 
 export interface EditableElement {

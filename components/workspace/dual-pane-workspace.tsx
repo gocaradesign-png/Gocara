@@ -8,6 +8,7 @@ import { AuditCertificateCard } from "@/components/audit-certificate-card";
 import { FigmaBridgeModal, type FigmaBridgeSyncData } from "@/components/figma-bridge-modal";
 import { UxAuditExportPanel } from "@/components/workspace/ux-audit-export-panel";
 import { BetaFeedbackModal } from "@/components/beta/beta-feedback-modal";
+import { CheckIcon, ThumbsDownIcon, ThumbsUpIcon } from "@/components/ui/icons";
 import {
   EARLY_ACCESS_LABEL,
   hasShownSessionFeedbackPrompt,
@@ -142,6 +143,120 @@ const WORKFLOW_STEPS: Array<{ id: WorkflowStep; label: string; number: string }>
   { id: "export", label: "Export", number: "06" },
 ];
 
+function SandboxedAfterIframe({
+  hostRef,
+  html,
+  title,
+  afterViewport,
+  isWebsiteCapturedHtml,
+  targetDesktopWidth,
+  afterHostWidth,
+  canvasViewportWidth,
+  boxHeightPx,
+  withBoxShadow,
+  children,
+}: {
+  hostRef: React.RefObject<HTMLDivElement | null>;
+  html: string;
+  title: string;
+  afterViewport: SandboxViewportMode;
+  isWebsiteCapturedHtml: boolean;
+  targetDesktopWidth: number;
+  afterHostWidth: number;
+  canvasViewportWidth: number;
+  boxHeightPx: number;
+  withBoxShadow?: boolean;
+  children?: React.ReactNode;
+}) {
+  const targetViewportPx =
+    afterViewport === "mobile"
+      ? 390
+      : afterViewport === "tablet"
+      ? 768
+      : isWebsiteCapturedHtml
+      ? Math.max(1024, targetDesktopWidth || 1440)
+      : 0;
+  const measuredHost =
+    afterHostWidth ||
+    (canvasViewportWidth > 0
+      ? withBoxShadow
+        ? Math.max(260, Math.floor((canvasViewportWidth - 36) / 2))
+        : canvasViewportWidth
+      : 0);
+  const useScaledViewport = isWebsiteCapturedHtml && targetViewportPx > 0 && measuredHost > 0;
+  const scale = useScaledViewport ? Math.min(1, measuredHost / targetViewportPx) : 1;
+  const scaledIframeHeight = Math.round(boxHeightPx / scale);
+
+  return (
+    <div
+      ref={hostRef}
+      style={{
+        position: "relative",
+        width: "100%",
+        display: "flex",
+        justifyContent: "center",
+      }}
+    >
+      {useScaledViewport ? (
+        <div
+          style={{
+            width: `${Math.round(targetViewportPx * scale)}px`,
+            maxWidth: "100%",
+            height: `${boxHeightPx}px`,
+            overflow: "hidden",
+            border: "1px solid #d5d1c5",
+            borderRadius: "8px",
+            background: "#ffffff",
+            ...(withBoxShadow ? { boxShadow: "0 4px 14px rgba(17, 22, 34, 0.08)" } : {}),
+            transition: "width 0.18s ease",
+          }}
+        >
+          <iframe
+            sandbox="allow-scripts"
+            srcDoc={html}
+            title={title}
+            data-testid="after-redesign-iframe"
+            data-after-viewport={afterViewport}
+            data-viewport-px={String(targetViewportPx)}
+            style={{
+              width: `${targetViewportPx}px`,
+              height: `${scaledIframeHeight}px`,
+              border: "none",
+              background: "#ffffff",
+              display: "block",
+              transform: scale < 1 ? `scale(${scale})` : undefined,
+              transformOrigin: "top left",
+            }}
+          />
+        </div>
+      ) : (
+        <iframe
+          sandbox="allow-scripts"
+          srcDoc={html}
+          title={title}
+          data-testid="after-redesign-iframe"
+          style={{
+            width:
+              afterViewport === "mobile"
+                ? "min(100%, 390px)"
+                : afterViewport === "tablet"
+                ? "min(100%, 768px)"
+                : "100%",
+            height: `${boxHeightPx}px`,
+            border: "1px solid #d5d1c5",
+            borderRadius: "8px",
+            background: "#ffffff",
+            display: "block",
+            ...(withBoxShadow ? { boxShadow: "0 4px 14px rgba(17, 22, 34, 0.08)" } : {}),
+            transition: "width 0.18s ease",
+          }}
+        />
+      )}
+      {children}
+    </div>
+  );
+}
+
 export function DualPaneWorkspace({
   projectId,
   projectName,
@@ -186,6 +301,10 @@ export function DualPaneWorkspace({
       initialDocument.source === "website-dom" ||
       !screenshotUrl);
 
+  const isWebsiteCapturedHtml =
+    initialDocument.source === "website-dom" &&
+    Boolean(initialDocument.reconstruction?.capturedWebsiteSnapshot);
+
   const reconstructionSourceLabel =
     initialDocument.source === "website-dom"
       ? "Extracted Website DOM"
@@ -205,6 +324,7 @@ export function DualPaneWorkspace({
   const [zoomPercent, setZoomPercent] = useState<number>(DEFAULT_FIT_ZOOM);
   const [isFitWidth, setIsFitWidth] = useState<boolean>(true);
   const [canvasViewportWidth, setCanvasViewportWidth] = useState<number>(0);
+  const [afterHostWidth, setAfterHostWidth] = useState<number>(0);
   const [naturalImageSize, setNaturalImageSize] = useState<{ width: number; height: number } | null>(null);
 
   // Canonical Shared Design State: originalDesign -> updatedDesign -> approvedDesign -> validationReport
@@ -226,6 +346,7 @@ export function DualPaneWorkspace({
   const issueCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const canvasTargetRefs = useRef<Record<string, HTMLElement | null>>({});
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+  const afterHostRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const container = canvasScrollRef.current;
@@ -298,6 +419,29 @@ export function DualPaneWorkspace({
   // Canonical active snapshot & computed scores (score ONLY updates from validated results)
   const activeCanonicalDesign = approvedDesign ?? updatedDesign;
   const workingDoc = activeCanonicalDesign.document;
+
+  useEffect(() => {
+    const host = afterHostRef.current;
+    if (!host) return;
+
+    const updateAfterWidth = () => {
+      const w = Math.max(200, Math.round(host.clientWidth));
+      setAfterHostWidth((prev) => (prev === w ? prev : w));
+    };
+
+    updateAfterWidth();
+
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateAfterWidth);
+      return () => window.removeEventListener("resize", updateAfterWidth);
+    }
+
+    const observer = new ResizeObserver(() => {
+      updateAfterWidth();
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [canvasMode, afterViewport, activeCanonicalDesign.revision, isLiveRedesignSupported]);
 
   const computedBaselineDualAxis = useMemo<DualAxisScoreSummary>(
     () =>
@@ -550,6 +694,7 @@ export function DualPaneWorkspace({
         Array.from(nextAppliedIds),
         nextSummaries,
         updatedDesign.revision + 1,
+        originalDesign.document,
       ),
     );
     setApprovedDesign(null);
@@ -653,10 +798,10 @@ export function DualPaneWorkspace({
           position: "sticky",
           top: 0,
           zIndex: 40,
-          background: "rgba(252, 251, 247, 0.94)",
-          backdropFilter: "blur(18px)",
+          background: "#fcfbf7",
           borderBottom: "1px solid #e6e3da",
-          padding: "14px 28px",
+          padding: "12px 24px",
+          fontVariantNumeric: "tabular-nums",
         }}
       >
         <div
@@ -667,11 +812,11 @@ export function DualPaneWorkspace({
             alignItems: "center",
             justifyContent: "space-between",
             flexWrap: "wrap",
-            gap: "16px",
+            gap: "12px",
           }}
         >
           {/* Brand + Breadcrumb */}
-          <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
             <Link href="/" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
               <GocaraLogo variant="compact" size={26} inverted idSuffix="dual-pane-header" />
             </Link>
@@ -688,7 +833,7 @@ export function DualPaneWorkspace({
               Projects
             </Link>
             <span style={{ color: "#d5d1c5", fontSize: "16px" }} aria-hidden="true">/</span>
-            <span style={{ fontSize: "15px", fontWeight: 600, color: "#111622" }}>
+            <span style={{ fontSize: "14px", fontWeight: 500, color: "#111622" }}>
               {projectName}
             </span>
             {isDemoMode ? (
@@ -697,7 +842,7 @@ export function DualPaneWorkspace({
                 data-testid="demo-mode-badge"
                 title="Interactive sample project — isolated from real user projects and exports."
               >
-                Demo Project · Isolated Sample
+                Demo sample
               </span>
             ) : (
               <span
@@ -711,10 +856,11 @@ export function DualPaneWorkspace({
             {sourceLabel && (
               <span
                 style={{
+                  fontFamily: "var(--gc-font-mono)",
                   fontSize: "12px",
-                  fontWeight: 500,
-                  padding: "3px 10px",
-                  borderRadius: "999px",
+                  fontWeight: 400,
+                  padding: "4px 8px",
+                  borderRadius: "6px",
                   background: "#f7f5ed",
                   border: "1px solid #e6e3da",
                   color: "#3c4453",
@@ -774,9 +920,9 @@ export function DualPaneWorkspace({
                       color: isCurrent ? "#111622" : isPast ? "#3c4453" : "#657082",
                       boxShadow: isCurrent ? "0 1px 4px rgba(17, 22, 34, 0.08)" : "none",
                       fontSize: "13px",
-                      fontWeight: isCurrent ? 600 : 500,
+                      fontWeight: isCurrent ? 500 : 400,
                       cursor: "pointer",
-                      transition: "all 0.15s ease",
+                      transition: "background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
                     }}
                   >
                     <span
@@ -918,18 +1064,19 @@ export function DualPaneWorkspace({
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
-                    gap: "6px",
-                    padding: "7px 11px",
-                    borderRadius: "10px",
+                    gap: "8px",
+                    padding: "6px 12px",
+                    borderRadius: "8px",
                     background: "#f7f5ed",
                     border: "1px solid #e6e3da",
-                    fontSize: "12.5px",
-                    fontWeight: 600,
+                    fontSize: "13px",
+                    fontWeight: 500,
                     color: "#111622",
+                    fontVariantNumeric: "tabular-nums",
                   }}
                 >
                   <span style={{ color: "#657082" }}>Website Score</span>
-                  <strong style={{ color: overallScore >= 80 ? "#166534" : "#b45309" }}>
+                  <strong style={{ color: overallScore >= 80 ? "#166534" : "#b45309", fontWeight: 600 }}>
                     {overallScore}/100
                   </strong>
                 </div>
@@ -941,13 +1088,14 @@ export function DualPaneWorkspace({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: "8px",
-                padding: "7px 12px",
-                borderRadius: "10px",
+                padding: "6px 12px",
+                borderRadius: "8px",
                 background: "#ffffff",
                 border: "1px solid #e6e3da",
                 fontSize: "13px",
-                fontWeight: 600,
+                fontWeight: 500,
                 color: "#111622",
+                fontVariantNumeric: "tabular-nums",
               }}
             >
               <span style={{ color: "#657082" }}>Overall</span>
@@ -955,28 +1103,28 @@ export function DualPaneWorkspace({
                 data-testid="workspace-ux-score"
                 style={{
                   color: currentScore >= 80 ? "#166534" : currentScore >= 65 ? "#b45309" : "#b91c1c",
-                  fontWeight: 700,
-                  fontSize: "15px",
+                  fontWeight: 600,
+                  fontSize: "14px",
                 }}
               >
                 {currentScore}/100
               </span>
               {currentScore > baselineScore && (
-                <span style={{ color: "#166534", fontSize: "13px", fontWeight: 700 }}>
+                <span style={{ color: "#166534", fontSize: "13px", fontWeight: 600 }}>
                   (+{currentScore - baselineScore})
                 </span>
               )}
               <span style={{ color: "#d5d1c5" }}>|</span>
               <span
                 data-testid="workspace-ui-score"
-                style={{ fontSize: "12px", color: "#3c4453", fontWeight: 600 }}
+                style={{ fontSize: "12px", color: "#3c4453", fontWeight: 500 }}
                 title="UI Visual Craft Score"
               >
                 UI {currentDualAxis.uiScore}
               </span>
               <span
                 data-testid="workspace-ux-subscore"
-                style={{ fontSize: "12px", color: "#3c4453", fontWeight: 600 }}
+                style={{ fontSize: "12px", color: "#3c4453", fontWeight: 500 }}
                 title="UX Usability Score"
               >
                 UX {currentDualAxis.uxScore}
@@ -1101,23 +1249,23 @@ export function DualPaneWorkspace({
             }}
           >
             <div>
-              <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 700, letterSpacing: "-0.02em", color: "#111622" }}>
+              <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 500, letterSpacing: "-0.015em", color: "#111622" }}>
                 {canvasMode === "original"
                   ? "Original Design (Baseline)"
                   : canvasMode === "heatmap"
                   ? "Cognitive Attention Heatmap"
                   : canvasMode === "compare"
                   ? "Before / After Comparison"
-                  : "Updated Visual Representation"}
+                  : "Redesigned Preview"}
               </h2>
               <p style={{ margin: "4px 0 0 0", fontSize: "14px", color: "#657082" }}>
                 {!isLiveRedesignSupported && (canvasMode === "fixed" || canvasMode === "compare")
-                  ? "Editable reconstruction is not available for this input yet. Original capture and audit issues remain active."
+                  ? "Editable reconstruction is not available for this input yet. Original capture and audit issues remain active"
                   : canvasMode === "fixed" && appliedCount > 0
                   ? `${reconstructionSourceLabel} · ${appliedCount} change${appliedCount === 1 ? "" : "s"} staged in Updated Design (rev #${activeCanonicalDesign.revision})`
                   : canvasMode === "compare"
                   ? `${reconstructionSourceLabel} · Side-by-side comparison of original capture vs live redesigned output`
-                  : `${reconstructionSourceLabel} · Inspect detected friction pins and toggle between design states.`}
+                  : `${reconstructionSourceLabel} · Inspect detected friction pins and toggle between design states`}
               </p>
             </div>
 
@@ -1458,6 +1606,7 @@ export function DualPaneWorkspace({
                                 }}
                                 data-testid={`issue-target-${fix.number}`}
                                 data-active={String(isActive)}
+                                data-hovered={String(isHovered)}
                                 onClick={() => handleSelectIssueFromPin(fix.id)}
                                 onMouseEnter={() => handleHoverIssueStart(fix.id)}
                                 onMouseLeave={() => handleHoverIssueEnd(fix.id)}
@@ -1469,9 +1618,10 @@ export function DualPaneWorkspace({
                                   height: `${box.heightPercent}%`,
                                   border: `${isActive || isHovered ? 2 : 1.5}px solid ${palette.stroke}`,
                                   background: isActive || isHovered ? palette.activeTint : palette.tint,
+                                  boxShadow: isActive || isHovered ? palette.glow : "none",
                                   borderRadius: "8px",
                                   cursor: "pointer",
-                                  zIndex: isActive ? 25 : 18,
+                                  zIndex: isActive ? 25 : isHovered ? 22 : 18,
                                 }}
                               >
                                 <span
@@ -1563,7 +1713,7 @@ export function DualPaneWorkspace({
                     >
                       {isLiveRedesignSupported
                         ? validationReport
-                          ? `AFTER (${currentScore}/100 · +${currentScore - baselineScore} pts)`
+                          ? `AFTER · ${currentScore}/100 · ${currentScore >= baselineScore ? `+${currentScore - baselineScore}` : `${currentScore - baselineScore}`}`
                           : `AFTER · Live Draft rev #${activeCanonicalDesign.revision} (${appliedCount} staged)`
                         : "AFTER · Unavailable"}
                     </div>
@@ -1597,29 +1747,18 @@ export function DualPaneWorkspace({
                   </div>
 
                   {isLiveRedesignSupported ? (
-                    <div style={{ width: "100%", display: "flex", justifyContent: "center" }}>
-                      <iframe
-                        sandbox="allow-scripts"
-                        srcDoc={activeCanonicalDesign.html}
-                        title={`Live redesigned UI for ${projectName}`}
-                        data-testid="after-redesign-iframe"
-                        style={{
-                          width:
-                            afterViewport === "mobile"
-                              ? "min(100%, 390px)"
-                              : afterViewport === "tablet"
-                              ? "min(100%, 768px)"
-                              : "100%",
-                          height: "480px",
-                          border: "1px solid #d5d1c5",
-                          borderRadius: "8px",
-                          background: "#ffffff",
-                          display: "block",
-                          boxShadow: "0 4px 14px rgba(17, 22, 34, 0.08)",
-                          transition: "width 0.18s ease",
-                        }}
-                      />
-                    </div>
+                    <SandboxedAfterIframe
+                      hostRef={afterHostRef}
+                      html={activeCanonicalDesign.html}
+                      title={`Live redesigned UI for ${projectName}`}
+                      afterViewport={afterViewport}
+                      isWebsiteCapturedHtml={isWebsiteCapturedHtml}
+                      targetDesktopWidth={initialDocument.width}
+                      afterHostWidth={afterHostWidth}
+                      canvasViewportWidth={canvasViewportWidth}
+                      boxHeightPx={isWebsiteCapturedHtml ? 560 : 480}
+                      withBoxShadow
+                    />
                   ) : (
                     <div
                       data-testid="live-redesign-fallback"
@@ -1696,37 +1835,19 @@ export function DualPaneWorkspace({
                     ))}
                   </div>
                 </div>
-                <div style={{ position: "relative", width: "100%", display: "flex", justifyContent: "center" }}>
-                  <iframe
-                    sandbox="allow-scripts"
-                    srcDoc={activeCanonicalDesign.html}
-                    title={`Live redesigned preview for ${projectName}`}
-                    data-testid="after-redesign-iframe"
-                    style={{
-                      width:
-                        afterViewport === "mobile"
-                          ? "min(100%, 390px)"
-                          : afterViewport === "tablet"
-                          ? "min(100%, 768px)"
-                          : "100%",
-                      height: "540px",
-                      border: "1px solid #d5d1c5",
-                      borderRadius: "8px",
-                      background: "#ffffff",
-                      display: "block",
-                      transition: "width 0.18s ease",
-                    }}
-                  />
-
-                  {/* Independent Annotation Overlay Layer (Never inside iframe srcDoc; 0 nodes when Show Annotations OFF) */}
-                  {showAnnotations && (
-                    <div
-                      style={{
-                        position: "absolute",
-                        inset: 0,
-                        pointerEvents: "none",
-                      }}
-                    >
+                <SandboxedAfterIframe
+                  hostRef={afterHostRef}
+                  html={activeCanonicalDesign.html}
+                  title={`Live redesigned preview for ${projectName}`}
+                  afterViewport={afterViewport}
+                  isWebsiteCapturedHtml={isWebsiteCapturedHtml}
+                  targetDesktopWidth={initialDocument.width}
+                  afterHostWidth={afterHostWidth}
+                  canvasViewportWidth={canvasViewportWidth}
+                  boxHeightPx={isWebsiteCapturedHtml ? 620 : 540}
+                >
+                  {showAnnotations && initialDocument.source !== "website-dom" && (
+                    <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
                       {fixes.map((fix) => {
                         const isActive = activeIssueId === fix.id;
                         const isHovered = hoveredIssueId === fix.id;
@@ -1788,7 +1909,7 @@ export function DualPaneWorkspace({
                       })}
                     </div>
                   )}
-                </div>
+                </SandboxedAfterIframe>
               </div>
             ) : screenshotUrl ? (
               /* SCREENSHOT WORKSPACE CANVAS (Fit Width by default, vertically scrollable, aspect-locked overlays) */
@@ -2244,11 +2365,13 @@ export function DualPaneWorkspace({
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <span style={{ fontSize: "16px" }}>✨</span>
+                <span style={{ color: "#166534", display: "inline-flex" }}>
+                  <CheckIcon size={16} />
+                </span>
                 <div>
-                  <span style={{ fontSize: "14px", fontWeight: 600, color: "#111622" }}>
+                  <span style={{ fontSize: "14px", fontWeight: 500, color: "#111622" }}>
                     {validationReport
-                      ? `${resolvedCount} of ${fixes.length} Issues Verified Resolved (rev #${activeCanonicalDesign.revision})`
+                      ? `${resolvedCount} of ${fixes.length} issues verified resolved (rev #${activeCanonicalDesign.revision})`
                       : `${appliedCount} change${appliedCount === 1 ? "" : "s"} staged in Updated Design (rev #${updatedDesign.revision})`}
                   </span>
                   <span style={{ fontSize: "13px", color: "#657082", display: "block" }}>
@@ -2509,7 +2632,7 @@ export function DualPaneWorkspace({
                   cursor: "pointer",
                 }}
               >
-                Path A: AI Redesign ({fixes.filter((f) => !f.applied).length} open)
+                AI Fixes ({fixes.filter((f) => !f.applied).length} open)
               </button>
               <button
                 type="button"
@@ -2521,11 +2644,11 @@ export function DualPaneWorkspace({
                   background: inspectorTab === "manual-editor" ? "#111622" : "#f7f5ed",
                   color: inspectorTab === "manual-editor" ? "#ffffff" : "#3c4453",
                   fontSize: "13px",
-                  fontWeight: 600,
+                  fontWeight: 500,
                   cursor: "pointer",
                 }}
               >
-                Path B: Manual Editor
+                Manual Editor
               </button>
               <button
                 type="button"
@@ -2537,7 +2660,7 @@ export function DualPaneWorkspace({
                   background: inspectorTab === "code" ? "#111622" : "#f7f5ed",
                   color: inspectorTab === "code" ? "#ffffff" : "#3c4453",
                   fontSize: "13px",
-                  fontWeight: 600,
+                  fontWeight: 500,
                   cursor: "pointer",
                 }}
               >
@@ -2550,17 +2673,17 @@ export function DualPaneWorkspace({
                 type="button"
                 onClick={handleApplyAllFixes}
                 style={{
-                  padding: "7px 14px",
+                  padding: "8px 14px",
                   borderRadius: "8px",
                   border: "1px solid #b9ec61",
                   background: "#ccf381",
                   color: "#111622",
                   fontSize: "13px",
-                  fontWeight: 700,
+                  fontWeight: 600,
                   cursor: "pointer",
                 }}
               >
-                Apply All AI Fixes ✨
+                Apply All AI Fixes
               </button>
             )}
           </div>
@@ -3205,12 +3328,11 @@ export function DualPaneWorkspace({
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(17, 22, 34, 0.48)",
-            backdropFilter: "blur(8px)",
+            background: "rgba(17, 22, 34, 0.45)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            zIndex: 100,
+            zIndex: 120,
             padding: "20px",
           }}
         >
@@ -3286,11 +3408,44 @@ export function DualPaneWorkspace({
                 </div>
               </div>
 
-              <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "12px", padding: "16px" }}>
-                <span style={{ fontSize: "12px", color: "#166534", fontWeight: 600 }}>WCAG Compliance</span>
+              <div
+                style={{
+                  background: validationSummary.wcagContrastPass ? "#f0fdf4" : "#fff7ed",
+                  border: validationSummary.wcagContrastPass ? "1px solid #bbf7d0" : "1px solid #fed7aa",
+                  borderRadius: "12px",
+                  padding: "16px",
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: "12px",
+                    color: validationSummary.wcagContrastPass ? "#166534" : "#9a3412",
+                    fontWeight: 600,
+                  }}
+                >
+                  Contrast Check
+                </span>
                 <div style={{ marginTop: "4px" }}>
-                  <span style={{ fontSize: "18px", fontWeight: 700, color: "#166534" }}>AAA Verified</span>
-                  <span style={{ fontSize: "12px", color: "#15803d", display: "block" }}>7.4:1 contrast envelope</span>
+                  <span
+                    style={{
+                      fontSize: "18px",
+                      fontWeight: 700,
+                      color: validationSummary.wcagContrastPass ? "#166534" : "#9a3412",
+                    }}
+                  >
+                    {validationSummary.wcagContrastPass ? "WCAG AA Pass" : "Needs Contrast Fix"}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: "12px",
+                      color: validationSummary.wcagContrastPass ? "#15803d" : "#9a3412",
+                      display: "block",
+                    }}
+                  >
+                    {validationReport
+                      ? `${validationReport.resolvedIssueIds.length} verified resolved`
+                      : `${appliedCount} staged · validate to score`}
+                  </span>
                 </div>
               </div>
             </div>
@@ -3440,12 +3595,11 @@ export function DualPaneWorkspace({
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(17, 22, 34, 0.5)",
-            backdropFilter: "blur(8px)",
+            background: "rgba(17, 22, 34, 0.45)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            zIndex: 100,
+            zIndex: 120,
             padding: "20px",
           }}
         >
@@ -3596,7 +3750,7 @@ export function DualPaneWorkspace({
                 setShowFeedbackModal(true);
               }}
             >
-              👍
+              <ThumbsUpIcon size={16} />
             </button>
             <button
               type="button"
@@ -3608,7 +3762,7 @@ export function DualPaneWorkspace({
                 setShowFeedbackModal(true);
               }}
             >
-              👎
+              <ThumbsDownIcon size={16} />
             </button>
             <button
               type="button"

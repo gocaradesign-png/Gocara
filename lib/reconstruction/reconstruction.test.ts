@@ -230,4 +230,70 @@ describe("Editable Design Reconstruction Pipeline", () => {
     assert.equal(res.document, undefined);
     assert.equal(res.reason, "Editable reconstruction is not available for this input yet.");
   });
+
+  it("normalizes oklch and oklab Tailwind v4 computed colors to hex", () => {
+    const slateHex = normalizeCssColorToHex("oklch(0.279 0.041 260.031)", "#000000");
+    assert.match(slateHex, /^#[0-9a-f]{6}$/);
+    assert.notEqual(slateHex, "#000000");
+
+    const whiteAlpha = normalizeCssColorToHex("oklab(0.999994 0.0000455 0.0000201 / 0.8)", "#000000");
+    assert.equal(whiteAlpha, "#ffffff");
+
+    const invisible = normalizeCssColorToHex("oklch(0.5 0.1 240 / 0)", "#000000");
+    assert.equal(invisible, "transparent");
+  });
+
+  it("sanitizes captured website HTML/CSS snapshots cleanly", () => {
+    const domSnapshot: RawExtractedDomSnapshot = {
+      url: "https://example.com",
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      scrollHeight: 2400,
+      backgroundColor: "#ffffff",
+      elements: [
+        {
+          id: "web-h1-1",
+          tag: "h1",
+          role: "heading",
+          type: "text",
+          text: "Hero Title",
+          x: 80,
+          y: 120,
+          width: 480,
+          height: 56,
+          fontSize: 36,
+          color: "#ffffff",
+        },
+        {
+          id: "web-button-2",
+          tag: "button",
+          role: "cta",
+          type: "button",
+          text: "Start Now",
+          x: 80,
+          y: 220,
+          width: 140,
+          height: 36,
+          fontSize: 14,
+          color: "#cbd5e1",
+          backgroundColor: "#1d4ed8",
+        },
+      ],
+      capturedHtmlSnapshot: {
+        htmlClass: "reveal-ready",
+        cssText: `@import url("https://evil.test/x.css"); .hero { color: #ffffff; }`,
+        bodyHtml: `<section class="hero"><h1 data-gocara-id="web-h1-1" onclick="alert(1)">Hero Title</h1><button data-gocara-id="web-button-2">Start Now</button><script>window.hacked=1;</script></section>`,
+      },
+    };
+
+    const res = reconstructEditorDocumentFromDom(domSnapshot, { projectId: "test-html" });
+    assert.equal(res.supported, true);
+    const captured = res.document?.reconstruction?.capturedWebsiteSnapshot;
+    assert.ok(captured);
+    assert.equal(captured.htmlClass, "reveal-ready");
+    assert.doesNotMatch(captured.cssText, /@import/i);
+    assert.doesNotMatch(captured.bodyHtml, /<script/i);
+    assert.doesNotMatch(captured.bodyHtml, /onclick=/i);
+    assert.match(captured.bodyHtml, /data-gocara-id="web-h1-1"/);
+  });
 });

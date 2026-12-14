@@ -1,4 +1,10 @@
-import type { Alignment, EditableElement, EditorDocument, ElementType } from "../domain/editor.ts";
+import type {
+  Alignment,
+  CapturedWebsiteHtmlSnapshot,
+  EditableElement,
+  EditorDocument,
+  ElementType,
+} from "../domain/editor.ts";
 
 export type ExtractedElementRole =
   | "nav"
@@ -27,6 +33,7 @@ export interface RawExtractedDomElement {
   fontWeight?: number;
   color?: string;
   backgroundColor?: string;
+  backdropColor?: string;
   borderRadius?: number;
   padding?: number;
   borderColor?: string;
@@ -41,6 +48,7 @@ export interface RawExtractedDomSnapshot {
   scrollHeight: number;
   backgroundColor: string;
   elements: RawExtractedDomElement[];
+  capturedHtmlSnapshot?: CapturedWebsiteHtmlSnapshot;
 }
 
 export interface WebsiteDomReconstructionResult {
@@ -66,8 +74,33 @@ function toHexByte(n: number): string {
   return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
 }
 
+function linearToSrgbByte(linear: number): number {
+  const clamped = Math.max(0, Math.min(1, linear));
+  const srgb =
+    clamped <= 0.0031308
+      ? 12.92 * clamped
+      : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, Math.round(srgb * 255)));
+}
+
+function oklabToHex(L: number, a: number, b: number): string {
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.291485548 * b;
+
+  const l = l_ * l_ * l_;
+  const m = m_ * m_ * m_;
+  const s = s_ * s_ * s_;
+
+  const r = linearToSrgbByte(+4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
+  const g = linearToSrgbByte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
+  const bl = linearToSrgbByte(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s);
+
+  return `#${toHexByte(r)}${toHexByte(g)}${toHexByte(bl)}`;
+}
+
 /**
- * Normalizes CSS colors (rgb/rgba/hex/named) into safe hex strings or "transparent".
+ * Normalizes CSS colors (rgb/rgba/hex/oklch/oklab/named) into safe hex strings or "transparent".
  */
 export function normalizeCssColorToHex(raw: string | undefined, fallback: string): string {
   if (!raw || typeof raw !== "string") return fallback;
@@ -88,6 +121,46 @@ export function normalizeCssColorToHex(raw: string | undefined, fallback: string
     const alpha = rgbMatch[4] !== undefined ? Number(rgbMatch[4]) : 1;
     if (alpha <= 0.05) return "transparent";
     return `#${toHexByte(Number(rgbMatch[1]))}${toHexByte(Number(rgbMatch[2]))}${toHexByte(Number(rgbMatch[3]))}`;
+  }
+
+  const oklchMatch = trimmed.match(
+    /^oklch\(\s*([\d.]+%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?(?:\s*\/\s*([\d.]+%?))?\s*\)$/,
+  );
+  if (oklchMatch) {
+    const rawL = oklchMatch[1]!;
+    const L = rawL.endsWith("%") ? parseFloat(rawL) / 100 : parseFloat(rawL);
+    const C = parseFloat(oklchMatch[2]!);
+    const H = (parseFloat(oklchMatch[3]!) * Math.PI) / 180;
+    const rawAlpha = oklchMatch[4];
+    const alpha = rawAlpha
+      ? rawAlpha.endsWith("%")
+        ? parseFloat(rawAlpha) / 100
+        : parseFloat(rawAlpha)
+      : 1;
+    if (alpha <= 0.05) return "transparent";
+    if (Number.isFinite(L) && Number.isFinite(C) && Number.isFinite(H)) {
+      return oklabToHex(L, C * Math.cos(H), C * Math.sin(H));
+    }
+  }
+
+  const oklabMatch = trimmed.match(
+    /^oklab\(\s*([+-]?[\d.]+%?)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/,
+  );
+  if (oklabMatch) {
+    const rawL = oklabMatch[1]!;
+    const L = rawL.endsWith("%") ? parseFloat(rawL) / 100 : parseFloat(rawL);
+    const a = parseFloat(oklabMatch[2]!);
+    const b = parseFloat(oklabMatch[3]!);
+    const rawAlpha = oklabMatch[4];
+    const alpha = rawAlpha
+      ? rawAlpha.endsWith("%")
+        ? parseFloat(rawAlpha) / 100
+        : parseFloat(rawAlpha)
+      : 1;
+    if (alpha <= 0.05) return "transparent";
+    if (Number.isFinite(L) && Number.isFinite(a) && Number.isFinite(b)) {
+      return oklabToHex(L, a, b);
+    }
   }
 
   return fallback;
@@ -141,6 +214,7 @@ export function reconstructEditorDocumentFromDom(
   const elementRoles: Record<string, string> = {};
   const borderColors: Record<string, string> = {};
   const sourceTags: Record<string, string> = {};
+  const elementBackdrops: Record<string, string> = {};
 
   for (let idx = 0; idx < snapshot.elements.length && elements.length < 60; idx += 1) {
     const raw = snapshot.elements[idx];
@@ -186,6 +260,12 @@ export function reconstructEditorDocumentFromDom(
         borderColors[id] = hexBorder;
       }
     }
+    if (raw.backdropColor) {
+      const hexBackdrop = normalizeCssColorToHex(raw.backdropColor, "");
+      if (hexBackdrop && hexBackdrop !== "transparent") {
+        elementBackdrops[id] = hexBackdrop;
+      }
+    }
   }
 
   const interactiveOrTextCount = elements.filter(
@@ -201,7 +281,75 @@ export function reconstructEditorDocumentFromDom(
     };
   }
 
+function sanitizeClassTokens(value: string | undefined): string | undefined {
+  if (!value || typeof value !== "string") return undefined;
+  const cleaned = value.replace(/[^a-zA-Z0-9_:\-/\[\]\s.]/g, " ").replace(/\s+/g, " ").trim().slice(0, 1000);
+  return cleaned || undefined;
+}
+
+function sanitizeInlineStyleAttr(value: string | undefined): string | undefined {
+  if (!value || typeof value !== "string") return undefined;
+  const cleaned = value
+    .replace(/<\/?style/gi, "")
+    .replace(/expression\s*\([^)]*\)/gi, "")
+    .replace(/javascript:/gi, "")
+    .replace(/vbscript:/gi, "")
+    .replace(/url\(\s*['"]?(?:javascript:|vbscript:|data:text\/html)[^)]*\)/gi, "none")
+    .trim()
+    .slice(0, 4000);
+  return cleaned || undefined;
+}
+
+function sanitizeCapturedCss(value: string | undefined): string {
+  if (!value || typeof value !== "string") return "";
+  return value
+    .replace(/<\/style/gi, "")
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+    .replace(/@import\b[^;]+;/gi, "")
+    .replace(/expression\s*\(/gi, "/*blocked*/(")
+    .replace(/-moz-binding\s*:[^;}]+;?/gi, "")
+    .replace(/behavior\s*:[^;}]+;?/gi, "")
+    .slice(0, 650_000);
+}
+
+function sanitizeCapturedBodyHtml(value: string | undefined): string {
+  if (!value || typeof value !== "string") return "";
+  return value
+    .replace(/<script\b[\s\S]*?<\/script>/gi, "")
+    .replace(/<noscript\b[\s\S]*?<\/noscript>/gi, "")
+    .replace(/<iframe\b[\s\S]*?<\/iframe>/gi, "")
+    .replace(/<(?:object|embed|meta)\b[^>]*>/gi, "")
+    .replace(/<\/(?:object|embed)>/gi, "")
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s+srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(href|src|poster|xlink:href)\s*=\s*(['"])\s*(?:javascript:|vbscript:|data:text\/html)[^'"]*\2/gi, '$1="#"')
+    .slice(0, 950_000);
+}
+
+function sanitizeCapturedWebsiteSnapshot(
+  raw: CapturedWebsiteHtmlSnapshot | undefined,
+): CapturedWebsiteHtmlSnapshot | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const bodyHtml = sanitizeCapturedBodyHtml(raw.bodyHtml);
+  if (!bodyHtml.trim()) return undefined;
+  const cssText = sanitizeCapturedCss(raw.cssText);
+  const htmlClass = sanitizeClassTokens(raw.htmlClass);
+  const bodyClass = sanitizeClassTokens(raw.bodyClass);
+  const htmlStyle = sanitizeInlineStyleAttr(raw.htmlStyle);
+  const bodyStyle = sanitizeInlineStyleAttr(raw.bodyStyle);
+
+  return {
+    ...(htmlClass ? { htmlClass } : {}),
+    ...(bodyClass ? { bodyClass } : {}),
+    ...(htmlStyle ? { htmlStyle } : {}),
+    ...(bodyStyle ? { bodyStyle } : {}),
+    cssText,
+    bodyHtml,
+  };
+}
+
   const safeTitle = sanitizeVisibleText(snapshot.title, 140);
+  const capturedWebsiteSnapshot = sanitizeCapturedWebsiteSnapshot(snapshot.capturedHtmlSnapshot);
   const hasCta = elements.some((el) => el.type === "button");
   const hasNav = Object.values(elementRoles).includes("nav");
   const confidence = Math.min(0.95, Number((0.55 + Math.min(0.25, elements.length * 0.025) + (hasCta ? 0.08 : 0) + (hasNav ? 0.05 : 0)).toFixed(2)));
@@ -224,6 +372,8 @@ export function reconstructEditorDocumentFromDom(
       elementRoles,
       borderColors,
       sourceTags,
+      ...(Object.keys(elementBackdrops).length > 0 ? { elementBackdrops } : {}),
+      ...(capturedWebsiteSnapshot ? { capturedWebsiteSnapshot } : {}),
     },
     elements,
   };

@@ -200,6 +200,7 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
           const nodes = Array.from(document.querySelectorAll(selector));
           const elements: RawExtractedDomSnapshot["elements"] = [];
           const seenRects = new Set<string>();
+          const taggedNodes: Element[] = [];
 
           const resolveAncestorBackground = (startEl: Element | null, fallbackBg: string): string => {
             let cur: Element | null = startEl;
@@ -300,8 +301,12 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
             const alignment =
               style.textAlign === "center" || style.textAlign === "right" ? style.textAlign : "left";
 
+            const elementId = `web-${tag}-${elements.length + 1}`;
+            node.setAttribute("data-gocara-id", elementId);
+            taggedNodes.push(node);
+
             elements.push({
-              id: `web-${tag}-${elements.length + 1}`,
+              id: elementId,
               tag,
               role,
               type,
@@ -321,11 +326,142 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
                   : type === "container" || type === "button" || type === "input"
                   ? resolveAncestorBackground(node.parentElement, bgColor)
                   : "transparent",
+              backdropColor: resolveAncestorBackground(node, bgColor),
               borderRadius: Math.round(radius),
               padding: Math.round(pad),
               borderColor: style.borderColor,
               alignment,
             });
+          }
+
+          // Clone full hydrated DOM hierarchy with stable data-gocara-id attributes before removing from live DOM
+          const resolveAbsoluteAssetUrl = (rawUrl: string | null | undefined, baseHref: string): string | null => {
+            if (!rawUrl) return null;
+            const trimmed = rawUrl.trim();
+            if (!trimmed || /^(?:javascript:|vbscript:|about:)/i.test(trimmed)) return null;
+            if (/^(?:data:image\/|https?:\/\/)/i.test(trimmed)) return trimmed;
+            if (trimmed.startsWith("#")) return trimmed;
+            try {
+              const resolved = new URL(trimmed, baseHref);
+              if (resolved.protocol === "http:" || resolved.protocol === "https:") {
+                return resolved.href;
+              }
+            } catch {
+              return null;
+            }
+            return null;
+          };
+
+          const rewriteCssUrls = (cssText: string, baseHref: string): string =>
+            cssText.replace(/url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi, (_m, q, rawRef: string) => {
+              const ref = rawRef.trim();
+              if (!ref || ref.startsWith("data:") || ref.startsWith("#")) {
+                return `url(${q}${ref}${q})`;
+              }
+              const abs = resolveAbsoluteAssetUrl(ref, baseHref);
+              return abs ? `url("${abs}")` : "none";
+            });
+
+          let capturedHtmlSnapshot: RawExtractedDomSnapshot["capturedHtmlSnapshot"] | undefined;
+          try {
+            const bodyClone = document.body.cloneNode(true) as HTMLElement;
+            for (const tagged of taggedNodes) {
+              tagged.removeAttribute("data-gocara-id");
+            }
+
+            const unsafeNodes = bodyClone.querySelectorAll(
+              'script, noscript, iframe, object, embed, link[rel="preload"][as="script"], link[rel="modulepreload"], meta[http-equiv]',
+            );
+            for (const u of Array.from(unsafeNodes)) u.remove();
+
+            const allCloned = [bodyClone, ...Array.from(bodyClone.querySelectorAll("*"))];
+            for (const el of allCloned) {
+              for (const attr of Array.from(el.attributes)) {
+                const name = attr.name.toLowerCase();
+                if (name.startsWith("on") || name === "srcdoc") {
+                  el.removeAttribute(attr.name);
+                  continue;
+                }
+                if (name === "action" || name === "formaction") {
+                  el.removeAttribute(attr.name);
+                  continue;
+                }
+                if (name === "href" && el.tagName.toLowerCase() === "a") {
+                  el.setAttribute("href", "#gocara-preview");
+                  el.removeAttribute("target");
+                  continue;
+                }
+                if (name === "src" || name === "poster" || name === "href" || name === "xlink:href") {
+                  const abs = resolveAbsoluteAssetUrl(attr.value, document.baseURI);
+                  if (abs) {
+                    el.setAttribute(attr.name, abs);
+                  } else if (!attr.value.trim().startsWith("#")) {
+                    el.removeAttribute(attr.name);
+                  }
+                }
+                if (name === "srcset") {
+                  const rewritten = attr.value
+                    .split(",")
+                    .map((candidate) => {
+                      const parts = candidate.trim().split(/\s+/);
+                      if (!parts[0]) return "";
+                      const abs = resolveAbsoluteAssetUrl(parts[0], document.baseURI);
+                      return abs ? [abs, ...parts.slice(1)].join(" ") : "";
+                    })
+                    .filter(Boolean)
+                    .join(", ");
+                  if (rewritten) el.setAttribute("srcset", rewritten);
+                  else el.removeAttribute("srcset");
+                }
+              }
+              if (el.tagName.toLowerCase() === "img") {
+                el.removeAttribute("loading");
+                el.removeAttribute("decoding");
+                if (!el.getAttribute("src")) {
+                  const liveSrc = (el as HTMLImageElement).getAttribute("data-src");
+                  const abs = resolveAbsoluteAssetUrl(liveSrc, document.baseURI);
+                  if (abs) el.setAttribute("src", abs);
+                }
+              }
+            }
+
+            let cssChunks = "";
+            for (const sheet of Array.from(document.styleSheets)) {
+              const sheetBase = sheet.href || document.baseURI;
+              try {
+                const rules = Array.from(sheet.cssRules || []);
+                for (const rule of rules) {
+                  if (cssChunks.length > 650_000) break;
+                  const txt = rule.cssText;
+                  if (/^@font-face\b/i.test(txt) && !txt.includes("data:")) {
+                    continue;
+                  }
+                  cssChunks += `${rewriteCssUrls(txt, sheetBase)}\n`;
+                }
+              } catch {
+                // Skip unreadable cross-origin stylesheets
+              }
+            }
+
+            const rawBodyHtml = bodyClone.innerHTML;
+            if (rawBodyHtml && rawBodyHtml.length <= 950_000) {
+              capturedHtmlSnapshot = {
+                ...(document.documentElement.className ? { htmlClass: document.documentElement.className } : {}),
+                ...(document.body.className ? { bodyClass: document.body.className } : {}),
+                ...(document.documentElement.getAttribute("style")
+                  ? { htmlStyle: document.documentElement.getAttribute("style")! }
+                  : {}),
+                ...(document.body.getAttribute("style")
+                  ? { bodyStyle: document.body.getAttribute("style")! }
+                  : {}),
+                cssText: cssChunks.slice(0, 650_000),
+                bodyHtml: rawBodyHtml,
+              };
+            }
+          } catch {
+            for (const tagged of taggedNodes) {
+              tagged.removeAttribute("data-gocara-id");
+            }
           }
 
           return {
@@ -336,6 +472,7 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
             scrollHeight: Math.max(window.innerHeight || 800, document.documentElement.scrollHeight || 800),
             backgroundColor: bgColor,
             elements,
+            ...(capturedHtmlSnapshot ? { capturedHtmlSnapshot } : {}),
           };
         }, request.url)
         .catch(() => undefined);

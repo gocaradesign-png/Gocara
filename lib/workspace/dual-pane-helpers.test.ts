@@ -6,6 +6,7 @@ import {
   applyOneClickFix,
   buildDualPaneFixesFromAudit,
   computeContrastRatio,
+  computeDocumentElementDiffs,
   createDesignSnapshot,
   createSampleDemoBundle,
   generateDualPaneReactTailwindCode,
@@ -454,5 +455,210 @@ describe("Step 6 Intelligent AI Fix Engine", () => {
     );
     assert.equal(bundle.baselineScore, 48);
     assert.equal(validation.report.validatedScore, 48 + bundle.fixes[0]!.scoreBoost);
+  });
+
+  it("13. website-dom AFTER rendering avoids linear text dumps and maps only real diffs over base visual", () => {
+    const webDoc: Parameters<typeof renderEditorDocumentToHtml>[0] = {
+      id: "doc-web-3bell",
+      width: 1440,
+      height: 4000,
+      backgroundColor: "#ffffff",
+      source: "website-dom",
+      reconstruction: {
+        source: "website-dom",
+        confidence: 0.9,
+        extractedElementCount: 4,
+        method: "playwright-computed-dom",
+        elementRoles: {
+          "web-nav-1": "nav",
+          "web-hero-bg": "section",
+          "web-p-3": "paragraph",
+          "web-btn-4": "cta",
+        },
+        borderColors: {},
+        sourceTags: {
+          "web-nav-1": "nav",
+          "web-hero-bg": "section",
+          "web-p-3": "p",
+          "web-btn-4": "button",
+        },
+      },
+      elements: [
+        {
+          id: "web-nav-1",
+          type: "text",
+          text: "3 Bell Technologies Home About Us Product Solutions",
+          x: 40,
+          y: 20,
+          width: 900,
+          height: 44,
+          fontSize: 14,
+          fontWeight: 600,
+          color: "#0f172a",
+        },
+        {
+          id: "web-hero-bg",
+          type: "container",
+          x: 0,
+          y: 80,
+          width: 1440,
+          height: 520,
+          backgroundColor: "#0f172a",
+          color: "#ffffff",
+        },
+        {
+          id: "web-p-3",
+          type: "text",
+          text: "Business software built for teams",
+          x: 120,
+          y: 240,
+          width: 480,
+          height: 32,
+          fontSize: 13,
+          fontWeight: 400,
+          color: "#64748b",
+        },
+        {
+          id: "web-btn-4",
+          type: "button",
+          text: "Request Demo",
+          x: 120,
+          y: 320,
+          width: 180,
+          height: 32,
+          fontSize: 14,
+          fontWeight: 500,
+          backgroundColor: "#1d4ed8",
+          color: "#cbd5e1",
+          padding: 8,
+          borderRadius: 8,
+        },
+      ],
+    };
+
+    const standaloneHtml = renderEditorDocumentToHtml(webDoc, "3 Bell Technologies");
+    assert.match(standaloneHtml, /data-layout="website-spatial"/);
+    assert.doesNotMatch(standaloneHtml, /class="gc-stack"/);
+
+    // Zero changes -> zero element diffs
+    assert.deepEqual(computeDocumentElementDiffs(webDoc, webDoc), []);
+
+    // Apply real height/color fix to button & typography fix to paragraph
+    const modifiedDoc = {
+      ...webDoc,
+      elements: webDoc.elements.map((el) =>
+        el.id === "web-btn-4"
+          ? { ...el, height: 46, backgroundColor: "#0f172a", color: "#ffffff" }
+          : el.id === "web-p-3"
+          ? { ...el, color: "#f8fafc", fontSize: 16 }
+          : el,
+      ),
+    };
+
+    const diffs = computeDocumentElementDiffs(webDoc, modifiedDoc);
+    assert.equal(diffs.length, 2);
+    const pDiff = diffs.find((d) => d.elementId === "web-p-3");
+    assert.ok(pDiff);
+    assert.equal(pDiff.resolvedBackdropColor, "#0f172a");
+    assert.ok(pDiff.boxPercent.leftPercent > 8 && pDiff.boxPercent.leftPercent < 9);
+
+    const btnDiff = diffs.find((d) => d.elementId === "web-btn-4");
+    assert.ok(btnDiff);
+    assert.ok(btnDiff.changedProperties.includes("height"));
+    assert.equal(btnDiff.after.height, 46);
+
+    const visualDiffHtml = renderEditorDocumentToHtml(modifiedDoc, "3 Bell Technologies", {
+      baselineDocument: webDoc,
+      baselineImageSrc: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    });
+    assert.match(visualDiffHtml, /data-layout="website-visual-diff"/);
+    assert.match(visualDiffHtml, /class="gc-web-base"/);
+    assert.match(visualDiffHtml, /data-element-id="web-btn-4"/);
+    assert.match(visualDiffHtml, /data-element-id="web-p-3"/);
+    // Unchanged nav text is NOT dumped into AFTER overlay elements
+    assert.doesNotMatch(visualDiffHtml, /data-element-id="web-nav-1"/);
+  });
+
+  it("14. captured website HTML injects deterministic [data-gocara-id] CSS overrides from canonical state diffs", () => {
+    const capturedDoc: Parameters<typeof renderEditorDocumentToHtml>[0] = {
+      id: "doc-web-captured",
+      width: 1440,
+      height: 2400,
+      backgroundColor: "#ffffff",
+      source: "website-dom",
+      reconstruction: {
+        source: "website-dom",
+        confidence: 0.92,
+        extractedElementCount: 2,
+        method: "playwright-computed-dom",
+        capturedWebsiteSnapshot: {
+          htmlClass: "reveal-ready",
+          cssText: `.cta-btn { background: #1d4ed8; color: #cbd5e1; height: 34px; } .sub { color: #ffffff; font-size: 13px; }`,
+          bodyHtml: `<main><p class="sub" data-gocara-id="web-p-1">Light text</p><button class="cta-btn" data-gocara-id="web-button-2">Get Started</button></main>`,
+        },
+      },
+      elements: [
+        {
+          id: "web-p-1",
+          type: "text",
+          text: "Light text",
+          x: 80,
+          y: 120,
+          width: 300,
+          height: 24,
+          fontSize: 13,
+          fontWeight: 400,
+          color: "#ffffff",
+        },
+        {
+          id: "web-button-2",
+          type: "button",
+          text: "Get Started",
+          x: 80,
+          y: 180,
+          width: 150,
+          height: 34,
+          fontSize: 14,
+          fontWeight: 500,
+          color: "#cbd5e1",
+          backgroundColor: "#1d4ed8",
+          padding: 8,
+          borderRadius: 6,
+        },
+      ],
+    };
+
+    const originalSnap = createDesignSnapshot(capturedDoc, "3 Bell");
+    assert.match(originalSnap.html, /data-layout="website-captured-dom"/);
+    assert.match(originalSnap.html, /data-override-count="0"/);
+    assert.doesNotMatch(originalSnap.html, /#111622 !important/);
+
+    const colorFix = {
+      id: "fix-color-1",
+      number: 1,
+      title: "Fix contrast",
+      pinLabel: "Low Contrast",
+      pinPosition: { xPercent: 10, yPercent: 10 },
+      severity: "critical" as const,
+      category: "color-contrast" as const,
+      categoryLabel: "Contrast",
+      whatIsWrong: "White text on light surface",
+      whyItHurtsConversion: "Low legibility",
+      scoreBoost: 12,
+      targetElementId: "web-p-1",
+      patch: { color: "#111622", fontSize: 16 },
+      applied: false,
+      status: "detected" as const,
+    };
+
+    const applied = applyFixesToDesignSnapshot(originalSnap, [colorFix], ["fix-color-1"]);
+    assert.equal(applied.changedCount, 1);
+    assert.match(applied.snapshot.html, /data-layout="website-captured-dom"/);
+    assert.match(applied.snapshot.html, /data-override-count="1"/);
+    assert.match(
+      applied.snapshot.html,
+      /\[data-gocara-id="web-p-1"\]\s*\{[^}]*color:\s*#111622 !important;[^}]*font-size:\s*16px !important;/,
+    );
+    assert.doesNotMatch(applied.snapshot.html, /issue-pin-/);
   });
 });
