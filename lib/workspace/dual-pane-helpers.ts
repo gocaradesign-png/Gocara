@@ -29,6 +29,24 @@ export interface DesignValidationReport {
   validatedAt: string;
 }
 
+export type TargetResolutionMethod = "exact-id" | "text-and-bounds" | "unique-text";
+
+export interface WebsiteDomTargetHint {
+  targetElementId?: string;
+  tagName?: string;
+  text?: string;
+  bounds?: { x: number; y: number; width: number; height: number };
+  coordinates?: { x: number; y: number };
+}
+
+export interface TargetResolutionResult {
+  element?: EditableElement;
+  resolvedElementId?: string;
+  usedFallback: boolean;
+  resolutionMethod?: TargetResolutionMethod;
+  reason: string;
+}
+
 export interface StructuredDesignChange {
   elementId: string;
   elementLabel: string;
@@ -38,6 +56,8 @@ export interface StructuredDesignChange {
   updatedValue: string;
   figmaCategory: "layout" | "color" | "typography" | "content" | "geometry";
   figmaProperty: string;
+  resolutionMethod?: TargetResolutionMethod;
+  usedFallback?: boolean;
 }
 
 export interface VisualRemediationPatch {
@@ -115,6 +135,11 @@ export interface DualPaneFixItem {
   whyItHurtsConversion: string;
   scoreBoost: number;
   targetElementId?: string;
+  targetTagName?: string;
+  targetText?: string;
+  resolutionMethod?: TargetResolutionMethod;
+  usedFallbackResolution?: boolean;
+  targetResolutionReason?: string;
   patch?: Partial<EditableElement>;
   applied: boolean;
   status: IssueWorkflowStatus;
@@ -380,11 +405,352 @@ function pickAccessibleButtonPalette(currentBg: string | undefined, currentFg: s
   };
 }
 
+export const AMBIGUOUS_TARGET_RESOLUTION_REASON =
+  "Multiple matching elements found; target resolution was intentionally blocked to prevent applying the fix to the wrong element.";
+export const UNRESOLVED_TARGET_REASON =
+  "Unable to apply this fix because the target element could not be resolved.";
+
+export function normalizeTargetText(value: string | undefined): string {
+  if (!value || typeof value !== "string") return "";
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function parseTagAndTextLabel(raw: string | undefined): { tagName?: string; text?: string } {
+  if (!raw || typeof raw !== "string") return {};
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+
+  const fnMatch = trimmed.match(/^([a-z][a-z0-9]{0,10})\s*\("([\s\S]*)"\)$/i);
+  if (fnMatch) {
+    return {
+      tagName: fnMatch[1]!.toLowerCase(),
+      text: fnMatch[2]!,
+    };
+  }
+
+  const angleMatch = trimmed.match(/^(?:DOM\s+)?<([a-z][a-z0-9]{0,10})>(?:\s*['"]([\s\S]*)['"])?/i);
+  if (angleMatch) {
+    return {
+      tagName: angleMatch[1]!.toLowerCase(),
+      ...(angleMatch[2] ? { text: angleMatch[2] } : {}),
+    };
+  }
+
+  const prefixedQuoteMatch = trimmed.match(
+    /^(h[1-6]|p|a|button|label|nav|header|footer|section|article|span|div|input|textarea|select)\s+['"]([\s\S]+)['"]$/i,
+  );
+  if (prefixedQuoteMatch) {
+    return {
+      tagName: prefixedQuoteMatch[1]!.toLowerCase(),
+      text: prefixedQuoteMatch[2]!,
+    };
+  }
+
+  return {};
+}
+
+function parseTagFromSelector(selector: string | undefined): string | undefined {
+  if (!selector || typeof selector !== "string") return undefined;
+  const trimmed = selector.trim();
+  if (!trimmed) return undefined;
+  const tailSegment = trimmed.split(/[\s>+~]+/).filter(Boolean).pop();
+  if (!tailSegment) return undefined;
+  const tagMatch = tailSegment.match(/^([a-z][a-z0-9]{0,10})(?:[.#\[:]|$)/i);
+  return tagMatch ? tagMatch[1]!.toLowerCase() : undefined;
+}
+
+function doesElementMatchTag(
+  el: EditableElement,
+  requestedTag: string,
+  document: EditorDocument,
+): boolean {
+  const recordedTag = document.reconstruction?.sourceTags?.[el.id]?.trim().toLowerCase();
+  if (recordedTag) {
+    return recordedTag === requestedTag;
+  }
+
+  // Fallback ONLY when element has no sourceTags entry
+  if (requestedTag === "button") return el.type === "button";
+  if (requestedTag === "input" || requestedTag === "textarea" || requestedTag === "select") {
+    return el.type === "input";
+  }
+  if (requestedTag === "img") return el.type === "image";
+  if (
+    requestedTag === "section" ||
+    requestedTag === "article" ||
+    requestedTag === "nav" ||
+    requestedTag === "header" ||
+    requestedTag === "footer" ||
+    requestedTag === "div"
+  ) {
+    return el.type === "container";
+  }
+  if (
+    /^h[1-6]$/.test(requestedTag) ||
+    requestedTag === "p" ||
+    requestedTag === "a" ||
+    requestedTag === "span" ||
+    requestedTag === "label"
+  ) {
+    return el.type === "text" || (requestedTag === "a" && el.type === "button");
+  }
+  return false;
+}
+
+/**
+ * Resolves a website-DOM target element safely using exact ID first, then strict tagName +
+ * exact normalized text (+ bounding-box proximity disambiguation). Never guesses across
+ * ambiguous duplicate candidates or unrelated text substrings.
+ */
+export function resolveWebsiteDomTargetElement(
+  hint: WebsiteDomTargetHint,
+  document: EditorDocument,
+): TargetResolutionResult {
+  const nonRoot = document.elements.filter((el) => el.id !== "figma-root-frame");
+  if (nonRoot.length === 0) {
+    return {
+      element: undefined,
+      usedFallback: false,
+      reason: "No interactive or structured elements are available in the editable document.",
+    };
+  }
+
+  // Priority A: Exact elementId / reconstructed element ID
+  if (hint.targetElementId) {
+    const exact = nonRoot.find(
+      (el) => el.id === hint.targetElementId || el.figmaNodeId === hint.targetElementId,
+    );
+    if (exact) {
+      return {
+        element: exact,
+        resolvedElementId: exact.id,
+        usedFallback: false,
+        resolutionMethod: "exact-id",
+        reason: `Exact elementId match on "${exact.id}".`,
+      };
+    }
+  }
+
+  const requestedTag = hint.tagName?.trim().toLowerCase();
+  const normalizedText = normalizeTargetText(hint.text);
+  if (!requestedTag || !normalizedText) {
+    return {
+      element: undefined,
+      usedFallback: false,
+      reason: UNRESOLVED_TARGET_REASON,
+    };
+  }
+
+  const candidates = nonRoot.filter(
+    (el) =>
+      doesElementMatchTag(el, requestedTag, document) &&
+      normalizeTargetText(el.text) === normalizedText,
+  );
+
+  if (candidates.length === 0) {
+    return {
+      element: undefined,
+      usedFallback: false,
+      reason: UNRESOLVED_TARGET_REASON,
+    };
+  }
+
+  const hasBounds = Boolean(
+    hint.bounds &&
+      Number.isFinite(hint.bounds.x) &&
+      Number.isFinite(hint.bounds.y) &&
+      Number.isFinite(hint.bounds.width) &&
+      Number.isFinite(hint.bounds.height),
+  );
+  const hasCoords = Boolean(
+    hint.coordinates &&
+      Number.isFinite(hint.coordinates.x) &&
+      Number.isFinite(hint.coordinates.y),
+  );
+  const targetCenter = hasBounds
+    ? {
+        x: hint.bounds!.x + hint.bounds!.width / 2,
+        y: hint.bounds!.y + hint.bounds!.height / 2,
+      }
+    : hasCoords
+    ? { x: hint.coordinates!.x, y: hint.coordinates!.y }
+    : undefined;
+
+  // Priority C & B (single matching candidate)
+  if (candidates.length === 1) {
+    const only = candidates[0]!;
+    if (!targetCenter) {
+      return {
+        element: only,
+        resolvedElementId: only.id,
+        usedFallback: true,
+        resolutionMethod: "unique-text",
+        reason: `Resolved unique <${requestedTag}> matching "${only.text ?? ""}" via fallback.`,
+      };
+    }
+
+    const onlyCenter = { x: only.x + only.width / 2, y: only.y + only.height / 2 };
+    const dist = Math.hypot(targetCenter.x - onlyCenter.x, targetCenter.y - onlyCenter.y);
+    const inside =
+      targetCenter.x >= only.x &&
+      targetCenter.x <= only.x + only.width &&
+      targetCenter.y >= only.y &&
+      targetCenter.y <= only.y + only.height;
+    const maxAllowedDistance = Math.min(360, Math.max(220, Math.hypot(only.width, only.height) * 1.5));
+
+    if (!inside && dist > maxAllowedDistance) {
+      return {
+        element: undefined,
+        usedFallback: false,
+        reason: UNRESOLVED_TARGET_REASON,
+      };
+    }
+
+    return {
+      element: only,
+      resolvedElementId: only.id,
+      usedFallback: true,
+      resolutionMethod: "text-and-bounds",
+      reason: `Resolved <${requestedTag}> "${only.text ?? ""}" via tag, normalized text, and matching bounds.`,
+    };
+  }
+
+  // Priority D, E, F: Multiple candidates require target bounds + one clearly closer winner
+  if (!targetCenter) {
+    return {
+      element: undefined,
+      usedFallback: false,
+      reason: AMBIGUOUS_TARGET_RESOLUTION_REASON,
+    };
+  }
+
+  const ranked = candidates
+    .map((cand) => {
+      const cx = cand.x + cand.width / 2;
+      const cy = cand.y + cand.height / 2;
+      const dist = Math.hypot(targetCenter.x - cx, targetCenter.y - cy);
+      const inside =
+        targetCenter.x >= cand.x &&
+        targetCenter.x <= cand.x + cand.width &&
+        targetCenter.y >= cand.y &&
+        targetCenter.y <= cand.y + cand.height;
+      const maxDist = Math.min(360, Math.max(220, Math.hypot(cand.width, cand.height) * 1.5));
+      return { cand, dist, inside, maxDist };
+    })
+    .sort((a, b) => a.dist - b.dist);
+
+  const best = ranked[0]!;
+  const second = ranked[1]!;
+  const bestWithinRange = best.inside || best.dist <= best.maxDist;
+  const distanceGap = second.dist - best.dist;
+  const clearlyCloser =
+    bestWithinRange &&
+    distanceGap >= 60 &&
+    (best.dist <= 15 || second.dist >= best.dist * 2);
+
+  if (!clearlyCloser) {
+    return {
+      element: undefined,
+      usedFallback: false,
+      reason: AMBIGUOUS_TARGET_RESOLUTION_REASON,
+    };
+  }
+
+  return {
+    element: best.cand,
+    resolvedElementId: best.cand.id,
+    usedFallback: true,
+    resolutionMethod: "text-and-bounds",
+    reason: `Resolved <${requestedTag}> "${best.cand.text ?? ""}" by closest bounding box (${Math.round(best.dist)}px vs ${Math.round(second.dist)}px runner-up).`,
+  };
+}
+
+function extractHintFromIssue(issue: AuditIssue): WebsiteDomTargetHint {
+  const fromNodeName = parseTagAndTextLabel(issue.evidence?.nodeName);
+  const fromUiElement = parseTagAndTextLabel(issue.evidence?.uiElement);
+  const fromLabel = parseTagAndTextLabel(issue.evidence?.location?.label);
+  const tagName =
+    fromNodeName.tagName ??
+    fromUiElement.tagName ??
+    fromLabel.tagName ??
+    parseTagFromSelector(issue.evidence?.location?.selector);
+  const text =
+    fromNodeName.text ??
+    fromUiElement.text ??
+    fromLabel.text ??
+    issue.evidence?.uiElement ??
+    issue.evidence?.nodeName;
+
+  return {
+    targetElementId: issue.evidence?.elementId,
+    tagName,
+    text,
+    bounds: issue.evidence?.boundingBox,
+    coordinates: issue.evidence?.location?.coordinates,
+  };
+}
+
+function extractHintFromFix(fix: DualPaneFixItem): WebsiteDomTargetHint {
+  const fromAffected = parseTagAndTextLabel(fix.affectedElementName);
+  const fromLocation = parseTagAndTextLabel(fix.locationLabel);
+  const fromStructured = parseTagAndTextLabel(fix.structuredChange?.elementLabel);
+  const tagName =
+    fix.targetTagName ??
+    fromAffected.tagName ??
+    fromLocation.tagName ??
+    fromStructured.tagName;
+  const text =
+    fix.targetText ??
+    fromAffected.text ??
+    fromStructured.text ??
+    fix.structuredChange?.elementLabel;
+
+  return {
+    targetElementId: fix.targetElementId,
+    tagName,
+    text,
+    bounds: fix.evidenceRegion,
+  };
+}
+
 function selectTargetElementForIssue(
   issue: AuditIssue,
   document: EditorDocument,
   index: number,
-): { element?: EditableElement; confidence: number; reason: string } {
+): {
+  element?: EditableElement;
+  confidence: number;
+  reason: string;
+  resolutionMethod?: TargetResolutionMethod;
+  usedFallback?: boolean;
+  tagName?: string;
+  text?: string;
+} {
+  if (document.source === "website-dom") {
+    const hint = extractHintFromIssue(issue);
+    const hasExplicitTargetMetadata = Boolean(
+      hint.targetElementId ||
+        hint.tagName ||
+        hint.text ||
+        hint.bounds ||
+        hint.coordinates,
+    );
+    if (hasExplicitTargetMetadata) {
+      const res = resolveWebsiteDomTargetElement(hint, document);
+      return {
+        element: res.element,
+        confidence: res.element ? (res.usedFallback ? 0.82 : 0.98) : 0,
+        reason: res.reason,
+        resolutionMethod: res.resolutionMethod,
+        usedFallback: res.usedFallback,
+        tagName:
+          (res.element ? document.reconstruction?.sourceTags?.[res.element.id] : undefined) ??
+          hint.tagName,
+        text: res.element?.text ?? hint.text,
+      };
+    }
+  }
+
   const nonRoot = document.elements.filter((el) => el.id !== "figma-root-frame");
   if (nonRoot.length === 0) {
     return {
@@ -1486,6 +1852,15 @@ export function buildDualPaneFixesFromAudit(
       recommendation,
       scoreBoost: boostBySeverity[issue.severity],
       targetElementId,
+      targetTagName:
+        (matchedElement ? document.reconstruction?.sourceTags?.[matchedElement.id] : undefined) ??
+        targetSelection.tagName,
+      targetText: matchedElement?.text ?? targetSelection.text,
+      ...(targetSelection.resolutionMethod ? { resolutionMethod: targetSelection.resolutionMethod } : {}),
+      ...(targetSelection.usedFallback !== undefined
+        ? { usedFallbackResolution: targetSelection.usedFallback }
+        : {}),
+      targetResolutionReason: targetSelection.reason,
       patch: hasChanges ? patch : undefined,
       applied: false,
       status: "detected",
@@ -2567,8 +2942,10 @@ export function applyFixesToDesignSnapshot(
   };
 
   for (const fix of orderedQueue) {
-    if (!fix.targetElementId || !fix.patch || Object.keys(fix.patch).length === 0) {
-      const reason = "Unable to apply this fix because the target element could not be resolved.";
+    if (!fix.patch || Object.keys(fix.patch).length === 0) {
+      const reason =
+        fix.targetResolutionReason ||
+        UNRESOLVED_TARGET_REASON;
       failedFixes.push({ issueId: fix.id, issueNumber: fix.number, reason });
       outcomeMap.set(fix.id, {
         ...fix,
@@ -2576,13 +2953,62 @@ export function applyFixesToDesignSnapshot(
         status: "detected",
         applyStatus: "failed",
         applyError: reason,
+        targetResolutionReason: reason,
       });
       continue;
     }
 
-    const targetIndex = nextElements.findIndex((el) => el.id === fix.targetElementId);
+    let resolvedTargetId = fix.targetElementId;
+    let targetIndex = resolvedTargetId
+      ? nextElements.findIndex((el) => el.id === resolvedTargetId)
+      : -1;
+    let resolvedMethod: TargetResolutionMethod | undefined = fix.resolutionMethod;
+    let usedFallback = Boolean(fix.usedFallbackResolution);
+    let resolutionReason = fix.targetResolutionReason;
+
     if (targetIndex === -1) {
-      const reason = "Unable to apply this fix because the target element could not be resolved.";
+      if (currentSnapshot.document.source === "website-dom") {
+        const fallbackResolution = resolveWebsiteDomTargetElement(extractHintFromFix(fix), {
+          ...currentSnapshot.document,
+          elements: nextElements,
+        });
+        if (!fallbackResolution.element || !fallbackResolution.resolvedElementId) {
+          const reason = fallbackResolution.reason;
+          failedFixes.push({ issueId: fix.id, issueNumber: fix.number, reason });
+          outcomeMap.set(fix.id, {
+            ...fix,
+            applied: false,
+            status: "detected",
+            applyStatus: "failed",
+            applyError: reason,
+            targetResolutionReason: reason,
+          });
+          continue;
+        }
+        resolvedTargetId = fallbackResolution.resolvedElementId;
+        targetIndex = nextElements.findIndex((el) => el.id === resolvedTargetId);
+        resolvedMethod = fallbackResolution.resolutionMethod;
+        usedFallback = fallbackResolution.usedFallback;
+        resolutionReason = fallbackResolution.reason;
+      } else {
+        const reason = UNRESOLVED_TARGET_REASON;
+        failedFixes.push({ issueId: fix.id, issueNumber: fix.number, reason });
+        outcomeMap.set(fix.id, {
+          ...fix,
+          applied: false,
+          status: "detected",
+          applyStatus: "failed",
+          applyError: reason,
+        });
+        continue;
+      }
+    } else if (!resolvedMethod) {
+      resolvedMethod = "exact-id";
+      usedFallback = false;
+    }
+
+    if (!resolvedTargetId || targetIndex === -1) {
+      const reason = UNRESOLVED_TARGET_REASON;
       failedFixes.push({ issueId: fix.id, issueNumber: fix.number, reason });
       outcomeMap.set(fix.id, {
         ...fix,
@@ -2599,7 +3025,7 @@ export function applyFixesToDesignSnapshot(
 
     for (const [prop, rawVal] of Object.entries(fix.patch)) {
       if (rawVal === undefined) continue;
-      const propKey = `${fix.targetElementId}:${prop}`;
+      const propKey = `${resolvedTargetId}:${prop}`;
       const existingClaim = claimedProperties.get(propKey);
 
       if (
@@ -2614,7 +3040,7 @@ export function applyFixesToDesignSnapshot(
           issueId: fix.id,
           conflictingIssueId: existingClaim.fix.id,
           conflictingIssueNumber: existingClaim.fix.number,
-          elementId: fix.targetElementId,
+          elementId: resolvedTargetId,
           property: prop,
           winningIssueId: winner.id,
           winningIssueNumber: winner.number,
@@ -2685,8 +3111,8 @@ export function applyFixesToDesignSnapshot(
 
     for (const [prop, val] of Object.entries(effectivePatch)) {
       if (val !== undefined) {
-        claimedProperties.set(`${fix.targetElementId}:${prop}`, {
-          fix: { ...fix, patch: effectivePatch },
+        claimedProperties.set(`${resolvedTargetId}:${prop}`, {
+          fix: { ...fix, targetElementId: resolvedTargetId, patch: effectivePatch },
           value: val,
         });
       }
@@ -2694,20 +3120,34 @@ export function applyFixesToDesignSnapshot(
 
     appliedIds.add(fix.id);
     appliedFixIds.push(fix.id);
+    const updatedStructuredChange: StructuredDesignChange | undefined = fix.structuredChange
+      ? {
+          ...fix.structuredChange,
+          elementId: resolvedTargetId,
+          ...(resolvedMethod ? { resolutionMethod: resolvedMethod } : {}),
+          usedFallback,
+        }
+      : undefined;
     if (
-      fix.structuredChange &&
+      updatedStructuredChange &&
       !nextSummaries.some(
         (s) =>
-          s.elementId === fix.structuredChange!.elementId &&
-          s.propertyPath === fix.structuredChange!.propertyPath,
+          s.elementId === updatedStructuredChange.elementId &&
+          s.propertyPath === updatedStructuredChange.propertyPath,
       )
     ) {
-      nextSummaries.push(fix.structuredChange);
+      nextSummaries.push(updatedStructuredChange);
     }
     changedCount += 1;
 
     outcomeMap.set(fix.id, {
       ...fix,
+      targetElementId: resolvedTargetId,
+      ...(updatedStructuredChange ? { structuredChange: updatedStructuredChange } : {}),
+      ...(fix.plan ? { plan: { ...fix.plan, targetElementId: resolvedTargetId } } : {}),
+      ...(resolvedMethod ? { resolutionMethod: resolvedMethod } : {}),
+      usedFallbackResolution: usedFallback,
+      ...(resolutionReason ? { targetResolutionReason: resolutionReason } : {}),
       patch: effectivePatch,
       applied: true,
       status: "fixed",

@@ -34,6 +34,7 @@ export interface RawExtractedDomElement {
   color?: string;
   backgroundColor?: string;
   backdropColor?: string;
+  parentId?: string;
   borderRadius?: number;
   padding?: number;
   borderColor?: string;
@@ -106,21 +107,51 @@ export function normalizeCssColorToHex(raw: string | undefined, fallback: string
   if (!raw || typeof raw !== "string") return fallback;
   const trimmed = raw.trim().toLowerCase();
   if (!trimmed) return fallback;
-  if (trimmed === "transparent" || trimmed === "rgba(0, 0, 0, 0)") {
+  if (trimmed === "transparent" || trimmed === "none" || trimmed === "rgba(0, 0, 0, 0)") {
     return "transparent";
   }
   if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed;
+  if (/^#[0-9a-f]{8}$/i.test(trimmed)) {
+    const alpha = parseInt(trimmed.slice(7, 9), 16) / 255;
+    return alpha <= 0.05 ? "transparent" : trimmed.slice(0, 7);
+  }
   if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
     const [, r, g, b] = trimmed.split("");
     return `#${r}${r}${g}${g}${b}${b}`;
   }
+  if (/^#[0-9a-f]{4}$/i.test(trimmed)) {
+    const [, r, g, b, a] = trimmed.split("");
+    const alpha = parseInt(`${a}${a}`, 16) / 255;
+    return alpha <= 0.05 ? "transparent" : `#${r}${r}${g}${g}${b}${b}`;
+  }
   if (trimmed in NAMED_COLORS) return NAMED_COLORS[trimmed];
 
-  const rgbMatch = trimmed.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(0|1|0?\.\d+))?\s*\)$/);
+  const rgbMatch = trimmed.match(
+    /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9.]+%?))?\s*\)$/,
+  );
   if (rgbMatch) {
-    const alpha = rgbMatch[4] !== undefined ? Number(rgbMatch[4]) : 1;
-    if (alpha <= 0.05) return "transparent";
+    const rawAlpha = rgbMatch[4];
+    const alpha = rawAlpha
+      ? rawAlpha.endsWith("%")
+        ? parseFloat(rawAlpha) / 100
+        : parseFloat(rawAlpha)
+      : 1;
+    if (Number.isFinite(alpha) && alpha <= 0.05) return "transparent";
     return `#${toHexByte(Number(rgbMatch[1]))}${toHexByte(Number(rgbMatch[2]))}${toHexByte(Number(rgbMatch[3]))}`;
+  }
+
+  const rgbSpaceMatch = trimmed.match(
+    /^rgba?\(\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s*\/\s*([0-9.]+%?))?\s*\)$/,
+  );
+  if (rgbSpaceMatch) {
+    const rawAlpha = rgbSpaceMatch[4];
+    const alpha = rawAlpha
+      ? rawAlpha.endsWith("%")
+        ? parseFloat(rawAlpha) / 100
+        : parseFloat(rawAlpha)
+      : 1;
+    if (Number.isFinite(alpha) && alpha <= 0.05) return "transparent";
+    return `#${toHexByte(Number(rgbSpaceMatch[1]))}${toHexByte(Number(rgbSpaceMatch[2]))}${toHexByte(Number(rgbSpaceMatch[3]))}`;
   }
 
   const oklchMatch = trimmed.match(
@@ -264,6 +295,21 @@ export function reconstructEditorDocumentFromDom(
       const hexBackdrop = normalizeCssColorToHex(raw.backdropColor, "");
       if (hexBackdrop && hexBackdrop !== "transparent") {
         elementBackdrops[id] = hexBackdrop;
+      }
+    } else if (raw.parentId) {
+      const rawById = new Map(snapshot.elements.map((item) => [item.id, item]));
+      const visited = new Set<string>([raw.id]);
+      let curParentId: string | undefined = raw.parentId;
+      while (curParentId && !visited.has(curParentId)) {
+        visited.add(curParentId);
+        const ancestor = rawById.get(curParentId);
+        if (!ancestor) break;
+        const ancestorBg = normalizeCssColorToHex(ancestor.backgroundColor, "");
+        if (ancestorBg && ancestorBg !== "transparent") {
+          elementBackdrops[id] = ancestorBg;
+          break;
+        }
+        curParentId = ancestor.parentId;
       }
     }
   }

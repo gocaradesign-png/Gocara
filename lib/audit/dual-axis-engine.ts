@@ -12,7 +12,10 @@ import type {
 } from "../domain/audit.ts";
 import type { EditorDocument } from "../domain/editor.ts";
 import type { FigmaExtractedFrameData, FigmaExtractedNode } from "../domain/figma.ts";
-import type { RawExtractedDomSnapshot } from "../reconstruction/website-dom-reconstructor.ts";
+import {
+  normalizeCssColorToHex,
+  type RawExtractedDomSnapshot,
+} from "../reconstruction/website-dom-reconstructor.ts";
 import type { DecodedPngAnalysis } from "./png-pixel-analyzer.ts";
 
 export interface EvidenceColorStat {
@@ -38,6 +41,7 @@ export interface EvidenceElement {
   lineHeight?: number;
   color?: string;
   backgroundColor?: string;
+  backdropColor?: string;
   effectiveBackgroundColor?: string;
   borderColor?: string;
   padding?: number;
@@ -107,12 +111,12 @@ function toHexByte(v: number): string {
 export function parseColorToRgb(raw: string | undefined): [number, number, number] | null {
   if (!raw || typeof raw !== "string") return null;
   const trimmed = raw.trim().toLowerCase();
-  if (!trimmed || trimmed === "transparent" || trimmed === "rgba(0, 0, 0, 0)") return null;
+  if (!trimmed || trimmed === "transparent" || trimmed === "none" || trimmed === "rgba(0, 0, 0, 0)") return null;
 
-  const hexMatch = trimmed.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i);
+  const hexMatch = trimmed.match(/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i);
   if (hexMatch) {
     let hex = hexMatch[1]!;
-    if (hex.length === 3) {
+    if (hex.length === 3 || hex.length === 4) {
       hex = hex
         .split("")
         .map((c) => c + c)
@@ -127,15 +131,47 @@ export function parseColorToRgb(raw: string | undefined): [number, number, numbe
   }
 
   const rgbMatch = trimmed.match(
-    /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(0|1|0?\.\d+))?\s*\)$/,
+    /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9.]+%?))?\s*\)$/,
   );
   if (rgbMatch) {
-    const alpha = rgbMatch[4] !== undefined ? Number(rgbMatch[4]) : 1;
-    if (alpha <= 0.05) return null;
+    const rawAlpha = rgbMatch[4];
+    const alpha = rawAlpha
+      ? rawAlpha.endsWith("%")
+        ? parseFloat(rawAlpha) / 100
+        : parseFloat(rawAlpha)
+      : 1;
+    if (Number.isFinite(alpha) && alpha <= 0.05) return null;
     return [
       Math.min(255, Number(rgbMatch[1])),
       Math.min(255, Number(rgbMatch[2])),
       Math.min(255, Number(rgbMatch[3])),
+    ];
+  }
+
+  const rgbSpaceMatch = trimmed.match(
+    /^rgba?\(\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s*\/\s*([0-9.]+%?))?\s*\)$/,
+  );
+  if (rgbSpaceMatch) {
+    const rawAlpha = rgbSpaceMatch[4];
+    const alpha = rawAlpha
+      ? rawAlpha.endsWith("%")
+        ? parseFloat(rawAlpha) / 100
+        : parseFloat(rawAlpha)
+      : 1;
+    if (Number.isFinite(alpha) && alpha <= 0.05) return null;
+    return [
+      Math.min(255, Number(rgbSpaceMatch[1])),
+      Math.min(255, Number(rgbSpaceMatch[2])),
+      Math.min(255, Number(rgbSpaceMatch[3])),
+    ];
+  }
+
+  const normalized = normalizeCssColorToHex(trimmed, "");
+  if (normalized && normalized !== "transparent" && /^#[0-9a-f]{6}$/i.test(normalized)) {
+    return [
+      parseInt(normalized.slice(1, 3), 16),
+      parseInt(normalized.slice(3, 5), 16),
+      parseInt(normalized.slice(5, 7), 16),
     ];
   }
 
@@ -219,18 +255,46 @@ function suggestBalancedSurfaceColor(dominantHex: string): string {
 }
 
 function resolveEffectiveBackground(
-  el: { x: number; y: number; width: number; height: number; backgroundColor?: string; parentId?: string; id: string },
-  elements: Array<{ id: string; x: number; y: number; width: number; height: number; backgroundColor?: string }>,
+  el: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    backgroundColor?: string;
+    backdropColor?: string;
+    parentId?: string;
+    id: string;
+  },
+  elements: Array<{
+    id: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    backgroundColor?: string;
+    parentId?: string;
+  }>,
   canvasBg: string,
 ): string {
   const ownBg = normalizeHexUpper(el.backgroundColor);
   if (ownBg) return ownBg;
 
-  if (el.parentId) {
-    const parent = elements.find((cand) => cand.id === el.parentId);
-    const parentBg = normalizeHexUpper(parent?.backgroundColor);
+  // Walk up through all transparent ancestors via parentId until a non-transparent bg is found
+  const byId = new Map(elements.map((cand) => [cand.id, cand]));
+  const visited = new Set<string>([el.id]);
+  let currentParentId = el.parentId;
+  while (currentParentId && !visited.has(currentParentId)) {
+    visited.add(currentParentId);
+    const parent = byId.get(currentParentId);
+    if (!parent) break;
+    const parentBg = normalizeHexUpper(parent.backgroundColor);
     if (parentBg) return parentBg;
+    currentParentId = parent.parentId;
   }
+
+  // Use live DOM / reconstructed ancestor backdrop when intermediate DOM wrappers are not in elements
+  const recordedBackdrop = normalizeHexUpper(el.backdropColor);
+  if (recordedBackdrop) return recordedBackdrop;
 
   // Fallback geometric containment check (smallest enclosing container with solid bg)
   const cx = el.x + el.width / 2;
@@ -433,6 +497,7 @@ export function buildEvidenceSnapshotFromDom(
         : "text";
     const bg = normalizeHexUpper(raw.backgroundColor);
     const fg = normalizeHexUpper(raw.color);
+    const backdrop = normalizeHexUpper(raw.backdropColor);
     return {
       id: raw.id,
       name: raw.text ? `${raw.tag} ("${raw.text.slice(0, 48)}")` : `<${raw.tag}> #${raw.id}`,
@@ -448,6 +513,8 @@ export function buildEvidenceSnapshotFromDom(
       ...(raw.fontWeight !== undefined ? { fontWeight: raw.fontWeight } : {}),
       ...(fg ? { color: fg } : {}),
       ...(bg ? { backgroundColor: bg } : {}),
+      ...(backdrop ? { backdropColor: backdrop } : {}),
+      ...(raw.parentId ? { parentId: raw.parentId } : {}),
       ...(raw.borderColor ? { borderColor: normalizeHexUpper(raw.borderColor) } : {}),
       ...(raw.padding !== undefined ? { padding: raw.padding } : {}),
       ...(raw.borderRadius !== undefined ? { borderRadius: raw.borderRadius } : {}),
@@ -490,6 +557,7 @@ export function buildEvidenceSnapshotFromEditorDocument(doc: EditorDocument): Au
         el.text.startsWith("Detected "));
     const bg = normalizeHexUpper(el.backgroundColor);
     const fg = normalizeHexUpper(el.color);
+    const backdrop = normalizeHexUpper(doc.reconstruction?.elementBackdrops?.[el.id]);
     return {
       id: el.id,
       name: el.text && !isUnrecognized ? el.text.slice(0, 64) : el.id,
@@ -505,6 +573,7 @@ export function buildEvidenceSnapshotFromEditorDocument(doc: EditorDocument): Au
       ...(el.fontWeight !== undefined ? { fontWeight: el.fontWeight } : {}),
       ...(fg ? { color: fg } : {}),
       ...(bg ? { backgroundColor: bg } : {}),
+      ...(backdrop ? { backdropColor: backdrop } : {}),
       ...(el.padding !== undefined ? { padding: el.padding } : {}),
       ...(el.borderRadius !== undefined ? { borderRadius: el.borderRadius } : {}),
       ...(el.alignment ? { alignment: el.alignment } : {}),
@@ -688,7 +757,11 @@ function detectVisualHierarchyIssues(snapshot: AuditEvidenceSnapshot): EvidenceF
   // Also check primary-looking button blending into its background fill
   for (const btn of snapshot.elements.filter((e) => e.kind === "button")) {
     const btnBg = normalizeHexUpper(btn.backgroundColor);
-    const parentBg = resolveEffectiveBackground({ ...btn, backgroundColor: undefined }, snapshot.elements, snapshot.backgroundColor);
+    const parentBg = resolveEffectiveBackground(
+      { ...btn, backgroundColor: undefined, backdropColor: undefined },
+      snapshot.elements,
+      snapshot.backgroundColor,
+    );
     if (btnBg && parentBg) {
       const surfaceSeparation = computeWcagContrastRatio(btnBg, parentBg);
       if (surfaceSeparation < 1.35 && !btn.borderColor) {

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AuditIssue } from "../domain/audit.ts";
+import type { EditorDocument } from "../domain/editor.ts";
 import {
+  AMBIGUOUS_TARGET_RESOLUTION_REASON,
   applyFixesToDesignSnapshot,
   applyOneClickFix,
   buildDualPaneFixesFromAudit,
@@ -11,6 +13,7 @@ import {
   createSampleDemoBundle,
   generateDualPaneReactTailwindCode,
   renderEditorDocumentToHtml,
+  resolveWebsiteDomTargetElement,
   validateApprovedDesign,
 } from "./dual-pane-helpers.ts";
 
@@ -660,5 +663,303 @@ describe("Step 6 Intelligent AI Fix Engine", () => {
       /\[data-gocara-id="web-p-1"\]\s*\{[^}]*color:\s*#111622 !important;[^}]*font-size:\s*16px !important;/,
     );
     assert.doesNotMatch(applied.snapshot.html, /issue-pin-/);
+  });
+
+  describe("Safe website-dom target resolution", () => {
+    const buildWebsiteDomFixture = (): EditorDocument => ({
+      id: "doc-web-target-safety",
+      width: 1440,
+      height: 2200,
+      backgroundColor: "#ffffff",
+      source: "website-dom",
+      reconstruction: {
+        source: "website-dom",
+        confidence: 0.92,
+        extractedElementCount: 5,
+        method: "playwright-computed-dom",
+        sourceTags: {
+          "web-h3-3bell": "h3",
+          "web-a-products": "a",
+          "web-btn-learn-1": "button",
+          "web-btn-learn-2": "button",
+          "web-p-dup-1": "p",
+          "web-p-dup-2": "p",
+        },
+      },
+      elements: [
+        {
+          id: "web-h3-3bell",
+          type: "text",
+          text: "3 Bell products",
+          x: 120,
+          y: 260,
+          width: 240,
+          height: 32,
+          fontSize: 20,
+          fontWeight: 600,
+          color: "#cbd5e1",
+          backgroundColor: "transparent",
+        },
+        {
+          id: "web-a-products",
+          type: "text",
+          text: "Products",
+          x: 420,
+          y: 28,
+          width: 90,
+          height: 24,
+          fontSize: 15,
+          fontWeight: 500,
+          color: "#0f172a",
+          backgroundColor: "transparent",
+        },
+        {
+          id: "web-btn-learn-1",
+          type: "button",
+          text: "Learn more",
+          x: 120,
+          y: 420,
+          width: 140,
+          height: 34,
+          fontSize: 14,
+          fontWeight: 500,
+          color: "#ffffff",
+          backgroundColor: "#1d4ed8",
+          padding: 8,
+          borderRadius: 6,
+        },
+        {
+          id: "web-btn-learn-2",
+          type: "button",
+          text: "Learn more",
+          x: 120,
+          y: 1120,
+          width: 140,
+          height: 34,
+          fontSize: 14,
+          fontWeight: 500,
+          color: "#ffffff",
+          backgroundColor: "#1d4ed8",
+          padding: 8,
+          borderRadius: 6,
+        },
+        {
+          id: "web-p-dup-1",
+          type: "text",
+          text: "Enterprise automation for field operations",
+          x: 120,
+          y: 700,
+          width: 360,
+          height: 28,
+          fontSize: 13,
+          fontWeight: 400,
+          color: "#64748b",
+          backgroundColor: "transparent",
+        },
+        {
+          id: "web-p-dup-2",
+          type: "text",
+          text: "Enterprise automation for field operations",
+          x: 120,
+          y: 750,
+          width: 360,
+          height: 28,
+          fontSize: 13,
+          fontWeight: 400,
+          color: "#64748b",
+          backgroundColor: "transparent",
+        },
+      ],
+    });
+
+    it("1. exact ID always resolves first before tag, text, or bounds", () => {
+      const doc = buildWebsiteDomFixture();
+      const res = resolveWebsiteDomTargetElement(
+        {
+          targetElementId: "web-btn-learn-1",
+          tagName: "button",
+          text: "Learn more",
+          // Deliberately closer to web-btn-learn-2
+          bounds: { x: 120, y: 1120, width: 140, height: 34 },
+        },
+        doc,
+      );
+      assert.equal(res.resolvedElementId, "web-btn-learn-1");
+      assert.equal(res.resolutionMethod, "exact-id");
+      assert.equal(res.usedFallback, false);
+    });
+
+    it("2. missing ID with unique tagName + normalized text resolves successfully", () => {
+      const doc = buildWebsiteDomFixture();
+      const res = resolveWebsiteDomTargetElement(
+        {
+          targetElementId: "stale-web-h3-99",
+          tagName: "h3",
+          text: "  3   BELL   products ",
+        },
+        doc,
+      );
+      assert.equal(res.resolvedElementId, "web-h3-3bell");
+      assert.equal(res.resolutionMethod, "unique-text");
+      assert.equal(res.usedFallback, true);
+    });
+
+    it("3. missing ID with duplicate text and different positions resolves to closest target", () => {
+      const doc = buildWebsiteDomFixture();
+      const res = resolveWebsiteDomTargetElement(
+        {
+          targetElementId: undefined,
+          tagName: "button",
+          text: "Learn more",
+          bounds: { x: 124, y: 1118, width: 136, height: 36 },
+        },
+        doc,
+      );
+      assert.equal(res.resolvedElementId, "web-btn-learn-2");
+      assert.equal(res.resolutionMethod, "text-and-bounds");
+      assert.equal(res.usedFallback, true);
+    });
+
+    it("4. duplicate text with equally or near-equally plausible candidates is rejected", () => {
+      const doc = buildWebsiteDomFixture();
+      // Midpoint between web-p-dup-1 (y=700..728, center 714) and web-p-dup-2 (y=750..778, center 764)
+      const res = resolveWebsiteDomTargetElement(
+        {
+          targetElementId: undefined,
+          tagName: "p",
+          text: "Enterprise automation for field operations",
+          bounds: { x: 120, y: 725, width: 360, height: 28 },
+        },
+        doc,
+      );
+      assert.equal(res.element, undefined);
+      assert.equal(res.resolvedElementId, undefined);
+      assert.equal(res.reason, AMBIGUOUS_TARGET_RESOLUTION_REASON);
+    });
+
+    it("5. missing bounds with duplicate text is rejected cleanly", () => {
+      const doc = buildWebsiteDomFixture();
+      const res = resolveWebsiteDomTargetElement(
+        {
+          targetElementId: undefined,
+          tagName: "button",
+          text: "Learn more",
+        },
+        doc,
+      );
+      assert.equal(res.element, undefined);
+      assert.equal(res.resolvedElementId, undefined);
+      assert.equal(res.reason, AMBIGUOUS_TARGET_RESOLUTION_REASON);
+    });
+
+    it('6. similar text such as "Products" vs "3 Bell products" does not falsely match', () => {
+      const doc = buildWebsiteDomFixture();
+      // Asking for an <h3> with "Products" (only exists on <a>, while <h3> says "3 Bell products")
+      const mismatchTagRes = resolveWebsiteDomTargetElement(
+        {
+          targetElementId: undefined,
+          tagName: "h3",
+          text: "Products",
+          bounds: { x: 120, y: 260, width: 240, height: 32 },
+        },
+        doc,
+      );
+      assert.equal(mismatchTagRes.element, undefined);
+
+      // Asking for an issue via buildDualPaneFixesFromAudit without exact ID must never map "Products" -> "3 Bell products"
+      const fixes = buildDualPaneFixesFromAudit(
+        [
+          {
+            id: "issue-products-only",
+            auditId: "audit-target-safe",
+            category: "typography",
+            severity: "medium",
+            title: "Nav label check",
+            summary: "Inspect spacing",
+            problem: "Check spacing on Products",
+            whyItMatters: "Readability",
+            evidence: {
+              nodeName: 'h3 ("Products")',
+              boundingBox: { x: 120, y: 260, width: 240, height: 32 },
+            },
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        doc,
+      );
+      assert.equal(fixes[0]?.targetElementId, undefined);
+    });
+
+    it("7. resolved fallback applies the intended diff cleanly to the resolved element", () => {
+      const doc = buildWebsiteDomFixture();
+      const snapshot = createDesignSnapshot(doc, "Fallback Apply");
+      const fallbackFix = {
+        id: "fix-fallback-btn-2",
+        number: 1,
+        title: "Enlarge CTA touch target",
+        pinLabel: "Tap Target < 44px",
+        pinPosition: { xPercent: 12, yPercent: 52 },
+        severity: "high" as const,
+        category: "accessibility" as const,
+        categoryLabel: "Touch Target",
+        whatIsWrong: "Button is 34px tall",
+        whyItHurtsConversion: "Hard to tap on touch devices",
+        scoreBoost: 10,
+        targetElementId: "stale-btn-id",
+        targetTagName: "button",
+        targetText: "Learn more",
+        evidenceRegion: { x: 120, y: 1120, width: 140, height: 34 },
+        patch: { height: 46, padding: 12 },
+        applied: false,
+        status: "detected" as const,
+      };
+
+      const res = applyFixesToDesignSnapshot(snapshot, [fallbackFix], ["fix-fallback-btn-2"]);
+      assert.equal(res.changedCount, 1);
+      assert.deepEqual(res.appliedFixIds, ["fix-fallback-btn-2"]);
+      assert.equal(res.fixes[0]?.targetElementId, "web-btn-learn-2");
+      assert.equal(res.fixes[0]?.resolutionMethod, "text-and-bounds");
+      assert.equal(res.fixes[0]?.usedFallbackResolution, true);
+
+      // Only the closer duplicate (web-btn-learn-2) changed; web-btn-learn-1 stayed 34px
+      const btn1 = res.snapshot.document.elements.find((e) => e.id === "web-btn-learn-1");
+      const btn2 = res.snapshot.document.elements.find((e) => e.id === "web-btn-learn-2");
+      assert.equal(btn1?.height, 34);
+      assert.equal(btn2?.height, 46);
+    });
+
+    it("8. ambiguous fallback blocks the fix and never mutates any element", () => {
+      const doc = buildWebsiteDomFixture();
+      const snapshot = createDesignSnapshot(doc, "Ambiguous Block");
+      const ambiguousFix = {
+        id: "fix-ambiguous-btn",
+        number: 1,
+        title: "Enlarge ambiguous CTA",
+        pinLabel: "Tap Target < 44px",
+        pinPosition: { xPercent: 12, yPercent: 50 },
+        severity: "high" as const,
+        category: "accessibility" as const,
+        categoryLabel: "Touch Target",
+        whatIsWrong: "Button is 34px tall",
+        whyItHurtsConversion: "Hard to tap",
+        scoreBoost: 10,
+        targetElementId: undefined,
+        targetTagName: "button",
+        targetText: "Learn more",
+        patch: { height: 46 },
+        applied: false,
+        status: "detected" as const,
+      };
+
+      const res = applyFixesToDesignSnapshot(snapshot, [ambiguousFix], ["fix-ambiguous-btn"]);
+      assert.equal(res.changedCount, 0);
+      assert.equal(res.appliedFixIds.length, 0);
+      assert.equal(res.failedFixes.length, 1);
+      assert.equal(res.failedFixes[0]?.reason, AMBIGUOUS_TARGET_RESOLUTION_REASON);
+      assert.equal(res.fixes[0]?.applied, false);
+      assert.equal(res.fixes[0]?.applyStatus, "failed");
+      assert.equal(res.fixes[0]?.applyError, AMBIGUOUS_TARGET_RESOLUTION_REASON);
+      assert.deepEqual(res.snapshot, snapshot);
+    });
   });
 });

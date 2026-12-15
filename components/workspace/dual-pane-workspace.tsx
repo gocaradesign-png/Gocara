@@ -529,6 +529,11 @@ export function DualPaneWorkspace({
     setIsFitWidth(true);
   }
 
+  function handleZoomReset100() {
+    setZoomPercent(100);
+    setIsFitWidth(false);
+  }
+
   // Bidirectional Canvas <-> Audit Card Sync Handlers
   function handleSelectIssueFromPin(issueId: string) {
     setActiveIssueId(issueId);
@@ -1230,57 +1235,100 @@ export function DualPaneWorkspace({
           aria-label="Visual Design Canvas"
           style={{
             minWidth: 0,
+            maxWidth: "100%",
+            boxSizing: "border-box",
             background: "#ffffff",
             border: "1px solid #e6e3da",
             borderRadius: "18px",
-            padding: "20px",
+            padding: "12px 14px 14px",
             boxShadow: "0 12px 32px -8px rgba(17, 22, 34, 0.06)",
           }}
         >
-          {/* Canvas View Switcher Header */}
+          {/* Compact Canvas Title Line */}
           <div
+            style={{
+              display: "flex",
+              alignItems: "baseline",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "6px 12px",
+              marginBottom: "8px",
+            }}
+          >
+            <h2 style={{ margin: 0, fontSize: "16px", fontWeight: 600, letterSpacing: "-0.015em", color: "#111622" }}>
+              {canvasMode === "original"
+                ? "Original Design (Baseline)"
+                : canvasMode === "heatmap"
+                ? "Cognitive Attention Heatmap"
+                : canvasMode === "compare"
+                ? "Before / After Comparison"
+                : "Redesigned Preview"}
+            </h2>
+            <span style={{ fontSize: "12px", color: "#657082" }}>
+              {!isLiveRedesignSupported && (canvasMode === "fixed" || canvasMode === "compare")
+                ? "Editable reconstruction unavailable · original capture active"
+                : canvasMode === "fixed" && appliedCount > 0
+                ? `${reconstructionSourceLabel} · ${appliedCount} staged (rev #${activeCanonicalDesign.revision})`
+                : canvasMode === "compare"
+                ? `${reconstructionSourceLabel} · Original vs live output`
+                : `${reconstructionSourceLabel} · Friction pins`}
+            </span>
+          </div>
+
+          {/* Single Consolidated Compact Canvas Toolbar: VIEW · COMPARE · ZOOM */}
+          <div
+            data-testid="canvas-controls-toolbar"
             style={{
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
               flexWrap: "wrap",
-              gap: "12px",
-              marginBottom: "18px",
+              gap: "4px",
+              maxWidth: "100%",
+              boxSizing: "border-box",
+              background: "#f7f5ed",
+              border: "1px solid #e6e3da",
+              borderRadius: "9px",
+              padding: "3px 4px",
+              marginBottom: "10px",
             }}
           >
-            <div>
-              <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 500, letterSpacing: "-0.015em", color: "#111622" }}>
-                {canvasMode === "original"
-                  ? "Original Design (Baseline)"
-                  : canvasMode === "heatmap"
-                  ? "Cognitive Attention Heatmap"
-                  : canvasMode === "compare"
-                  ? "Before / After Comparison"
-                  : "Redesigned Preview"}
-              </h2>
-              <p style={{ margin: "4px 0 0 0", fontSize: "14px", color: "#657082" }}>
-                {!isLiveRedesignSupported && (canvasMode === "fixed" || canvasMode === "compare")
-                  ? "Editable reconstruction is not available for this input yet. Original capture and audit issues remain active"
-                  : canvasMode === "fixed" && appliedCount > 0
-                  ? `${reconstructionSourceLabel} · ${appliedCount} change${appliedCount === 1 ? "" : "s"} staged in Updated Design (rev #${activeCanonicalDesign.revision})`
-                  : canvasMode === "compare"
-                  ? `${reconstructionSourceLabel} · Side-by-side comparison of original capture vs live redesigned output`
-                  : `${reconstructionSourceLabel} · Inspect detected friction pins and toggle between design states`}
-              </p>
-            </div>
-
-            {/* View Mode Pills + Annotation Toggle + Zoom Toolbar */}
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            {/* VIEW Group */}
+            <div
+              role="group"
+              aria-label="View controls"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "2px",
+                maxWidth: "100%",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "8.5px",
+                  fontWeight: 700,
+                  letterSpacing: "0.02em",
+                  color: "#657082",
+                  textTransform: "uppercase",
+                  fontFamily: "var(--gc-font-mono, monospace)",
+                }}
+              >
+                VIEW
+              </span>
               <div
                 role="tablist"
                 aria-label="Canvas View Mode"
                 style={{
                   display: "inline-flex",
-                  background: "#f7f5ed",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "1px",
+                  background: "rgba(255, 255, 255, 0.55)",
                   border: "1px solid #e6e3da",
-                  borderRadius: "10px",
-                  padding: "3px",
-                  gap: "3px",
+                  borderRadius: "6px",
+                  padding: "1px",
                 }}
               >
                 {(
@@ -1288,7 +1336,6 @@ export function DualPaneWorkspace({
                     { id: "original", label: "Original" },
                     { id: "heatmap", label: "Heatmap" },
                     { id: "fixed", label: "Updated Preview" },
-                    { id: "compare", label: "Before / After" },
                   ] as const
                 ).map((tab) => {
                   const active = canvasMode === tab.id;
@@ -1301,16 +1348,18 @@ export function DualPaneWorkspace({
                       onClick={() => setCanvasMode(tab.id)}
                       className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
                       style={{
-                        padding: "7px 12px",
-                        borderRadius: "7px",
-                        border: active ? "1px solid #e6e3da" : "1px solid transparent",
+                        padding: "3px 4.5px",
+                        borderRadius: "4px",
+                        border: active ? "1px solid #d5d1c5" : "1px solid transparent",
                         cursor: "pointer",
-                        fontSize: "13px",
+                        fontSize: "10.5px",
                         fontWeight: 600,
+                        lineHeight: 1.2,
+                        whiteSpace: "nowrap",
                         background: active ? "#ffffff" : "transparent",
                         color: active ? "#111622" : "#657082",
-                        boxShadow: active ? "0 1px 4px rgba(17, 22, 34, 0.06)" : "none",
-                        transition: "all 0.15s ease",
+                        boxShadow: active ? "0 1px 2px rgba(17, 22, 34, 0.06)" : "none",
+                        transition: "background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease",
                       }}
                     >
                       {tab.label}
@@ -1318,6 +1367,56 @@ export function DualPaneWorkspace({
                   );
                 })}
               </div>
+            </div>
+
+            {/* COMPARE Group */}
+            <div
+              role="group"
+              aria-label="Compare controls"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "2px",
+                maxWidth: "100%",
+                paddingLeft: "4px",
+                borderLeft: "1px solid #dedad0",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "8.5px",
+                  fontWeight: 700,
+                  letterSpacing: "0.02em",
+                  color: "#657082",
+                  textTransform: "uppercase",
+                  fontFamily: "var(--gc-font-mono, monospace)",
+                }}
+              >
+                COMPARE
+              </span>
+              <button
+                type="button"
+                aria-pressed={canvasMode === "compare"}
+                onClick={() => setCanvasMode("compare")}
+                className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                style={{
+                  padding: "3px 5px",
+                  borderRadius: "5px",
+                  border: canvasMode === "compare" ? "1px solid #d5d1c5" : "1px solid #e6e3da",
+                  cursor: "pointer",
+                  fontSize: "10.5px",
+                  fontWeight: 600,
+                  lineHeight: 1.2,
+                  whiteSpace: "nowrap",
+                  background: canvasMode === "compare" ? "#ffffff" : "rgba(255, 255, 255, 0.55)",
+                  color: canvasMode === "compare" ? "#111622" : "#657082",
+                  boxShadow: canvasMode === "compare" ? "0 1px 2px rgba(17, 22, 34, 0.06)" : "none",
+                  transition: "background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease",
+                }}
+              >
+                Before / After
+              </button>
 
               <button
                 type="button"
@@ -1327,98 +1426,86 @@ export function DualPaneWorkspace({
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
-                  gap: "6px",
-                  padding: "7px 12px",
-                  borderRadius: "8px",
+                  padding: "3px 5.5px",
+                  borderRadius: "5px",
                   border: showAnnotations ? "1px solid #111622" : "1px solid #e6e3da",
                   background: showAnnotations ? "#111622" : "#ffffff",
                   color: showAnnotations ? "#ffffff" : "#657082",
-                  fontSize: "12px",
+                  fontSize: "10.5px",
                   fontWeight: 600,
+                  lineHeight: 1.2,
+                  whiteSpace: "nowrap",
                   cursor: "pointer",
-                  transition: "all 0.15s ease",
+                  transition: "background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease",
                 }}
               >
-                <span aria-hidden="true">{showAnnotations ? "●" : "○"}</span>
                 <span>Show Annotations</span>
               </button>
+            </div>
 
-              {/* Compact Canvas Zoom Toolbar */}
+            {/* ZOOM Group */}
+            <div
+              role="group"
+              aria-label="Canvas Zoom Controls"
+              data-testid="canvas-zoom-toolbar"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "2px",
+                maxWidth: "100%",
+                paddingLeft: "4px",
+                borderLeft: "1px solid #dedad0",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "8.5px",
+                  fontWeight: 700,
+                  letterSpacing: "0.02em",
+                  color: "#657082",
+                  textTransform: "uppercase",
+                  fontFamily: "var(--gc-font-mono, monospace)",
+                }}
+              >
+                ZOOM
+              </span>
               <div
-                role="group"
-                aria-label="Canvas Zoom Controls"
-                data-testid="canvas-zoom-toolbar"
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
-                  background: "#f7f5ed",
+                  background: "rgba(255, 255, 255, 0.7)",
                   border: "1px solid #e6e3da",
-                  borderRadius: "9px",
-                  padding: "2px",
-                  gap: "2px",
+                  borderRadius: "6px",
+                  padding: "1px",
+                  gap: "1px",
                 }}
               >
                 <button
                   type="button"
-                  data-testid="canvas-zoom-out"
-                  aria-label="Zoom out"
-                  disabled={!canZoomOut}
-                  onClick={handleZoomOut}
+                  data-testid="canvas-zoom-level"
+                  aria-label={`Reset zoom to 100% (current ${zoomPercent}%)`}
+                  aria-pressed={!isFitWidth && zoomPercent === 100}
+                  onClick={handleZoomReset100}
                   className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
                   style={{
-                    width: "28px",
-                    height: "28px",
-                    borderRadius: "6px",
-                    border: "1px solid transparent",
-                    background: "transparent",
-                    color: canZoomOut ? "#111622" : "#a3aab6",
-                    fontSize: "15px",
+                    height: "21px",
+                    minWidth: "30px",
+                    padding: "0 4px",
+                    borderRadius: "4px",
+                    border: !isFitWidth && zoomPercent === 100 ? "1px solid #d5d1c5" : "1px solid transparent",
+                    background: !isFitWidth && zoomPercent === 100 ? "#ffffff" : "transparent",
+                    color: "#111622",
+                    fontSize: "10.5px",
                     fontWeight: 700,
-                    cursor: canZoomOut ? "pointer" : "not-allowed",
+                    fontVariantNumeric: "tabular-nums",
+                    cursor: "pointer",
                     display: "inline-flex",
                     alignItems: "center",
                     justifyContent: "center",
-                  }}
-                >
-                  −
-                </button>
-                <span
-                  data-testid="canvas-zoom-level"
-                  aria-label="Zoom level"
-                  style={{
-                    minWidth: "46px",
-                    textAlign: "center",
-                    fontSize: "12px",
-                    fontWeight: 700,
-                    color: "#111622",
-                    fontVariantNumeric: "tabular-nums",
                   }}
                 >
                   {zoomPercent}%
-                </span>
-                <button
-                  type="button"
-                  data-testid="canvas-zoom-in"
-                  aria-label="Zoom in"
-                  disabled={!canZoomIn}
-                  onClick={handleZoomIn}
-                  className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                  style={{
-                    width: "28px",
-                    height: "28px",
-                    borderRadius: "6px",
-                    border: "1px solid transparent",
-                    background: "transparent",
-                    color: canZoomIn ? "#111622" : "#a3aab6",
-                    fontSize: "15px",
-                    fontWeight: 700,
-                    cursor: canZoomIn ? "pointer" : "not-allowed",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  +
                 </button>
                 <button
                   type="button"
@@ -1428,64 +1515,150 @@ export function DualPaneWorkspace({
                   onClick={handleZoomFit}
                   className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
                   style={{
-                    height: "28px",
-                    padding: "0 9px",
-                    borderRadius: "6px",
+                    height: "21px",
+                    padding: "0 4.5px",
+                    borderRadius: "4px",
                     border: isFitWidth ? "1px solid #d5d1c5" : "1px solid transparent",
                     background: isFitWidth ? "#ffffff" : "transparent",
                     color: isFitWidth ? "#111622" : "#657082",
-                    fontSize: "12px",
+                    fontSize: "10.5px",
                     fontWeight: 600,
                     cursor: "pointer",
-                    boxShadow: isFitWidth ? "0 1px 3px rgba(17, 22, 34, 0.06)" : "none",
+                    boxShadow: isFitWidth ? "0 1px 2px rgba(17, 22, 34, 0.06)" : "none",
                   }}
                 >
                   Fit
+                </button>
+                <button
+                  type="button"
+                  data-testid="canvas-zoom-out"
+                  aria-label="Zoom out"
+                  disabled={!canZoomOut}
+                  onClick={handleZoomOut}
+                  className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                  style={{
+                    width: "18px",
+                    height: "21px",
+                    borderRadius: "4px",
+                    border: "1px solid transparent",
+                    background: "transparent",
+                    color: canZoomOut ? "#111622" : "#a3aab6",
+                    fontSize: "12.5px",
+                    fontWeight: 700,
+                    cursor: canZoomOut ? "pointer" : "not-allowed",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  data-testid="canvas-zoom-in"
+                  aria-label="Zoom in"
+                  disabled={!canZoomIn}
+                  onClick={handleZoomIn}
+                  className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                  style={{
+                    width: "18px",
+                    height: "21px",
+                    borderRadius: "4px",
+                    border: "1px solid transparent",
+                    background: "transparent",
+                    color: canZoomIn ? "#111622" : "#a3aab6",
+                    fontSize: "12.5px",
+                    fontWeight: 700,
+                    cursor: canZoomIn ? "pointer" : "not-allowed",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  +
                 </button>
               </div>
             </div>
           </div>
 
-          {/* Step 03 · Review Before/After Approval Bar */}
+          {/* Compact Single-Line Step 03 · Review Before/After Approval Bar */}
           {workflowStep === "review" && (
             <div
               data-testid="review-step-banner"
               style={{
-                marginBottom: "14px",
-                padding: "12px 16px",
-                borderRadius: "12px",
+                marginBottom: "10px",
+                padding: "6px 10px",
+                borderRadius: "9px",
                 background: "#f7f5ed",
                 border: "1px solid #d5d1c5",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
                 flexWrap: "wrap",
-                gap: "12px",
+                gap: "8px",
               }}
             >
-              <div>
-                <span style={{ fontSize: "11px", fontWeight: 700, color: "#111622", textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "var(--gc-font-mono, monospace)" }}>
-                  Step 03 · Review Before &amp; After
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  minWidth: 0,
+                  flex: "1 1 240px",
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: "10.5px",
+                    fontWeight: 700,
+                    color: "#111622",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.05em",
+                    fontFamily: "var(--gc-font-mono, monospace)",
+                    background: "#ffffff",
+                    border: "1px solid #d5d1c5",
+                    borderRadius: "5px",
+                    padding: "2px 6px",
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
+                  }}
+                >
+                  Step 03
                 </span>
-                <p style={{ margin: "2px 0 0 0", fontSize: "13px", color: "#3c4453" }}>
+                <span
+                  style={{
+                    fontSize: "12px",
+                    color: "#3c4453",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                  title={
+                    isLiveRedesignSupported
+                      ? `Comparing Original Design against Updated Design (rev #${updatedDesign.revision} · ${appliedCount} staged edit${appliedCount === 1 ? "" : "s"}). Score remains ${baselineScore}/100 until validated.`
+                      : "Editable reconstruction is not available for this input yet. Original capture remains unchanged."
+                  }
+                >
                   {isLiveRedesignSupported
-                    ? `Comparing Original Design against Updated Design (rev #${updatedDesign.revision} · ${appliedCount} staged edit${appliedCount === 1 ? "" : "s"}). Score remains ${baselineScore}/100 until validated.`
-                    : "Editable reconstruction is not available for this input yet. Original capture remains unchanged."}
-                </p>
+                    ? `Review Before & After · rev #${updatedDesign.revision} · ${appliedCount} staged · ${baselineScore}/100 until validated`
+                    : "Review Original · Editable reconstruction unavailable"}
+                </span>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
                 <button
                   type="button"
                   onClick={() => setWorkflowStep("improve")}
+                  className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
                   style={{
-                    padding: "7px 12px",
-                    borderRadius: "8px",
+                    padding: "4px 10px",
+                    borderRadius: "6px",
                     background: "#ffffff",
                     border: "1px solid #d5d1c5",
                     color: "#111622",
-                    fontSize: "12px",
+                    fontSize: "11.5px",
                     fontWeight: 600,
                     cursor: "pointer",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   Back to Edit
@@ -1495,16 +1668,17 @@ export function DualPaneWorkspace({
                     type="button"
                     data-testid="approve-next-btn"
                     onClick={handleApproveChanges}
+                    className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
                     style={{
-                      padding: "8px 16px",
-                      borderRadius: "8px",
+                      padding: "5px 11px",
+                      borderRadius: "6px",
                       background: "#111622",
                       border: "none",
                       color: "#ffffff",
-                      fontSize: "13px",
+                      fontSize: "12px",
                       fontWeight: 600,
                       cursor: "pointer",
-                      boxShadow: "0 2px 8px rgba(17, 22, 34, 0.16)",
+                      whiteSpace: "nowrap",
                     }}
                   >
                     Approve &amp; Next →

@@ -5,6 +5,7 @@ import type { AuditIssue } from "../domain/audit.ts";
 import type { FigmaExtractedFrameData } from "../domain/figma.ts";
 import {
   buildEvidenceSnapshotFromDom,
+  buildEvidenceSnapshotFromEditorDocument,
   buildEvidenceSnapshotFromFigmaFrame,
   buildEvidenceSnapshotFromPngAnalysis,
   computeWcagContrastRatio,
@@ -12,6 +13,7 @@ import {
   runDeterministicDualAxisAudit,
   verifyAiIssueAgainstEvidence,
 } from "./dual-axis-engine.ts";
+import { reconstructEditorDocumentFromDom } from "../reconstruction/website-dom-reconstructor.ts";
 import { analyzePngBytes } from "./png-pixel-analyzer.ts";
 import { DeterministicMockAuditProvider } from "../ai/mock-audit-provider.ts";
 import { AiProviderUnavailableError, UnavailableAiProvider } from "../ai/provider.ts";
@@ -494,5 +496,182 @@ describe("Dual-Axis UI + UX Evidence Audit Engine", () => {
     assert.equal(cert.uxScore, 96);
     assert.ok(cert.certificateId.startsWith("CERT-"));
     assert.ok(cert.verificationStamp.shaSignature.startsWith("GOCARA-VERIFIED-"));
+  });
+
+  it("18. resolves website-dom transparent & multi-ancestor backgrounds before contrast calculation", () => {
+    // Case A: Reconstructed EditorDocument with #1D4ED8 card backdrop (e.g. "3 Bell products" white text in #1D4ED8 card)
+    const recon = reconstructEditorDocumentFromDom(
+      {
+        url: "https://www.3belltechnologies.com/",
+        viewportWidth: 1440,
+        viewportHeight: 900,
+        scrollHeight: 1200,
+        backgroundColor: "#ffffff",
+        elements: [
+          {
+            id: "web-section-1",
+            tag: "section",
+            role: "card",
+            type: "container",
+            x: 0,
+            y: 0,
+            width: 1440,
+            height: 700,
+            backgroundColor: "#ffffff",
+          },
+          {
+            id: "web-h3-products",
+            tag: "h3",
+            role: "heading",
+            type: "text",
+            text: "3 Bell products",
+            x: 120,
+            y: 260,
+            width: 240,
+            height: 32,
+            fontSize: 20,
+            fontWeight: 600,
+            color: "#ffffff",
+            backgroundColor: "transparent",
+            backdropColor: "#1d4ed8",
+          },
+        ],
+      },
+      { projectId: "3bell-contrast-test" },
+    );
+
+    assert.equal(recon.supported, true);
+    assert.ok(recon.document);
+
+    const docSnapshot = buildEvidenceSnapshotFromEditorDocument(recon.document);
+    const productsEl = docSnapshot.elements.find((e) => e.id === "web-h3-products");
+    assert.equal(productsEl?.effectiveBackgroundColor, "#1D4ED8");
+
+    const docAudit = runDeterministicDualAxisAudit(docSnapshot, "audit-3bell");
+    const productsContrastIssue = docAudit.issues.find(
+      (i) => i.category === "color-contrast" && i.evidence?.elementId === "web-h3-products",
+    );
+    assert.equal(productsContrastIssue, undefined);
+
+    const ratioOnBlue = computeWcagContrastRatio("#FFFFFF", productsEl!.effectiveBackgroundColor!);
+    assert.ok(ratioOnBlue > 6.5, `Expected #FFFFFF on #1D4ED8 to be ~6.7:1, got ${ratioOnBlue}`);
+
+    // Case B, C, D: Transparent child -> colored parent, multiple transparent ancestors -> colored ancestor,
+    // and no colored ancestor -> document/page background fallback
+    const domSnapshot = buildEvidenceSnapshotFromDom({
+      url: "https://example.com/ancestors",
+      viewportWidth: 1280,
+      viewportHeight: 800,
+      scrollHeight: 800,
+      backgroundColor: "#0f172a",
+      elements: [
+        // Colored card parent (#1D4ED8)
+        {
+          id: "card-blue",
+          tag: "section",
+          role: "card",
+          type: "container",
+          x: 40,
+          y: 40,
+          width: 400,
+          height: 280,
+          backgroundColor: "#1D4ED8",
+        },
+        // Transparent child (rgba alpha = 0) directly inside #1D4ED8 parent
+        {
+          id: "child-direct",
+          tag: "p",
+          role: "paragraph",
+          type: "text",
+          text: "Direct child on blue card",
+          x: 64,
+          y: 72,
+          width: 240,
+          height: 24,
+          fontSize: 16,
+          fontWeight: 600,
+          color: "#FFFFFF",
+          backgroundColor: "rgba(255, 255, 255, 0)",
+          parentId: "card-blue",
+        },
+        // Multiple transparent ancestors -> colored grandparent (#1D4ED8)
+        {
+          id: "wrap-outer",
+          tag: "section",
+          role: "section",
+          type: "container",
+          x: 48,
+          y: 120,
+          width: 360,
+          height: 160,
+          backgroundColor: "transparent",
+          parentId: "card-blue",
+        },
+        {
+          id: "wrap-inner",
+          tag: "article",
+          role: "card",
+          type: "container",
+          x: 56,
+          y: 132,
+          width: 340,
+          height: 120,
+          backgroundColor: "rgba(0, 0, 0, 0)",
+          parentId: "wrap-outer",
+        },
+        {
+          id: "child-nested",
+          tag: "h3",
+          role: "heading",
+          type: "text",
+          text: "3 Bell products",
+          x: 64,
+          y: 150,
+          width: 220,
+          height: 28,
+          fontSize: 20,
+          fontWeight: 600,
+          color: "#FFFFFF",
+          backgroundColor: "transparent",
+          parentId: "wrap-inner",
+        },
+        // No colored ancestor -> must fall back to document background (#0F172A), NOT white (#FFFFFF)
+        {
+          id: "doc-wrap",
+          tag: "section",
+          role: "section",
+          type: "container",
+          x: 40,
+          y: 360,
+          width: 400,
+          height: 140,
+          backgroundColor: "transparent",
+        },
+        {
+          id: "child-doc-fallback",
+          tag: "p",
+          role: "paragraph",
+          type: "text",
+          text: "No colored ancestor text",
+          x: 64,
+          y: 390,
+          width: 260,
+          height: 24,
+          fontSize: 16,
+          fontWeight: 400,
+          color: "#FFFFFF",
+          backgroundColor: "rgba(255, 255, 255, 0)",
+          parentId: "doc-wrap",
+        },
+      ],
+    });
+
+    assert.equal(domSnapshot.elements.find((e) => e.id === "child-direct")?.effectiveBackgroundColor, "#1D4ED8");
+    assert.equal(domSnapshot.elements.find((e) => e.id === "child-nested")?.effectiveBackgroundColor, "#1D4ED8");
+    assert.equal(domSnapshot.elements.find((e) => e.id === "child-doc-fallback")?.effectiveBackgroundColor, "#0F172A");
+
+    const domAudit = runDeterministicDualAxisAudit(domSnapshot, "audit-ancestors");
+    const falseContrast = domAudit.issues.filter((i) => i.category === "color-contrast");
+    assert.equal(falseContrast.length, 0);
   });
 });

@@ -191,10 +191,36 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
           if (!document.body) return undefined;
           const bodyStyle = window.getComputedStyle(document.body);
           const htmlStyle = window.getComputedStyle(document.documentElement);
-          const bgColor =
-            bodyStyle.backgroundColor && bodyStyle.backgroundColor !== "rgba(0, 0, 0, 0)"
-              ? bodyStyle.backgroundColor
-              : htmlStyle.backgroundColor || "#ffffff";
+          const isTransparentCssColor = (raw: string | null | undefined): boolean => {
+            if (!raw) return true;
+            const trimmed = raw.trim().toLowerCase();
+            if (!trimmed || trimmed === "transparent" || trimmed === "none") return true;
+            const commaAlpha = trimmed.match(/,\s*([0-9.]+%?)\s*\)$/);
+            if (commaAlpha) {
+              const val = commaAlpha[1]!;
+              const alpha = val.endsWith("%") ? parseFloat(val) / 100 : parseFloat(val);
+              if (Number.isFinite(alpha) && alpha <= 0.01) return true;
+            }
+            const slashAlpha = trimmed.match(/\/\s*([0-9.]+%?)\s*\)$/);
+            if (slashAlpha) {
+              const val = slashAlpha[1]!;
+              const alpha = val.endsWith("%") ? parseFloat(val) / 100 : parseFloat(val);
+              if (Number.isFinite(alpha) && alpha <= 0.01) return true;
+            }
+            const hexAlpha = trimmed.match(/^#([0-9a-f]{8}|[0-9a-f]{4})$/);
+            if (hexAlpha) {
+              const h = hexAlpha[1]!;
+              const alphaHex = h.length === 8 ? h.slice(6, 8) : h[3]! + h[3]!;
+              if (parseInt(alphaHex, 16) <= 2) return true;
+            }
+            return false;
+          };
+
+          const bgColor = !isTransparentCssColor(bodyStyle.backgroundColor)
+            ? bodyStyle.backgroundColor
+            : !isTransparentCssColor(htmlStyle.backgroundColor)
+            ? htmlStyle.backgroundColor
+            : "#ffffff";
 
           const selector = "header, nav, h1, h2, h3, p, label, button, a, input, textarea, select, img, section, article, footer";
           const nodes = Array.from(document.querySelectorAll(selector));
@@ -206,11 +232,7 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
             let cur: Element | null = startEl;
             while (cur) {
               const s = window.getComputedStyle(cur);
-              if (
-                s.backgroundColor &&
-                s.backgroundColor !== "rgba(0, 0, 0, 0)" &&
-                s.backgroundColor !== "transparent"
-              ) {
+              if (s.backgroundColor && !isTransparentCssColor(s.backgroundColor)) {
                 return s.backgroundColor;
               }
               cur = cur.parentElement;
@@ -259,8 +281,7 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
 
             const isActionLink =
               tag === "a" &&
-              style.backgroundColor !== "rgba(0, 0, 0, 0)" &&
-              style.backgroundColor !== "transparent" &&
+              !isTransparentCssColor(style.backgroundColor) &&
               height >= 26 &&
               width <= 360;
 
@@ -319,9 +340,7 @@ export class PlaywrightWebsiteCaptureProvider implements WebsiteCaptureProvider 
               fontWeight,
               color: style.color,
               backgroundColor:
-                style.backgroundColor &&
-                style.backgroundColor !== "rgba(0, 0, 0, 0)" &&
-                style.backgroundColor !== "transparent"
+                style.backgroundColor && !isTransparentCssColor(style.backgroundColor)
                   ? style.backgroundColor
                   : type === "container" || type === "button" || type === "input"
                   ? resolveAncestorBackground(node.parentElement, bgColor)
