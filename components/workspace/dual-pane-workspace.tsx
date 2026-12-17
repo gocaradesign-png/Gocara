@@ -478,6 +478,21 @@ export function DualPaneWorkspace({
     [validationReport],
   );
 
+  const resolvedCertificateIssues = useMemo(() => {
+    if (!validationReport) return [];
+    const resolvedIds = new Set(validationReport.resolvedIssueIds);
+    return fixes
+      .filter((fix) => resolvedIds.has(fix.id))
+      .map((fix) => ({
+        id: fix.id,
+        title: fix.title,
+        category: fix.categoryLabel,
+      }));
+  }, [validationReport, fixes]);
+
+  const auditedCertificateUrl =
+    activePageRecord?.url ?? initialDocument.reconstruction?.pageUrl ?? sourceLabel ?? projectName;
+
   const validationSummary = useMemo<DesignValidationSummary>(
     () =>
       validationReport
@@ -3885,6 +3900,12 @@ export function DualPaneWorkspace({
             <AuditCertificateCard
               projectId={projectId}
               projectName={projectName}
+              auditedUrl={auditedCertificateUrl}
+              auditDate={validationReport?.validatedAt}
+              isValidated={Boolean(validationReport)}
+              resolvedCount={resolvedCount}
+              totalIssuesCount={fixes.length}
+              resolvedIssues={resolvedCertificateIssues}
               baselineScore={baselineScore}
               currentScore={currentScore}
               baselineDualAxis={computedBaselineDualAxis}

@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import {
   uiSubcategoryLabels,
   uxSubcategoryLabels,
@@ -13,9 +14,25 @@ import type { ImprovementHistoryEntry } from "@/lib/domain/improvement";
 import { generateAuditCertificateData, type AuditCertificateData } from "@/lib/export/audit-certificate";
 import { GocaraLogo } from "./brand/gocara-logo";
 
+const subscribeNoop = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
+
+export interface CertificateResolvedIssueSummary {
+  id: string;
+  title: string;
+  category?: string;
+}
+
 interface Props {
   projectId: string;
   projectName?: string;
+  auditedUrl?: string;
+  auditDate?: string;
+  isValidated?: boolean;
+  resolvedCount?: number;
+  totalIssuesCount?: number;
+  resolvedIssues?: CertificateResolvedIssueSummary[];
   baselineScore?: number | null;
   currentScore?: number | null;
   baselineDualAxis?: DualAxisScoreSummary;
@@ -27,6 +44,12 @@ interface Props {
 export function AuditCertificateCard({
   projectId,
   projectName,
+  auditedUrl,
+  auditDate,
+  isValidated,
+  resolvedCount,
+  totalIssuesCount,
+  resolvedIssues,
   baselineScore,
   currentScore,
   baselineDualAxis,
@@ -34,6 +57,8 @@ export function AuditCertificateCard({
   auditIssues,
   improvementHistory,
 }: Props) {
+  const isClient = useSyncExternalStore(subscribeNoop, getClientSnapshot, getServerSnapshot);
+
   const certificate: AuditCertificateData = useMemo(() => {
     return generateAuditCertificateData({
       projectId,
@@ -46,6 +71,51 @@ export function AuditCertificateCard({
       improvementHistory,
     });
   }, [projectId, projectName, baselineScore, currentScore, baselineDualAxis, currentDualAxis, auditIssues, improvementHistory]);
+
+  const effectiveValidated = isValidated ?? true;
+  const displayTarget = (auditedUrl && auditedUrl.trim()) || certificate.projectName;
+  const effectiveDateIso = auditDate || certificate.issuedAt;
+  const formattedDate = useMemo(() => {
+    const parsed = new Date(effectiveDateIso);
+    if (Number.isNaN(parsed.getTime())) return effectiveDateIso;
+    return parsed.toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+  }, [effectiveDateIso]);
+
+  const uiAxisScore =
+    certificate.uiScore ?? certificate.currentDualAxis?.uiScore ?? certificate.baselineDualAxis?.uiScore;
+  const uxAxisScore =
+    certificate.uxScore ?? certificate.currentDualAxis?.uxScore ?? certificate.baselineDualAxis?.uxScore;
+
+  const printResolvedIssues = useMemo<CertificateResolvedIssueSummary[]>(() => {
+    if (resolvedIssues !== undefined) {
+      return resolvedIssues.slice(0, 3);
+    }
+    if (improvementHistory && improvementHistory.length > 0) {
+      return improvementHistory.slice(0, 3).map((entry) => ({
+        id: entry.id,
+        title: entry.title || entry.issueTitle || "Design improvement",
+        category: entry.category,
+      }));
+    }
+    return [];
+  }, [resolvedIssues, improvementHistory]);
+
+  const resolvedSummaryLabel = useMemo(() => {
+    if (totalIssuesCount !== undefined) {
+      if (totalIssuesCount === 0) {
+        return "0 issues detected · baseline verified";
+      }
+      return `${resolvedCount ?? 0}/${totalIssuesCount} verified issues resolved`;
+    }
+    return `${printResolvedIssues.length} verified improvement${printResolvedIssues.length === 1 ? "" : "s"} applied`;
+  }, [totalIssuesCount, resolvedCount, printResolvedIssues.length]);
+
+  const scoreLiftLabel =
+    certificate.scoreDelta >= 0 ? `+${certificate.scoreDelta} pts` : `${certificate.scoreDelta} pts`;
 
   function handlePrint() {
     window.print();
@@ -293,10 +363,510 @@ export function AuditCertificateCard({
             onClick={handlePrint}
             style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
           >
-            <span>🖨 Print / Save PDF Certificate</span>
+            <span>Print / Download Certificate</span>
           </button>
         </div>
       </div>
+
+      {isClient &&
+        createPortal(
+          <article
+            className="gocara-print-certificate-root"
+            data-testid="gocara-print-certificate"
+            aria-hidden="true"
+            style={{
+              fontFamily: "var(--font-sans, Inter, system-ui, -apple-system, sans-serif)",
+              color: "#111622",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            <div
+              style={{
+                background: "#ffffff",
+                border: "1px solid #d5d1c5",
+                borderRadius: "10px",
+                padding: "10mm 11mm",
+                height: "100%",
+                boxSizing: "border-box",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "space-between",
+                gap: "6mm",
+                overflow: "hidden",
+              }}
+            >
+              {/* TOP HEADER */}
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  gap: "12px",
+                  borderBottom: "1px solid #e6e3da",
+                  paddingBottom: "5mm",
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ marginBottom: "5px" }}>
+                    <GocaraLogo variant="compact" size={26} casing="TitleCase" idSuffix="print-cert-header" />
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "var(--font-mono, monospace)",
+                      fontSize: "9.5px",
+                      fontWeight: 600,
+                      letterSpacing: "0.08em",
+                      textTransform: "uppercase",
+                      color: "#657082",
+                      marginBottom: "6px",
+                    }}
+                  >
+                    Verified UI + UX Audit Certificate
+                  </div>
+                  <div
+                    style={{
+                      fontSize: "13px",
+                      fontWeight: 600,
+                      color: "#111622",
+                      wordBreak: "break-word",
+                      lineHeight: 1.35,
+                    }}
+                  >
+                    {displayTarget}
+                  </div>
+                </div>
+
+                <div style={{ textAlign: "right", flexShrink: 0 }}>
+                  <span
+                    style={{
+                      display: "inline-block",
+                      fontFamily: "var(--font-mono, monospace)",
+                      fontSize: "10px",
+                      fontWeight: 700,
+                      letterSpacing: "0.05em",
+                      textTransform: "uppercase",
+                      padding: "4px 9px",
+                      borderRadius: "5px",
+                      background: effectiveValidated ? "#ccf381" : "#f7f5ed",
+                      border: effectiveValidated ? "1px solid #b9ec61" : "1px solid #d5d1c5",
+                      color: "#111622",
+                    }}
+                  >
+                    {effectiveValidated ? "GOCARA VERIFIED" : "UNVALIDATED DRAFT"}
+                  </span>
+                  <div style={{ fontSize: "11px", color: "#657082", marginTop: "6px" }}>
+                    Audit Date: {formattedDate}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "var(--font-mono, monospace)",
+                      fontSize: "10px",
+                      color: "#3c4453",
+                      marginTop: "2px",
+                    }}
+                  >
+                    {certificate.certificateId}
+                  </div>
+                </div>
+              </div>
+
+              {/* MAIN SCORE HERO */}
+              <div
+                style={{
+                  background: "#fcfbf7",
+                  border: "1px solid #e6e3da",
+                  borderRadius: "10px",
+                  padding: "7mm 8mm",
+                  display: "grid",
+                  gridTemplateColumns: "1fr auto 1fr auto",
+                  alignItems: "center",
+                  gap: "14px",
+                }}
+              >
+                <div>
+                  <div
+                    style={{
+                      fontSize: "44px",
+                      fontWeight: 600,
+                      lineHeight: 1,
+                      color: "#111622",
+                      letterSpacing: "-0.02em",
+                    }}
+                  >
+                    {certificate.baselineScore}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "var(--font-mono, monospace)",
+                      fontSize: "10px",
+                      fontWeight: 600,
+                      letterSpacing: "0.08em",
+                      textTransform: "uppercase",
+                      color: "#657082",
+                      marginTop: "5px",
+                    }}
+                  >
+                    INITIAL
+                  </div>
+                </div>
+
+                <div
+                  aria-hidden="true"
+                  style={{ fontSize: "26px", color: "#657082", fontWeight: 400, padding: "0 4px" }}
+                >
+                  →
+                </div>
+
+                <div>
+                  <div
+                    style={{
+                      fontSize: "44px",
+                      fontWeight: 600,
+                      lineHeight: 1,
+                      color: effectiveValidated ? "#166534" : "#111622",
+                      letterSpacing: "-0.02em",
+                    }}
+                  >
+                    {certificate.currentScore}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "var(--font-mono, monospace)",
+                      fontSize: "10px",
+                      fontWeight: 600,
+                      letterSpacing: "0.08em",
+                      textTransform: "uppercase",
+                      color: effectiveValidated ? "#166534" : "#657082",
+                      marginTop: "5px",
+                    }}
+                  >
+                    {effectiveValidated ? "VERIFIED" : "CURRENT"}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    background: certificate.scoreDelta > 0 ? "#edf5ef" : "#f7f5ed",
+                    border: certificate.scoreDelta > 0 ? "1px solid #c5decb" : "1px solid #e6e3da",
+                    borderRadius: "8px",
+                    padding: "8px 14px",
+                    textAlign: "right",
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: "20px",
+                      fontWeight: 700,
+                      color: certificate.scoreDelta > 0 ? "#166534" : "#111622",
+                      lineHeight: 1.1,
+                    }}
+                  >
+                    {scoreLiftLabel}
+                  </div>
+                  <div style={{ fontSize: "10.5px", color: "#3c4453", marginTop: "3px" }}>
+                    {certificate.ratingTier}
+                  </div>
+                </div>
+              </div>
+
+              {/* DUAL-AXIS SCORECARD */}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: "12px",
+                }}
+              >
+                <div
+                  style={{
+                    background: "#ffffff",
+                    border: "1px solid #e6e3da",
+                    borderRadius: "8px",
+                    padding: "4.5mm 5mm",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "baseline",
+                      borderBottom: "1px solid #f0ede3",
+                      paddingBottom: "6px",
+                      marginBottom: "6px",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontFamily: "var(--font-mono, monospace)",
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        letterSpacing: "0.06em",
+                        color: "#3c4453",
+                      }}
+                    >
+                      UI VISUAL CRAFT
+                    </span>
+                    <strong style={{ fontSize: "16px", fontWeight: 700, color: "#111622" }}>
+                      {uiAxisScore !== undefined ? `${uiAxisScore} / 100` : "—"}
+                    </strong>
+                  </div>
+                  {certificate.currentDualAxis && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "10.5px", color: "#4f4e48" }}>
+                      {(Object.keys(uiSubcategoryLabels) as UiSubcategory[]).map((key) => (
+                        <div key={`print-ui-${key}`} style={{ display: "flex", justifyContent: "space-between" }}>
+                          <span>{uiSubcategoryLabels[key]}</span>
+                          <strong style={{ color: "#111622" }}>{certificate.currentDualAxis!.uiSubcategories[key]}/100</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    background: "#ffffff",
+                    border: "1px solid #e6e3da",
+                    borderRadius: "8px",
+                    padding: "4.5mm 5mm",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "baseline",
+                      borderBottom: "1px solid #f0ede3",
+                      paddingBottom: "6px",
+                      marginBottom: "6px",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontFamily: "var(--font-mono, monospace)",
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        letterSpacing: "0.06em",
+                        color: "#3c4453",
+                      }}
+                    >
+                      UX USABILITY
+                    </span>
+                    <strong style={{ fontSize: "16px", fontWeight: 700, color: "#111622" }}>
+                      {uxAxisScore !== undefined ? `${uxAxisScore} / 100` : "—"}
+                    </strong>
+                  </div>
+                  {certificate.currentDualAxis && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "10.5px", color: "#4f4e48" }}>
+                      {(Object.keys(uxSubcategoryLabels) as UxSubcategory[]).map((key) => (
+                        <div key={`print-ux-${key}`} style={{ display: "flex", justifyContent: "space-between" }}>
+                          <span>{uxSubcategoryLabels[key]}</span>
+                          <strong style={{ color: "#111622" }}>{certificate.currentDualAxis!.uxSubcategories[key]}/100</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* RESOLUTION SUMMARY */}
+              <div
+                style={{
+                  background: "#fcfbf7",
+                  border: "1px solid #e6e3da",
+                  borderRadius: "8px",
+                  padding: "4.5mm 5.5mm",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: printResolvedIssues.length > 0 ? "8px" : "0",
+                  }}
+                >
+                  <span
+                    style={{
+                      fontFamily: "var(--font-mono, monospace)",
+                      fontSize: "10px",
+                      fontWeight: 700,
+                      letterSpacing: "0.06em",
+                      textTransform: "uppercase",
+                      color: "#657082",
+                    }}
+                  >
+                    Resolution Summary
+                  </span>
+                  <strong style={{ fontSize: "12.5px", fontWeight: 700, color: "#111622" }}>
+                    {resolvedSummaryLabel}
+                  </strong>
+                </div>
+
+                {printResolvedIssues.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+                    {printResolvedIssues.map((issue, idx) => (
+                      <div
+                        key={issue.id}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "10px",
+                          padding: "5px 8px",
+                          background: "#ffffff",
+                          border: "1px solid #e6e3da",
+                          borderRadius: "6px",
+                          fontSize: "11.5px",
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            minWidth: 0,
+                            flex: 1,
+                          }}
+                        >
+                          <span
+                            style={{
+                              background: "#111622",
+                              color: "#ffffff",
+                              width: "18px",
+                              height: "18px",
+                              borderRadius: "50%",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              fontSize: "10px",
+                              fontWeight: 700,
+                              flexShrink: 0,
+                            }}
+                          >
+                            {idx + 1}
+                          </span>
+                          <span
+                            style={{
+                              color: "#111622",
+                              fontWeight: 500,
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {issue.title}
+                          </span>
+                        </div>
+                        {issue.category && (
+                          <span
+                            style={{
+                              background: "#edf5ef",
+                              color: "#166534",
+                              border: "1px solid #c5decb",
+                              padding: "1px 6px",
+                              borderRadius: "4px",
+                              fontSize: "10px",
+                              fontWeight: 600,
+                              whiteSpace: "nowrap",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {issue.category}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* VERIFICATION SECTION */}
+              <div
+                style={{
+                  background: "#f7f5ed",
+                  border: "1px solid #e6e3da",
+                  borderRadius: "8px",
+                  padding: "4.5mm 5.5mm",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "12px",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                  <GocaraLogo variant="icon-only" size={30} inverted idSuffix="print-cert-stamp" />
+                  <div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "nowrap" }}>
+                      <span
+                        style={{
+                          fontSize: "9.5px",
+                          fontWeight: 700,
+                          textTransform: "uppercase",
+                          letterSpacing: "0.05em",
+                          background: effectiveValidated ? "#ccf381" : "#ffffff",
+                          border: effectiveValidated ? "1px solid #b9ec61" : "1px solid #d5d1c5",
+                          color: "#111622",
+                          padding: "2px 7px",
+                          borderRadius: "4px",
+                          whiteSpace: "nowrap",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {effectiveValidated ? "GOCARA VERIFIED" : "DRAFT SNAPSHOT"}
+                      </span>
+                      <strong style={{ fontSize: "11.5px", color: "#111622", whiteSpace: "nowrap" }}>
+                        {effectiveValidated
+                          ? certificate.verificationStamp.statement
+                          : "Validation pending before final verification"}
+                      </strong>
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: "var(--font-mono, monospace)",
+                        fontSize: "10.5px",
+                        color: "#3c4453",
+                        marginTop: "3px",
+                      }}
+                    >
+                      Signature: {certificate.verificationStamp.shaSignature}
+                    </div>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    textAlign: "right",
+                    fontFamily: "var(--font-mono, monospace)",
+                    fontSize: "10px",
+                    color: "#657082",
+                    flexShrink: 0,
+                  }}
+                >
+                  <div>ID: {certificate.certificateId}</div>
+                  <div>{formattedDate}</div>
+                </div>
+              </div>
+
+              {/* FOOTER */}
+              <div
+                style={{
+                  borderTop: "1px solid #e6e3da",
+                  paddingTop: "3.5mm",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  fontSize: "10.5px",
+                  color: "#657082",
+                }}
+              >
+                <span>Verified by Gocara · {certificate.verificationStamp.engineName}</span>
+                <span style={{ fontFamily: "var(--font-mono, monospace)" }}>
+                  Ref: {certificate.certificateId}
+                </span>
+              </div>
+            </div>
+          </article>,
+          document.body,
+        )}
     </div>
   );
 }
