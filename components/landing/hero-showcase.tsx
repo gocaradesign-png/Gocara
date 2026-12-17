@@ -2,6 +2,14 @@
 
 import React, { useState } from "react";
 import { GocaraIcon } from "@/components/brand/gocara-logo";
+import {
+  CheckIcon,
+  DashboardIcon,
+  HomeIcon,
+  LayersIcon,
+  SlidersIcon,
+  SyncIcon,
+} from "@/components/ui/icons";
 
 interface IssueDef {
   id: number;
@@ -9,6 +17,8 @@ interface IssueDef {
   category: string;
   severity: "critical" | "warning";
   coords: { x: number; y: number };
+  tabletCoords: { x: number; y: number };
+  mobileCoords: { x: number; y: number };
   evidence: string;
   explanation: string;
   suggestion: string;
@@ -17,33 +27,39 @@ interface IssueDef {
 const ISSUES: IssueDef[] = [
   {
     id: 1,
-    title: "Primary CTA Contrast Failure",
-    category: "ACCESSIBILITY",
+    title: "Primary CTA contrast failure",
+    category: "Accessibility",
     severity: "critical",
     coords: { x: 24, y: 84 },
-    evidence: "Measured 2.8:1 against canvas. Fails WCAG 4.5:1 minimum.",
-    explanation: "Low contrast on conversion actions causes 34% of first-time users to miss the primary action.",
-    suggestion: "Upgrade fill to deep charcoal #111622 (16.4:1 contrast) and expand touch envelope to 48px.",
+    tabletCoords: { x: 35, y: 76 },
+    mobileCoords: { x: 52, y: 74 },
+    evidence: "Measured 2.8:1 against canvas. Below WCAG 4.5:1 minimum.",
+    explanation: "Low contrast on the main call to action reduces visibility against light surfaces.",
+    suggestion: "Update fill to deep charcoal #111622 (16.4:1) and expand touch target to 48px.",
   },
   {
     id: 2,
-    title: "Cramped Mobile Tap Target",
-    category: "USABILITY",
+    title: "Undersized secondary tap target",
+    category: "Usability",
     severity: "warning",
     coords: { x: 52, y: 84 },
-    evidence: "Interactive link target measures 28x22px (< 44px standard).",
-    explanation: "Undersized targets create touch friction and accidental mis-clicks on mobile and tablet displays.",
-    suggestion: "Expand hit target to 44x44px with 12px outer tap padding.",
+    tabletCoords: { x: 56, y: 76 },
+    mobileCoords: { x: 82, y: 76 },
+    evidence: "Interactive link measures 28x22px (< 44px minimum).",
+    explanation: "Undersized targets increase accidental mis-taps on touchscreens.",
+    suggestion: "Expand hit target to 44x44px with balanced outer padding.",
   },
   {
     id: 3,
-    title: "Weak Heading Visual Dominance",
-    category: "HIERARCHY",
+    title: "Weak heading scale contrast",
+    category: "Hierarchy",
     severity: "warning",
     coords: { x: 76, y: 45 },
-    evidence: "Headline scale ratio is only 1.2x relative to body copy.",
-    explanation: "Flat typography hierarchy forces users to scan the entire screen rather than locking onto the core value proposition.",
-    suggestion: "Increase headline to 30px / 700 weight with tight -0.03em tracking.",
+    tabletCoords: { x: 79, y: 46 },
+    mobileCoords: { x: 87, y: 46 },
+    evidence: "Headline scale ratio is 1.2x relative to body copy.",
+    explanation: "Minimal scale separation makes it harder for visitors to anchor on the headline first.",
+    suggestion: "Increase headline size to 28px with weight 500 and -0.02em tracking.",
   },
 ];
 
@@ -88,27 +104,26 @@ export function HeroShowcase() {
           gap: "10px",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <span style={{ display: "inline-flex", gap: "6px" }}>
-            <i style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#e6e3da", display: "inline-block" }} />
-            <i style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#d5d1c5", display: "inline-block" }} />
-            <i style={{ width: "10px", height: "10px", borderRadius: "50%", background: "#c7c2b4", display: "inline-block" }} />
-          </span>
-          <span style={{ fontWeight: 600, color: "var(--gc-warm-ink, #111622)", marginLeft: "6px" }}>
-            gocara-workspace / northstar-checkout.png
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <span style={{ fontWeight: 500, color: "var(--gc-warm-ink, #111622)", fontFamily: "var(--gc-font-mono)", fontSize: "12px" }}>
+            northstar-checkout.png
           </span>
           <span
+            className="gc-hs-vp-badge"
             style={{
               background: "var(--gc-warm-card, #f7f5ed)",
               border: "1px solid var(--gc-warm-border, #e6e3da)",
               padding: "2px 8px",
               borderRadius: "6px",
-              fontSize: "11px",
+              fontSize: "12px",
               fontWeight: 500,
               color: "var(--gc-warm-body, #3c4453)",
+              fontVariantNumeric: "tabular-nums",
             }}
           >
-            Desktop 1440px
+            <span className="gc-hs-vp-desktop">Desktop 1440px</span>
+            <span className="gc-hs-vp-tablet">Tablet 820px</span>
+            <span className="gc-hs-vp-mobile">Mobile 390px</span>
           </span>
         </div>
 
@@ -116,13 +131,17 @@ export function HeroShowcase() {
         <div
           role="tablist"
           aria-label="Hero workspace view modes"
+          className="gc-hs-tablist"
           style={{
             display: "inline-flex",
             background: "var(--gc-warm-card, #f7f5ed)",
             border: "1px solid var(--gc-warm-border, #e6e3da)",
-            borderRadius: "9px",
-            padding: "3px",
+            borderRadius: "8px",
+            padding: "4px",
             gap: "4px",
+            fontVariantNumeric: "tabular-nums",
+            maxWidth: "100%",
+            boxSizing: "border-box",
           }}
         >
           <button
@@ -130,17 +149,16 @@ export function HeroShowcase() {
             role="tab"
             aria-selected={viewState === "original"}
             onClick={() => setViewState("original")}
+            className="gc-hs-tab"
             style={{
-              padding: "5px 12px",
               borderRadius: "6px",
               border: viewState === "original" ? "1px solid var(--gc-warm-border, #e6e3da)" : "1px solid transparent",
               cursor: "pointer",
-              fontSize: "12px",
-              fontWeight: 600,
+              fontWeight: 500,
               background: viewState === "original" ? "#ffffff" : "transparent",
               color: viewState === "original" ? "#111622" : "#657082",
-              boxShadow: viewState === "original" ? "0 1px 3px rgba(17, 22, 34, 0.06)" : "none",
-              transition: "all 0.15s ease",
+              boxShadow: viewState === "original" ? "0 1px 2px rgba(17, 22, 34, 0.05)" : "none",
+              transition: "background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
             }}
           >
             Original (62)
@@ -150,17 +168,16 @@ export function HeroShowcase() {
             role="tab"
             aria-selected={viewState === "audit"}
             onClick={() => setViewState("audit")}
+            className="gc-hs-tab"
             style={{
-              padding: "5px 12px",
               borderRadius: "6px",
               border: viewState === "audit" ? "1px solid var(--gc-warm-border, #e6e3da)" : "1px solid transparent",
               cursor: "pointer",
-              fontSize: "12px",
-              fontWeight: 600,
+              fontWeight: 500,
               background: viewState === "audit" ? "#ffffff" : "transparent",
               color: viewState === "audit" ? "#111622" : "#657082",
-              boxShadow: viewState === "audit" ? "0 1px 3px rgba(17, 22, 34, 0.06)" : "none",
-              transition: "all 0.15s ease",
+              boxShadow: viewState === "audit" ? "0 1px 2px rgba(17, 22, 34, 0.05)" : "none",
+              transition: "background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
             }}
           >
             Audit Mode (78)
@@ -170,16 +187,15 @@ export function HeroShowcase() {
             role="tab"
             aria-selected={viewState === "improved"}
             onClick={() => setViewState("improved")}
+            className="gc-hs-tab"
             style={{
-              padding: "5px 12px",
               borderRadius: "6px",
               border: "none",
               cursor: "pointer",
-              fontSize: "12px",
-              fontWeight: 600,
+              fontWeight: 500,
               background: viewState === "improved" ? "#111622" : "transparent",
               color: viewState === "improved" ? "#ffffff" : "#657082",
-              transition: "all 0.15s ease",
+              transition: "background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
             }}
           >
             AI Fixed (86)
@@ -208,7 +224,6 @@ export function HeroShowcase() {
             padding: "16px 0",
             gap: "16px",
             color: "#657082",
-            fontSize: "15px",
             background: "#ffffff",
           }}
           aria-hidden="true"
@@ -219,18 +234,18 @@ export function HeroShowcase() {
               color: "#111622",
               background: "#f7f5ed",
               border: "1px solid #e6e3da",
-              padding: "5px 7px",
-              borderRadius: "7px",
-              fontSize: "14px",
+              padding: "6px",
+              borderRadius: "8px",
+              display: "inline-flex",
             }}
           >
-            ⌂
+            <HomeIcon size={16} />
           </span>
-          <span>◈</span>
-          <span>◫</span>
-          <span>✎</span>
-          <span>⚡</span>
-          <span>⇄</span>
+          <DashboardIcon size={16} />
+          <LayersIcon size={16} />
+          <SlidersIcon size={16} />
+          <CheckIcon size={16} />
+          <SyncIcon size={16} />
         </div>
 
         {/* Center Design Canvas Preview */}
@@ -248,17 +263,18 @@ export function HeroShowcase() {
         >
           {/* Simulated Design Under Audit */}
           <div
+            className="gc-hs-mock-card"
             style={{
               background: "#ffffff",
               border: "1px solid var(--gc-warm-border, #e6e3da)",
               borderRadius: "14px",
-              padding: "28px",
               position: "relative",
               boxShadow: "0 10px 28px -8px rgba(17, 22, 34, 0.08)",
             }}
           >
             {/* Nav mockup inside canvas */}
             <div
+              className="gc-hs-mock-nav"
               style={{
                 display: "flex",
                 justifyContent: "space-between",
@@ -266,13 +282,15 @@ export function HeroShowcase() {
                 borderBottom: "1px solid var(--gc-warm-border, #e6e3da)",
                 paddingBottom: "14px",
                 marginBottom: "24px",
+                gap: "8px",
+                flexWrap: "wrap",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <span style={{ width: "22px", height: "22px", borderRadius: "6px", background: "#111622", display: "inline-block" }} />
-                <strong style={{ fontSize: "15px", letterSpacing: "-0.02em", color: "#111622" }}>NovaPay Cloud</strong>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span style={{ width: "22px", height: "22px", borderRadius: "6px", background: "#111622", display: "inline-block", flexShrink: 0 }} />
+                <strong style={{ fontSize: "15px", letterSpacing: "-0.02em", color: "#111622", whiteSpace: "nowrap" }}>NovaPay Cloud</strong>
               </div>
-              <div style={{ display: "flex", gap: "16px", fontSize: "13px", color: "#657082" }}>
+              <div className="gc-hs-mock-nav-links" style={{ display: "flex", gap: "14px", fontSize: "13px", color: "#657082" }}>
                 <span>Features</span>
                 <span>Security</span>
                 <span>Docs</span>
@@ -300,15 +318,15 @@ export function HeroShowcase() {
               <h3
                 style={{
                   fontSize: viewState === "improved" ? "28px" : "24px",
-                  fontWeight: viewState === "improved" ? 700 : 600,
-                  letterSpacing: "-0.03em",
+                  fontWeight: 500,
+                  letterSpacing: "-0.02em",
                   color: "#111622",
                   lineHeight: 1.15,
                   margin: "0 0 12px 0",
-                  transition: "all 0.25s ease",
+                  transition: "color 200ms cubic-bezier(0.22, 1, 0.36, 1)",
                 }}
               >
-                Programmable Treasury Infrastructure.
+                Programmable Treasury Infrastructure
               </h3>
 
               <p
@@ -329,7 +347,7 @@ export function HeroShowcase() {
                   style={{
                     height: viewState === "improved" ? "48px" : "36px",
                     padding: viewState === "improved" ? "0 24px" : "0 16px",
-                    borderRadius: "10px",
+                    borderRadius: "8px",
                     border: viewState === "improved" ? "1px solid #111622" : "1px solid #e6e3da",
                     background:
                       viewState === "improved"
@@ -339,10 +357,9 @@ export function HeroShowcase() {
                         : "#f7f5ed",
                     color: viewState === "improved" ? "#ffffff" : "#657082",
                     fontSize: "14px",
-                    fontWeight: 600,
+                    fontWeight: 500,
                     cursor: "pointer",
-                    boxShadow: viewState === "improved" ? "0 4px 14px rgba(17, 22, 34, 0.16)" : "none",
-                    transition: "all 0.25s ease",
+                    transition: "background-color 200ms cubic-bezier(0.22, 1, 0.36, 1), color 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms cubic-bezier(0.22, 1, 0.36, 1)",
                   }}
                 >
                   Start Integration →
@@ -376,10 +393,15 @@ export function HeroShowcase() {
                       type="button"
                       onClick={() => setActiveIssueId(issue.id)}
                       aria-label={`Inspect ${issue.title}`}
+                      className="gc-hs-pin"
                       style={{
                         position: "absolute",
-                        left: `${issue.coords.x}%`,
-                        top: `${issue.coords.y}%`,
+                        ["--gc-px-d" as string]: `${issue.coords.x}%`,
+                        ["--gc-py-d" as string]: `${issue.coords.y}%`,
+                        ["--gc-px-t" as string]: `${issue.tabletCoords.x}%`,
+                        ["--gc-py-t" as string]: `${issue.tabletCoords.y}%`,
+                        ["--gc-px-m" as string]: `${issue.mobileCoords.x}%`,
+                        ["--gc-py-m" as string]: `${issue.mobileCoords.y}%`,
                         transform: isResolved ? "translate(6px, -110%)" : "translate(-50%, -50%)",
                         width: "26px",
                         height: "26px",
@@ -393,11 +415,12 @@ export function HeroShowcase() {
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        fontSize: "11px",
-                        fontWeight: 700,
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        fontVariantNumeric: "tabular-nums",
                         cursor: "pointer",
                         zIndex: 20,
-                        transition: "all 0.2s ease",
+                        transition: "transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
                       }}
                     >
                       {isResolved ? "✓" : issue.id}
@@ -419,6 +442,7 @@ export function HeroShowcase() {
             display: "flex",
             flexDirection: "column",
             gap: "16px",
+            fontVariantNumeric: "tabular-nums",
           }}
         >
           {/* Top Score Box */}
@@ -434,11 +458,11 @@ export function HeroShowcase() {
             }}
           >
             <div>
-              <span style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "#657082" }}>
-                UX Quality Score
+              <span style={{ fontSize: "12px", fontWeight: 500, color: "#657082" }}>
+                UX quality score
               </span>
               <div style={{ display: "flex", alignItems: "baseline", gap: "6px", marginTop: "4px" }}>
-                <strong style={{ fontSize: "32px", fontWeight: 700, color: currentScore >= 80 ? "#166534" : "#111622" }}>
+                <strong style={{ fontSize: "32px", fontWeight: 500, color: currentScore >= 80 ? "#166534" : "#111622" }}>
                   {currentScore}
                 </strong>
                 <span style={{ fontSize: "14px", color: "#657082" }}>/ 100</span>
@@ -451,13 +475,13 @@ export function HeroShowcase() {
                   padding: "4px 8px",
                   borderRadius: "6px",
                   fontSize: "12px",
-                  fontWeight: 600,
+                  fontWeight: 500,
                   background: viewState === "improved" ? "#f0fdf4" : "#f7f5ed",
                   color: viewState === "improved" ? "#166534" : "#b45309",
                   border: viewState === "improved" ? "1px solid #bbf7d0" : "1px solid #e6e3da",
                 }}
               >
-                {viewState === "improved" ? "Optimal Fidelity" : `${scoreDelta} pts potential`}
+                {viewState === "improved" ? "Validated" : `${scoreDelta} pts potential`}
               </span>
             </div>
           </div>
@@ -471,18 +495,18 @@ export function HeroShowcase() {
               { label: "Layout & Spacing", score: 84 },
             ].map((cat) => (
               <div key={cat.label} style={{ fontSize: "12px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#3c4453", marginBottom: "3px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", color: "#3c4453", marginBottom: "4px" }}>
                   <span>{cat.label}</span>
-                  <span style={{ fontWeight: 600, color: cat.score >= 80 ? "#166534" : "#b45309" }}>{cat.score}%</span>
+                  <span style={{ fontWeight: 500, color: cat.score >= 80 ? "#166534" : "#b45309" }}>{cat.score}%</span>
                 </div>
-                <div style={{ height: "5px", background: "#eae7dd", borderRadius: "99px", overflow: "hidden" }}>
+                <div style={{ height: "4px", background: "#eae7dd", borderRadius: "4px", overflow: "hidden" }}>
                   <div
                     style={{
                       height: "100%",
                       width: `${cat.score}%`,
                       background: cat.score >= 80 ? "#111622" : "#d97706",
-                      borderRadius: "99px",
-                      transition: "width 0.3s ease",
+                      borderRadius: "4px",
+                      transition: "transform 250ms cubic-bezier(0.22, 1, 0.36, 1)",
                     }}
                   />
                 </div>
@@ -493,7 +517,7 @@ export function HeroShowcase() {
           {/* Selected Issue Detail Card */}
           <div
             style={{
-              padding: "14px",
+              padding: "16px",
               background: "var(--gc-warm-bg, #fcfbf7)",
               border: "1px solid var(--gc-warm-border, #e6e3da)",
               borderRadius: "12px",
@@ -505,23 +529,21 @@ export function HeroShowcase() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <span
                 style={{
-                  fontSize: "11px",
-                  fontWeight: 700,
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
+                  fontSize: "12px",
+                  fontWeight: 500,
                   color: activeIssue.severity === "critical" ? "#b91c1c" : "#c2410c",
                 }}
               >
-                ● ISSUE #{activeIssue.id} · {activeIssue.category}
+                Issue #{activeIssue.id} · {activeIssue.category}
               </span>
-              <span style={{ fontSize: "11px", color: "#657082" }}>Evidence Pin</span>
+              <span style={{ fontSize: "12px", color: "#657082" }}>Evidence pin</span>
             </div>
 
-            <strong style={{ fontSize: "14px", fontWeight: 600, color: "#111622", lineHeight: 1.3 }}>
+            <strong style={{ fontSize: "14px", fontWeight: 500, color: "#111622", lineHeight: 1.35 }}>
               {activeIssue.title}
             </strong>
 
-            <p style={{ fontSize: "12px", color: "#3c4453", margin: 0, lineHeight: 1.45 }}>
+            <p style={{ fontSize: "13px", color: "#3c4453", margin: 0, lineHeight: 1.45 }}>
               {activeIssue.explanation}
             </p>
 
@@ -530,14 +552,14 @@ export function HeroShowcase() {
                 background: "#ffffff",
                 border: "1px solid var(--gc-warm-border, #e6e3da)",
                 borderRadius: "8px",
-                padding: "8px 10px",
+                padding: "8px 12px",
                 fontSize: "12px",
                 color: "#3c4453",
-                lineHeight: 1.4,
+                lineHeight: 1.45,
               }}
             >
-              <strong style={{ display: "block", color: "#166534", marginBottom: "2px", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                Suggested Fix:
+              <strong style={{ display: "block", color: "#166534", marginBottom: "2px", fontSize: "12px", fontWeight: 500 }}>
+                Suggested fix
               </strong>
               {activeIssue.suggestion}
             </div>
@@ -547,18 +569,19 @@ export function HeroShowcase() {
               onClick={() => setViewState(viewState === "improved" ? "audit" : "improved")}
               style={{
                 marginTop: "4px",
-                padding: "9px 12px",
+                padding: "8px 12px",
+                minHeight: "36px",
                 borderRadius: "8px",
                 border: viewState === "improved" ? "1px solid #d5d1c5" : "none",
                 background: viewState === "improved" ? "#ffffff" : "#111622",
                 color: viewState === "improved" ? "#111622" : "#ffffff",
                 fontSize: "13px",
-                fontWeight: 600,
+                fontWeight: 500,
                 cursor: "pointer",
-                transition: "all 0.15s ease",
+                transition: "background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
             >
-              {viewState === "improved" ? "← Revert to Audit" : "Apply 1-Click Fix (+8 pts) →"}
+              {viewState === "improved" ? "← Revert to Audit" : "Apply 1-click fix (+8 pts) →"}
             </button>
           </div>
         </div>

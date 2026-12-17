@@ -121,7 +121,7 @@ export default function LandingPage() {
           <div className="gc-nav-actions">
             {!isLoading && isAuthenticated ? (
               <span className="gc-user-greeting" style={{ fontSize: "14px", color: "var(--gc-warm-body)", fontWeight: 500, marginRight: "4px" }}>
-                {user?.name ?? "Welcome back"}
+                {user?.name ?? "Account"}
               </span>
             ) : (
               <button className="gc-btn-ghost" type="button" onClick={openSignIn}>
@@ -149,17 +149,17 @@ export default function LandingPage() {
             <div>
               <div className="gc-eyebrow-badge">
                 <span className="gc-badge-dot" />
-                ✦ AI-POWERED UX IMPROVEMENT WORKSPACE
+                UI &amp; UX audit studio
               </div>
               <h1 className="gc-hero-headline">
-                Less friction.<br />
-                Better design.
+                Less friction,<br />
+                better design
               </h1>
             </div>
 
             <div className="gc-hero-right-col">
               <p className="gc-hero-supporting">
-                Gocara finds UX problems, explains why they matter, helps you improve the design, and measures the result.
+                Gocara finds UI and UX problems, explains why they matter, helps you refine the design, and measures the result.
               </p>
               <div className="gc-hero-actions">
                 {primaryCta}
@@ -176,49 +176,49 @@ export default function LandingPage() {
 
             <div className="gc-hero-philosophy-card">
               <div>
-                <span className="gc-philosophy-eyebrow">✦ CORE PHILOSOPHY</span>
+                <span className="gc-philosophy-eyebrow">Core philosophy</span>
                 <h2 className="gc-philosophy-headline">
-                  An audit is a beginning.<br />
-                  Not an outcome.
+                  An audit is a beginning,<br />
+                  not an outcome
                 </h2>
                 <p className="gc-philosophy-body">
-                  Most UX tools tell you what&apos;s broken and walk away. Gocara helps you understand, fix, and validate in one continuous loop.
+                  Most audit tools flag issues and stop. Gocara helps you inspect, fix, and verify improvements in one continuous loop.
                 </p>
               </div>
 
               <div className="gc-philosophy-loop-box">
-                <span>The Continuous Loop:</span>
-                <strong>Audit → Explain → Improve → Edit → Validate</strong>
+                <span>Loop</span>
+                <strong>Audit → Explain → Fix → Validate</strong>
               </div>
             </div>
           </div>
         </section>
 
-        {/* 3. INTAKE STRIP ("Start with what you have. Three ways in.") */}
+        {/* 3. INTAKE STRIP */}
         <section className="gc-intake-section">
           <div className="gc-container">
             <div className="gc-intake-strip">
               <div className="gc-intake-strip-title-col">
-                <span>START WITH WHAT YOU HAVE</span>
-                <strong>Three ways in.</strong>
+                <span>Start with what you have</span>
+                <strong>Three ways in</strong>
               </div>
 
               <div className="gc-intake-strip-col">
-                <span>01 · SCREENSHOT</span>
+                <span>01 · Screenshot</span>
                 <strong>Drop any image</strong>
-                <p>Upload JPG, PNG or WEBP up to 8MB. Instant coordinate scanning and attention flow.</p>
+                <p>Upload PNG, JPG, or WEBP captures up to 8 MB for spatial mapping and reconstruction.</p>
               </div>
 
               <div className="gc-intake-strip-col">
-                <span>02 · LIVE WEBSITE</span>
+                <span>02 · Live website</span>
                 <strong>Staging or production URL</strong>
-                <p>Multi-viewport capture across Desktop, Tablet, and Mobile with SSRF defense.</p>
+                <p>Full-page capture across Desktop, Tablet, and Mobile with multi-page route discovery.</p>
               </div>
 
               <div className="gc-intake-strip-col">
-                <span>03 · FIGMA FRAME</span>
+                <span>03 · Figma frame</span>
                 <strong>Connect Figma frame</strong>
-                <p>Bridge Plugin frame inspection, design token audits, and layer hierarchy extraction.</p>
+                <p>Direct frame inspection, editable redesign, and mutation sync through the Gocara Bridge plugin.</p>
               </div>
             </div>
 
@@ -229,37 +229,37 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 4. FULL-WIDTH DARK CONTRAST SECTION ("Know why. Know what's next.") */}
+        {/* 4. CONTRAST SECTION */}
         <section className="gc-section-dark">
           <div className="gc-container">
             <div className="gc-dark-top-grid">
               <div>
-                <span className="gc-eyebrow gc-eyebrow-dark">✦ AUDIT INTELLIGENCE</span>
+                <span className="gc-eyebrow gc-eyebrow-dark">Audit intelligence</span>
                 <h2 className="gc-dark-headline">
-                  Know why.<br />
-                  Know what&apos;s next.
+                  Know why,<br />
+                  know what&apos;s next
                 </h2>
               </div>
               <div>
                 <p className="gc-dark-lead">
-                  Every recommendation is backed by cognitive ergonomics and verifiable compliance. You see what is broken, why it degrades engagement, and how to fix it.
+                  Every finding pairs measured visual evidence with clear rationale so you see what is failing contrast or hierarchy, why it hurts usability, and what changes next.
                 </p>
               </div>
             </div>
 
-            {/* 3-Column Feature Cards */}
+            {/* 3-Column Feature Insights */}
             <div className="gc-dark-three-col">
               <div className="gc-dark-col-card">
-                <strong>Issues, explained.</strong>
-                <p>Plain-language cognitive rationale connects detected visual friction to drop-off rates and hesitation.</p>
+                <strong>Issues, explained</strong>
+                <p>Plain-language rationale links detected contrast, hierarchy, and spacing flaws to concrete user hesitation.</p>
               </div>
               <div className="gc-dark-col-card">
-                <strong>Ideas, made useful.</strong>
-                <p>Actionable, 1-click calibrated design token improvements ready for instant review or direct in-canvas editing.</p>
+                <strong>Calibrated token fixes</strong>
+                <p>Before → After updates to fills, spacing, and type scale ready for individual review or batch staging.</p>
               </div>
               <div className="gc-dark-col-card">
-                <strong>Changes, made yours.</strong>
-                <p>Full creative control inside the live vector Editor with version snapshots and zero blind changes.</p>
+                <strong>Full manual control</strong>
+                <p>Edit properties directly inside the live workspace, compare Before / After, and validate every snapshot.</p>
               </div>
             </div>
 
@@ -268,13 +268,13 @@ export default function LandingPage() {
               {/* Left Column: Overall UX Benchmark Gauges */}
               <div className="gc-insight-card-left">
                 <div>
-                  <span style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "#94a3b8" }}>
-                    OVERALL UX BENCHMARK
+                  <span style={{ fontSize: "12px", fontWeight: 500, color: "#9aa4b2" }}>
+                    Sample dual-axis breakdown
                   </span>
                   <div className="gc-score-display">
                     <span className="gc-score-number">78</span>
                     <span className="gc-score-max">/ 100</span>
-                    <span className="gc-score-lift">+16 Potential Lift</span>
+                    <span className="gc-score-lift">+16 potential lift</span>
                   </div>
                 </div>
 
@@ -282,17 +282,17 @@ export default function LandingPage() {
                   <div className="gc-gauge-row">
                     <div className="gc-gauge-label">
                       <span>Visual Hierarchy</span>
-                      <strong style={{ color: "#10b981" }}>82%</strong>
+                      <strong style={{ color: "#86efac" }}>82%</strong>
                     </div>
                     <div className="gc-gauge-bar">
-                      <div className="gc-gauge-fill" style={{ width: "82%", background: "#10b981" }} />
+                      <div className="gc-gauge-fill" style={{ width: "82%", background: "#86efac" }} />
                     </div>
                   </div>
 
                   <div className="gc-gauge-row">
                     <div className="gc-gauge-label">
                       <span>Color &amp; Contrast</span>
-                      <strong style={{ color: "#fbbf24" }}>62% (Warning)</strong>
+                      <strong style={{ color: "#fcd34d" }}>62%</strong>
                     </div>
                     <div className="gc-gauge-bar">
                       <div className="gc-gauge-fill" style={{ width: "62%", background: "#f59e0b" }} />
@@ -302,7 +302,7 @@ export default function LandingPage() {
                   <div className="gc-gauge-row">
                     <div className="gc-gauge-label">
                       <span>Tap Targets &amp; Spacing</span>
-                      <strong style={{ color: "#fbbf24" }}>71%</strong>
+                      <strong style={{ color: "#fcd34d" }}>71%</strong>
                     </div>
                     <div className="gc-gauge-bar">
                       <div className="gc-gauge-fill" style={{ width: "71%", background: "#f59e0b" }} />
@@ -312,20 +312,20 @@ export default function LandingPage() {
                   <div className="gc-gauge-row">
                     <div className="gc-gauge-label">
                       <span>Accessibility (WCAG 2.1)</span>
-                      <strong style={{ color: "#10b981" }}>84%</strong>
+                      <strong style={{ color: "#86efac" }}>84%</strong>
                     </div>
                     <div className="gc-gauge-bar">
-                      <div className="gc-gauge-fill" style={{ width: "84%", background: "#10b981" }} />
+                      <div className="gc-gauge-fill" style={{ width: "84%", background: "#86efac" }} />
                     </div>
                   </div>
 
                   <div className="gc-gauge-row">
                     <div className="gc-gauge-label">
                       <span>Cognitive Attention Flow</span>
-                      <strong style={{ color: "#10b981" }}>88%</strong>
+                      <strong style={{ color: "#86efac" }}>88%</strong>
                     </div>
                     <div className="gc-gauge-bar">
-                      <div className="gc-gauge-fill" style={{ width: "88%", background: "#10b981" }} />
+                      <div className="gc-gauge-fill" style={{ width: "88%", background: "#86efac" }} />
                     </div>
                   </div>
                 </div>
@@ -335,42 +335,42 @@ export default function LandingPage() {
               <div className="gc-insight-card-right">
                 <div>
                   <div className="gc-friction-badge">
-                    <span>●</span> Critical Friction #1 · Accessibility
+                    <span>Issue #1 · Accessibility</span>
                   </div>
 
                   <div className="gc-friction-block">
-                    <span className="gc-friction-block-title">Detected Problem</span>
+                    <span className="gc-friction-block-title">Detected problem</span>
                     <p className="gc-friction-text">
-                      Primary CTA contrast ratio measures 2.8:1 against the canvas, violating the WCAG 4.5:1 minimum threshold.
+                      Primary CTA contrast ratio measures 2.8:1 against the canvas, below the WCAG 4.5:1 minimum threshold.
                     </p>
                   </div>
 
                   <div className="gc-friction-block">
-                    <span className="gc-friction-block-title">Why It Matters</span>
+                    <span className="gc-friction-block-title">Why it matters</span>
                     <p className="gc-friction-text">
-                      Sub-optimal luminance drops visual discovery speed by 34% in eye-tracking simulations, directly causing first-time users to miss the primary action.
+                      Low luminance separation weakens visual prominence and causes first-time visitors to scan past the primary action.
                     </p>
                   </div>
 
                   <div className="gc-friction-block">
-                    <span className="gc-friction-block-title">How Gocara Fixes It</span>
+                    <span className="gc-friction-block-title">Recommended fix</span>
                     <div className="gc-friction-fix-box">
-                      <strong style={{ color: "#10b981", display: "block", fontSize: "13px", marginBottom: "4px" }}>
-                        1-Click Calibrated Design Token:
+                      <strong style={{ color: "#ccf381", display: "block", fontSize: "13px", fontWeight: 500, marginBottom: "4px" }}>
+                        Calibrated token update
                       </strong>
-                      <span style={{ fontSize: "12px", color: "#6ee7b7", lineHeight: 1.5 }}>
-                        Upgrade fill to #10b981 (8.4:1 contrast ratio) and expand touch envelope to 48px standard.
+                      <span style={{ fontSize: "13px", color: "#d4dae3", lineHeight: 1.5, fontFamily: "var(--gc-font-mono)" }}>
+                        Fill #334155 → #111622 (16.4:1 contrast) · height 34px → 48px
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "16px", marginTop: "16px" }}>
-                  <span style={{ fontSize: "12px", color: "#94a3b8", fontFamily: "var(--gc-font-mono)" }}>
-                    Coords: (x: 320, y: 440, w: 220, h: 48)
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid rgba(255,255,255,0.1)", paddingTop: "16px", marginTop: "16px", fontVariantNumeric: "tabular-nums" }}>
+                  <span style={{ fontSize: "12px", color: "#9aa4b2", fontFamily: "var(--gc-font-mono)" }}>
+                    x: 320, y: 440, 220×48
                   </span>
-                  <span style={{ fontSize: "12px", color: "#34d399", fontWeight: 700 }}>
-                    +8 pts score lift verified
+                  <span style={{ fontSize: "12px", color: "#86efac", fontWeight: 500 }}>
+                    +8 pts potential lift
                   </span>
                 </div>
               </div>
@@ -378,20 +378,20 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 5. ONE LOOP SECTION ("One loop. No dead ends.") */}
+        {/* 5. ONE LOOP SECTION */}
         <section id="how-it-works" className="gc-oneloop-section">
           <div className="gc-container">
             <div className="gc-oneloop-top-grid">
               <div>
-                <span className="gc-eyebrow">THE GOCARA WORKFLOW</span>
+                <span className="gc-eyebrow">Workflow</span>
                 <h2 className="gc-oneloop-headline">
-                  One loop.<br />
-                  No dead ends.
+                  One loop,<br />
+                  no dead ends
                 </h2>
               </div>
               <div>
                 <p className="gc-oneloop-lead">
-                  Traditional UX tools stop at the audit. Gocara guides you all the way through improvement, editing, and certified validation.
+                  Most UX tools stop at the audit list. Gocara guides you through remediation, manual editing, validation, and export in one place.
                 </p>
               </div>
             </div>
@@ -402,11 +402,11 @@ export default function LandingPage() {
                 <h3>Find clarity</h3>
                 <div className="gc-oneloop-step-item">
                   <strong>01 · Audit</strong>
-                  <p>Evaluates 8 core UX pillars across contrast, touch targets, hierarchy, and layout.</p>
+                  <p>Evaluates visual craft and usability pillars across contrast, tap targets, hierarchy, and spacing.</p>
                 </div>
                 <div className="gc-oneloop-step-item">
                   <strong>02 · Explain</strong>
-                  <p>Explains cognitive impact and why visitors struggle or hesitate on key interactions.</p>
+                  <p>Explains why detected visual flaws cause hesitation on key interactions.</p>
                 </div>
               </div>
 
@@ -414,11 +414,11 @@ export default function LandingPage() {
                 <h3>Make a move</h3>
                 <div className="gc-oneloop-step-item">
                   <strong>03 · Improve</strong>
-                  <p>Calibrated 1-click design token fixes with instant visual preview and contrast lift.</p>
+                  <p>Calibrated token updates with live Before / After comparison and measured diffs.</p>
                 </div>
                 <div className="gc-oneloop-step-item">
                   <strong>04 · Edit</strong>
-                  <p>In-browser vector canvas giving designers full creative control over geometry and tokens.</p>
+                  <p>Direct property editor giving designers manual control over copy, colors, and sizing.</p>
                 </div>
               </div>
 
@@ -426,11 +426,11 @@ export default function LandingPage() {
                 <h3>Close the loop</h3>
                 <div className="gc-oneloop-step-item">
                   <strong>05 · Validate</strong>
-                  <p>Instant re-audit measures exact score lift from baseline (+24 net points certified).</p>
+                  <p>Re-audit the approved snapshot to verify resolved frictions and measure score recovery.</p>
                 </div>
                 <div className="gc-oneloop-step-item">
                   <strong>06 · Export</strong>
-                  <p>Clean React 19 TSX components with Tailwind classes, design tokens, and audit certificates.</p>
+                  <p>Clean HTML, React, Next.js, Flutter, or Android code, Figma sync, and print certificates.</p>
                 </div>
               </div>
             </div>
@@ -440,30 +440,30 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 6. ASYMMETRIC CONTRAST PAIR ("Your judgment. Not autopilot." vs "Don't just change it. Compare it.") */}
+        {/* 6. ASYMMETRIC CONTRAST PAIR */}
         <section className="gc-judgment-compare-section">
           <div className="gc-container">
             <div className="gc-judgment-compare-grid">
               {/* Left Card: Creative Control */}
               <div className="gc-judgment-card">
                 <div>
-                  <span className="gc-eyebrow">CREATIVE CONTROL</span>
+                  <span className="gc-eyebrow">Creative control</span>
                   <h3>
-                    Your judgment.<br />
-                    Not autopilot.
+                    Your judgment,<br />
+                    not autopilot
                   </h3>
                   <p>
-                    Gocara presents transparent recommendations with evidence. You decide whether to accept, refine in the Editor, or reject.
+                    Gocara presents transparent recommendations with measured evidence. You decide whether to apply, edit manually, or skip.
                   </p>
 
-                  <div style={{ background: "#f7f5ed", border: "1px solid var(--gc-warm-border)", borderRadius: "12px", padding: "18px" }}>
-                    <span style={{ fontFamily: "var(--gc-font-mono)", fontSize: "11px", fontWeight: 700, color: "var(--gc-warm-muted)", display: "block", marginBottom: "6px" }}>
-                      PROPOSED TOKEN MODIFICATION
+                  <div style={{ background: "#f7f5ed", border: "1px solid var(--gc-warm-border)", borderRadius: "12px", padding: "16px" }}>
+                    <span style={{ fontFamily: "var(--gc-font-mono)", fontSize: "12px", fontWeight: 500, color: "var(--gc-warm-muted)", display: "block", marginBottom: "4px" }}>
+                      Proposed token update
                     </span>
-                    <strong style={{ fontSize: "14px", color: "var(--gc-warm-ink)", display: "block", marginBottom: "4px" }}>
-                      Upgrade CTA Fill to #10b981 (8.4:1 WCAG AAA)
+                    <strong style={{ fontSize: "14px", fontWeight: 500, color: "var(--gc-warm-ink)", display: "block", marginBottom: "12px" }}>
+                      Upgrade CTA fill to #111622 (16.4:1 contrast)
                     </strong>
-                    <div style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                       <button
                         type="button"
                         onClick={() => setControlDecision("approved")}
@@ -472,43 +472,47 @@ export default function LandingPage() {
                           color: "#ffffff",
                           border: "none",
                           padding: "6px 14px",
+                          minHeight: "32px",
                           borderRadius: "6px",
                           fontSize: "12px",
-                          fontWeight: 700,
+                          fontWeight: 500,
                           cursor: "pointer",
                         }}
                       >
-                        {controlDecision === "approved" ? "✓ Approved" : "Approve Fix"}
+                        {controlDecision === "approved" ? "Approved" : "Approve fix"}
                       </button>
                       <button
                         type="button"
                         onClick={() => setControlDecision("edited")}
                         style={{
-                          background: controlDecision === "edited" ? "rgba(0,0,0,0.12)" : "#ffffff",
+                          background: controlDecision === "edited" ? "#e6e3da" : "#ffffff",
                           color: "var(--gc-warm-ink)",
                           border: "1px solid var(--gc-warm-border)",
                           padding: "6px 14px",
+                          minHeight: "32px",
                           borderRadius: "6px",
                           fontSize: "12px",
-                          fontWeight: 600,
+                          fontWeight: 500,
                           cursor: "pointer",
                         }}
                       >
-                        {controlDecision === "edited" ? "✎ Edited" : "Edit"}
+                        {controlDecision === "edited" ? "Edited" : "Edit"}
                       </button>
                       <button
                         type="button"
                         onClick={() => setControlDecision("rejected")}
                         style={{
                           background: "transparent",
-                          color: controlDecision === "rejected" ? "#ef4444" : "var(--gc-warm-muted)",
+                          color: controlDecision === "rejected" ? "#b91c1c" : "var(--gc-warm-muted)",
                           border: "none",
                           padding: "6px 12px",
+                          minHeight: "32px",
                           fontSize: "12px",
+                          fontWeight: 500,
                           cursor: "pointer",
                         }}
                       >
-                        {controlDecision === "rejected" ? "✕ Rejected" : "Reject"}
+                        {controlDecision === "rejected" ? "Rejected" : "Reject"}
                       </button>
                     </div>
                   </div>
@@ -516,85 +520,85 @@ export default function LandingPage() {
 
                 <div className="gc-judgment-checks">
                   <div className="gc-judgment-check-item">
-                    <span>✓</span> Zero surprise canvas writes or hallucinated overrides
+                    <span>✓</span> Explicit approval before export or Figma sync
                   </div>
                   <div className="gc-judgment-check-item">
-                    <span>✓</span> Full undo/redo history and non-destructive versions
+                    <span>✓</span> Non-destructive draft and approved snapshot revisions
                   </div>
                   <div className="gc-judgment-check-item">
-                    <span>✓</span> Version-aware snapshots for team alignment
+                    <span>✓</span> Live Before / After comparison before finalizing
                   </div>
                 </div>
               </div>
 
-              {/* Right Card: Provable Progress (Dark) */}
+              {/* Right Card: Provable Progress (Carbon) */}
               <div className="gc-compare-card-dark">
                 <div>
-                  <span style={{ fontFamily: "var(--gc-font-mono)", fontSize: "11px", fontWeight: 800, color: "var(--gc-lime)", letterSpacing: "0.08em", textTransform: "uppercase", display: "block", marginBottom: "12px" }}>
-                    PROVABLE PROGRESS
+                  <span style={{ fontFamily: "var(--gc-font-sans)", fontSize: "12px", fontWeight: 500, color: "var(--gc-lime)", display: "block", marginBottom: "12px" }}>
+                    Measurable progress
                   </span>
                   <h3>
-                    Don&apos;t just change it.<br />
-                    Compare it.
+                    Don&apos;t just change it,<br />
+                    compare it
                   </h3>
                   <p>
-                    Replace subjective design arguments with measurable score deltas and compliance certificates.
+                    Replace subjective design debates with side-by-side Before / After previews and validated audit deltas.
                   </p>
 
                   <div className="gc-compare-stat-rows">
                     <div className="gc-compare-stat-row">
-                      <span>Baseline Design</span>
-                      <strong style={{ color: "#f87171" }}>Score 62 / 100 (Fails WCAG 2.1 AA)</strong>
+                      <span>Baseline design</span>
+                      <strong style={{ color: "#fca5a5" }}>Score 62 / 100</strong>
                     </div>
                     <div className="gc-compare-stat-row">
-                      <span>Gocara Refined</span>
-                      <strong style={{ color: "var(--gc-lime)" }}>Score 86 / 100 (+24 pts certified)</strong>
+                      <span>Approved snapshot</span>
+                      <strong style={{ color: "var(--gc-lime)" }}>Score 86 / 100 (+24 pts)</strong>
                     </div>
                     <div className="gc-compare-stat-row">
-                      <span>Resolved Frictions</span>
-                      <strong style={{ color: "#34d399" }}>3 issues fixed · Zero regressions</strong>
+                      <span>Resolved frictions</span>
+                      <strong style={{ color: "#86efac" }}>3 issues verified resolved</strong>
                     </div>
                     <div className="gc-compare-stat-row">
-                      <span>Touch Envelope</span>
-                      <strong style={{ color: "#ffffff" }}>Expanded from 28px to 48px hit standard</strong>
+                      <span>Touch target</span>
+                      <strong style={{ color: "#ffffff" }}>28px → 48px minimum height</strong>
                     </div>
                   </div>
                 </div>
 
-                <div style={{ marginTop: "24px", paddingTop: "16px", borderTop: "1px solid rgba(255,255,255,0.08)", fontSize: "12px", color: "var(--gc-dark-muted)" }}>
-                  Verified by Gocara Algorithmic Ergonomics Engine.
+                <div style={{ marginTop: "24px", paddingTop: "16px", borderTop: "1px solid rgba(255,255,255,0.1)", fontSize: "12px", color: "var(--gc-dark-muted)" }}>
+                  Verified against the approved snapshot before export
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* 7. PRODUCTION READY STATEMENT & SUITE */}
+        {/* 7. PRODUCTION HANDOFF */}
         <section id="features" className="gc-ready-section">
           <div className="gc-container">
             <div className="gc-ready-grid">
               <div>
-                <span className="gc-eyebrow">PRODUCTION HANDOFF</span>
+                <span className="gc-eyebrow">Production handoff</span>
                 <h2 className="gc-ready-headline">
-                  Better design.<br />
-                  Ready for what&apos;s next.
+                  Better design,<br />
+                  ready for what&apos;s next
                 </h2>
               </div>
               <div>
                 <p className="gc-ready-lead">
-                  Deterministic React 19 TSX components with Tailwind utilities, structured design tokens JSON, and audit certificates.
+                  Export HTML, React, Next.js, Flutter, or Android code strictly from your validated snapshot alongside an executive audit certificate.
                 </p>
               </div>
             </div>
 
-            {/* Feature Visual Grid */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "20px", marginTop: "44px" }}>
-              {FEATURES.map((f) => (
-                <div key={f.title} style={{ background: "#ffffff", border: "1px solid var(--gc-warm-border)", borderRadius: "14px", padding: "18px", display: "flex", flexDirection: "column", gap: "12px" }}>
+            {/* 4 Key Capability Previews */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: "20px", marginTop: "40px" }}>
+              {[FEATURES[0], FEATURES[3], FEATURES[7], FEATURES[9]].map((f) => (
+                <div key={f.title} style={{ background: "#ffffff", border: "1px solid var(--gc-warm-border)", borderRadius: "12px", padding: "20px", display: "flex", flexDirection: "column", gap: "12px" }}>
                   {f.visual}
                   <div>
-                    <h3 style={{ fontSize: "15px", fontWeight: 700, color: "var(--gc-warm-ink)", margin: "0 0 4px" }}>{f.title}</h3>
-                    <p style={{ fontSize: "13px", lineHeight: 1.5, color: "var(--gc-warm-muted)", margin: 0 }}>{f.description}</p>
+                    <h3 style={{ fontSize: "15px", fontWeight: 500, color: "var(--gc-warm-ink)", margin: "0 0 4px" }}>{f.title}</h3>
+                    <p style={{ fontSize: "14px", lineHeight: 1.5, color: "var(--gc-warm-muted)", margin: 0 }}>{f.description}</p>
                   </div>
                 </div>
               ))}
@@ -602,18 +606,18 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 8. EDITORIAL FAQ ("A few things, made clear.") */}
+        {/* 8. EDITORIAL FAQ */}
         <section id="resources" className="gc-faq-section">
           <div className="gc-container">
             <div className="gc-faq-grid">
               <div className="gc-faq-title-col">
-                <span className="gc-eyebrow">FREQUENTLY ASKED QUESTIONS</span>
+                <span className="gc-eyebrow">Frequently asked questions</span>
                 <h2>
                   A few things,<br />
-                  made clear.
+                  made clear
                 </h2>
                 <p>
-                  Everything you need to know about Gocara&apos;s product model, AI scoring principles, and integrations.
+                  Everything you need to know about Gocara&apos;s workflow, scoring model, and integrations.
                 </p>
               </div>
 
@@ -632,16 +636,16 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 9. FINAL FULL-WIDTH DARK CTA ("Turn insight into better UX.") */}
+        {/* 9. FINAL CONTRAST CTA */}
         <section id="pricing" className="gc-final-cta-section">
           <div className="gc-container">
-            <span className="gc-eyebrow gc-eyebrow-dark">✦ GET STARTED TODAY</span>
+            <span className="gc-eyebrow gc-eyebrow-dark">Get started</span>
             <h2>
               Turn insight<br />
-              into better UX.
+              into better UX
             </h2>
             <p>
-              Find the friction. Fix what matters. Measure the difference.
+              Find the friction, fix what matters, and measure the difference
             </p>
             {primaryCta}
           </div>
@@ -655,7 +659,7 @@ export default function LandingPage() {
             <div className="gc-footer-brand-col">
               <GocaraLogo variant="compact" size={26} inverted idSuffix="landing-footer" />
               <p>
-                The AI-powered UX improvement workspace. Go from audit to code with verified score gains.
+                Evidence-led UI and UX audit studio. Go from audit to validated code.
               </p>
             </div>
 
@@ -687,7 +691,7 @@ export default function LandingPage() {
 
           <div className="gc-footer-bottom">
             <span>© 2026 Gocara. All rights reserved.</span>
-            <span>Enterprise SSRF Defense &amp; WCAG 2.1 AAA Compliant.</span>
+            <span>SSRF-protected captures · Evidence-based WCAG checks</span>
           </div>
         </div>
       </footer>

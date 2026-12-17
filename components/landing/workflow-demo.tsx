@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { CheckIcon, ImageIcon } from "@/components/ui/icons";
 
 interface WorkflowStep {
   step: number;
@@ -14,58 +15,58 @@ const STEPS: WorkflowStep[] = [
   {
     step: 1,
     label: "Upload a Design",
-    headline: "Ingest any screenshot, live URL, or Figma frame",
-    description: "Start without complex harness setups. Drop an image, paste a staging URL with multi-viewport capture, or connect your Figma canvas.",
-    category: "INGESTION",
+    headline: "Ingest a screenshot, live URL, or Figma frame",
+    description: "Drop a screen capture, scan a public URL across Desktop, Tablet, and Mobile, or connect a Figma frame.",
+    category: "Input",
   },
   {
     step: 2,
-    label: "Gocara Analyzes It",
-    headline: "Deep audit across 8 core UX dimensions",
-    description: "Gocara's intelligence engine evaluates color contrast, tap targets, visual hierarchy, spacing, alignment, typography, and cognitive attention flow.",
-    category: "AI AUDIT",
+    label: "Audit Scan",
+    headline: "Evaluate visual craft and usability dimensions",
+    description: "Gocara inspects color balance, contrast ratios, tap targets, hierarchy, spacing, alignment, typography, and readability.",
+    category: "Audit",
   },
   {
     step: 3,
-    label: "Issues With Evidence",
-    headline: "Pinpoint exact coordinate markers & CSS violations",
-    description: "No vague advice. Every friction point receives a numbered canvas pin, bounding box coordinates, and measured contrast and sizing metrics.",
-    category: "EVIDENCE",
+    label: "Pinned Evidence",
+    headline: "Review coordinate pins and measured values",
+    description: "Every issue maps to a numbered canvas pin, bounding box when detected, and measured CSS or luminance data.",
+    category: "Evidence",
   },
   {
     step: 4,
-    label: "AI Explains Impact",
-    headline: "Understand why the issue hurts user experience",
-    description: "Plain-language rationale connects visual friction to cognitive ergonomics, explaining how low contrast or cramped spacing degrades conversion velocity.",
-    category: "EXPLAIN",
+    label: "Understand Impact",
+    headline: "See why the issue creates user friction",
+    description: "Plain-language rationale explains how weak contrast or tight spacing affects scanning speed and interaction clarity.",
+    category: "Explain",
   },
   {
     step: 5,
-    label: "AI Proposes Fixes",
-    headline: "Calibrated improvements ready for review",
-    description: "Receive non-destructive property modifications: auto-computed WCAG AAA color adjustments, expanded 48px touch envelopes, and typography scales.",
-    category: "IMPROVE",
+    label: "Stage Fixes",
+    headline: "Apply calibrated token updates before approving",
+    description: "Stage non-destructive updates to fills, tap target sizes, and type scale, and inspect them live in Before / After.",
+    category: "Improve",
   },
   {
     step: 6,
-    label: "Designer Edits & Approves",
-    headline: "Stay in full creative control inside the Editor",
-    description: "You decide what to change. Review AI recommendations, fine-tune properties directly on the live canvas, or accept 1-click fixes with full undo/redo.",
-    category: "EDIT",
+    label: "Manual Control",
+    headline: "Adjust properties directly in the Editor",
+    description: "Fine-tune element text, color, height, and typography on the shared design state with full undo support.",
+    category: "Editor",
   },
   {
     step: 7,
-    label: "Re-Audit Measures Lift",
-    headline: "Quantify the exact UX score improvement",
-    description: "Re-audit the modified canvas to verify resolved frictions and watch your score lift from baseline (62) to optimal fidelity (86) with +24 net points.",
-    category: "VALIDATE",
+    label: "Validate Lift",
+    headline: "Verify the score change on the approved snapshot",
+    description: "Re-audit the approved design to confirm resolved issues and measure exact UI and UX score deltas.",
+    category: "Validate",
   },
   {
     step: 8,
-    label: "Export Final Result",
-    headline: "Deterministic React code, Figma sync & certificates",
-    description: "Export clean React TSX components with Tailwind utility classes, sync approved changes back to Figma via plugin, or print an executive PDF certificate.",
-    category: "EXPORT",
+    label: "Export Result",
+    headline: "Generate code, sync Figma, or print certificate",
+    description: "Export HTML, React, Next.js, Flutter, or Android code strictly from your validated snapshot, or sync changes to Figma.",
+    category: "Export",
   },
 ];
 
@@ -73,14 +74,22 @@ export function WorkflowDemo() {
   const [activeStepIndex, setActiveStepIndex] = useState<number>(0);
   const current = STEPS[activeStepIndex];
 
+  const cardSurface: React.CSSProperties = {
+    background: "#ffffff",
+    border: "1px solid #e6e3da",
+    borderRadius: "12px",
+    padding: "20px",
+  };
+
   return (
     <div
       style={{
-        background: "#0c1322",
-        border: "1px solid rgba(255, 255, 255, 0.1)",
-        borderRadius: "20px",
-        padding: "32px",
-        boxShadow: "0 24px 64px rgba(0, 0, 0, 0.6)",
+        background: "#ffffff",
+        border: "1px solid #e6e3da",
+        borderRadius: "16px",
+        padding: "24px",
+        boxShadow: "0 1px 2px rgba(17, 22, 34, 0.04)",
+        fontVariantNumeric: "tabular-nums",
       }}
     >
       {/* 8-STEP HORIZONTAL STEPPER */}
@@ -89,13 +98,7 @@ export function WorkflowDemo() {
         aria-label="8-step Gocara workflow"
         className="workflow-stepper-bar"
         style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(8, minmax(110px, 1fr))",
-          gap: "8px",
-          marginBottom: "32px",
-          overflowX: "auto",
-          paddingBottom: "8px",
-          WebkitOverflowScrolling: "touch",
+          marginBottom: "24px",
         }}
       >
         {STEPS.map((s, idx) => {
@@ -107,32 +110,34 @@ export function WorkflowDemo() {
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveStepIndex(idx)}
+              className="workflow-step-btn"
               style={{
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "flex-start",
-                padding: "10px 12px",
-                borderRadius: "10px",
-                border: isActive ? "1px solid #10b981" : "1px solid rgba(255, 255, 255, 0.08)",
-                background: isActive ? "rgba(16, 185, 129, 0.14)" : "rgba(255, 255, 255, 0.03)",
-                color: isActive ? "#ffffff" : "#94a3b8",
+                padding: "10px 10px",
+                borderRadius: "8px",
+                border: isActive ? "1px solid #111622" : "1px solid #e6e3da",
+                background: isActive ? "#111622" : "#fcfbf7",
+                color: isActive ? "#ffffff" : "#3c4453",
                 cursor: "pointer",
                 textAlign: "left",
-                transition: "all 0.15s ease",
-                minWidth: "110px",
+                transition: "background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
+                minWidth: 0,
               }}
             >
               <span
                 style={{
-                  fontSize: "11px",
-                  fontWeight: 800,
-                  color: isActive ? "#10b981" : "#64748b",
+                  fontFamily: "var(--gc-font-mono)",
+                  fontSize: "12px",
+                  fontWeight: 500,
+                  color: isActive ? "#ccf381" : "#657082",
                   marginBottom: "4px",
                 }}
               >
                 0{s.step}
               </span>
-              <strong style={{ fontSize: "12px", lineHeight: 1.25, color: isActive ? "#ffffff" : "#cbd5e1" }}>
+              <strong style={{ fontSize: "12px", fontWeight: 500, lineHeight: 1.3, color: isActive ? "#ffffff" : "#111622" }}>
                 {s.label}
               </strong>
             </button>
@@ -145,175 +150,168 @@ export function WorkflowDemo() {
         style={{
           display: "grid",
           gridTemplateColumns: "1.1fr 0.9fr",
-          gap: "36px",
+          gap: "32px",
           alignItems: "center",
-          background: "#080d18",
-          border: "1px solid rgba(255, 255, 255, 0.08)",
-          borderRadius: "16px",
-          padding: "32px",
+          background: "#fcfbf7",
+          border: "1px solid #e6e3da",
+          borderRadius: "12px",
+          padding: "24px",
         }}
         className="workflow-demo-grid"
       >
         {/* Left Column: Interactive Product State Simulation */}
         <div>
-          {/* STEP 1: UPLOAD */}
           {activeStepIndex === 0 && (
-            <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "12px", padding: "24px" }}>
-              <div style={{ display: "flex", gap: "10px", marginBottom: "16px" }}>
-                <span style={{ background: "rgba(16,185,129,0.2)", color: "#10b981", padding: "4px 10px", borderRadius: "6px", fontSize: "12px", fontWeight: 700 }}>✓ Screenshot</span>
-                <span style={{ background: "rgba(255,255,255,0.06)", color: "#94a3b8", padding: "4px 10px", borderRadius: "6px", fontSize: "12px" }}>Website URL</span>
-                <span style={{ background: "rgba(255,255,255,0.06)", color: "#94a3b8", padding: "4px 10px", borderRadius: "6px", fontSize: "12px" }}>Figma Frame</span>
+            <div style={cardSurface}>
+              <div style={{ display: "flex", gap: "8px", marginBottom: "16px", flexWrap: "wrap" }}>
+                <span style={{ background: "#edf5ef", border: "1px solid #c5decb", color: "#166534", padding: "4px 10px", borderRadius: "6px", fontSize: "12px", fontWeight: 500 }}>Screenshot</span>
+                <span style={{ background: "#f7f5ed", border: "1px solid #e6e3da", color: "#657082", padding: "4px 10px", borderRadius: "6px", fontSize: "12px" }}>Website URL</span>
+                <span style={{ background: "#f7f5ed", border: "1px solid #e6e3da", color: "#657082", padding: "4px 10px", borderRadius: "6px", fontSize: "12px" }}>Figma Frame</span>
               </div>
-              <div style={{ border: "2px dashed rgba(16, 185, 129, 0.4)", borderRadius: "10px", padding: "32px", textAlign: "center", background: "#0a101d" }}>
-                <div style={{ fontSize: "28px", marginBottom: "8px" }}>📸</div>
-                <strong style={{ display: "block", fontSize: "15px", color: "#ffffff", marginBottom: "4px" }}>checkout-page.png</strong>
-                <span style={{ fontSize: "13px", color: "#10b981" }}>1.8 MB · 1440×900 px · High-DPI Lossless Ready</span>
+              <div style={{ border: "1px dashed #d5d1c5", borderRadius: "8px", padding: "28px 20px", textAlign: "center", background: "#fcfbf7", display: "flex", flexDirection: "column", alignItems: "center", gap: "8px" }}>
+                <span style={{ width: "36px", height: "36px", borderRadius: "8px", background: "#ffffff", border: "1px solid #e6e3da", display: "grid", placeItems: "center", color: "#111622" }}>
+                  <ImageIcon size={18} />
+                </span>
+                <strong style={{ display: "block", fontSize: "14px", fontWeight: 500, color: "#111622" }}>checkout-page.png</strong>
+                <span style={{ fontFamily: "var(--gc-font-mono)", fontSize: "12px", color: "#166534" }}>1.8 MB · 1440×900 px</span>
               </div>
             </div>
           )}
 
-          {/* STEP 2: AI AUDIT */}
           {activeStepIndex === 1 && (
-            <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "12px", padding: "24px" }}>
+            <div style={cardSurface}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
-                <strong style={{ fontSize: "14px", color: "#ffffff" }}>Scanning 8 UX Pillars...</strong>
-                <span style={{ fontSize: "12px", color: "#10b981", fontWeight: 700 }}>100% COMPLETE</span>
+                <strong style={{ fontSize: "14px", fontWeight: 500, color: "#111622" }}>Evaluated UX &amp; UI checks</strong>
+                <span style={{ fontSize: "12px", color: "#166534", fontWeight: 500 }}>Complete</span>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                {["Color Contrast (WCAG 2.1)", "Tap Target Dimensions", "Visual Hierarchy Scale", "Spacing & Grid Alignment", "Cognitive Saliency Flow", "Typography Readability", "Interactive affordance", "Device Ergonomics"].map((p) => (
-                  <div key={p} style={{ background: "#090d16", padding: "8px 12px", borderRadius: "6px", fontSize: "12px", display: "flex", alignItems: "center", gap: "8px", border: "1px solid rgba(255,255,255,0.06)" }}>
-                    <span style={{ color: "#10b981" }}>✓</span>
-                    <span style={{ color: "#cbd5e1" }}>{p}</span>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                {["Color Contrast", "Tap Targets", "Visual Hierarchy", "Spacing & Grid", "Typography", "Grouping", "Readability", "CTA Clarity"].map((p) => (
+                  <div key={p} style={{ background: "#fcfbf7", padding: "8px 12px", borderRadius: "6px", fontSize: "12px", display: "flex", alignItems: "center", gap: "8px", border: "1px solid #e6e3da", color: "#111622" }}>
+                    <span style={{ color: "#166534", display: "inline-flex" }}><CheckIcon size={14} /></span>
+                    <span>{p}</span>
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          {/* STEP 3: ISSUES WITH EVIDENCE */}
           {activeStepIndex === 2 && (
-            <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "12px", padding: "20px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "12px" }}>
-                <span style={{ fontSize: "12px", fontWeight: 700, color: "#f87171" }}>3 Critical Frictions Detected</span>
-                <span style={{ fontSize: "12px", color: "#94a3b8" }}>Canvas X:412 Y:680</span>
+            <div style={cardSurface}>
+              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "12px", fontSize: "12px" }}>
+                <span style={{ fontWeight: 500, color: "#b91c1c" }}>3 friction points detected</span>
+                <span style={{ color: "#657082", fontFamily: "var(--gc-font-mono)" }}>x: 412, y: 680</span>
               </div>
-              <div style={{ background: "#090d16", border: "1px solid rgba(239, 68, 68, 0.4)", borderRadius: "8px", padding: "14px", marginBottom: "10px" }}>
-                <span style={{ background: "rgba(239, 68, 68, 0.2)", color: "#fca5a5", fontSize: "11px", fontWeight: 800, padding: "2px 6px", borderRadius: "4px" }}>PIN #1 · ACCESSIBILITY</span>
-                <div style={{ fontSize: "14px", fontWeight: 700, color: "#ffffff", marginTop: "6px" }}>CTA Contrast Ratio 2.8:1</div>
-                <div style={{ fontSize: "12px", color: "#94a3b8", marginTop: "2px" }}>Background: #0f172a | Text: #64748b (Threshold: 4.5:1)</div>
+              <div style={{ background: "#fcfbf7", border: "1px solid #fecaca", borderRadius: "8px", padding: "12px", marginBottom: "8px" }}>
+                <span style={{ background: "#fef2f2", color: "#b91c1c", fontSize: "12px", fontWeight: 500, padding: "2px 8px", borderRadius: "4px" }}>Pin #1 · Contrast</span>
+                <div style={{ fontSize: "14px", fontWeight: 500, color: "#111622", marginTop: "8px" }}>CTA contrast ratio 2.8:1</div>
+                <div style={{ fontSize: "12px", color: "#657082", marginTop: "4px", fontFamily: "var(--gc-font-mono)" }}>Fill: #334155 · Threshold: 4.5:1</div>
               </div>
-              <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "12px", fontSize: "13px", color: "#cbd5e1" }}>
-                PIN #2 · Mobile Tap Target: 32px height (Fails 44px min touch envelope)
+              <div style={{ background: "#fcfbf7", border: "1px solid #e6e3da", borderRadius: "8px", padding: "12px", fontSize: "13px", color: "#3c4453" }}>
+                Pin #2 · Mobile tap target: 32px height (below 44px minimum)
               </div>
             </div>
           )}
 
-          {/* STEP 4: EXPLAIN */}
           {activeStepIndex === 3 && (
-            <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "12px", padding: "22px" }}>
-              <div style={{ fontSize: "12px", fontWeight: 800, color: "#38bdf8", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "8px" }}>
-                Cognitive Ergonomics Rationale
+            <div style={cardSurface}>
+              <div style={{ fontSize: "12px", fontWeight: 500, color: "#657082", marginBottom: "6px" }}>
+                Usability rationale
               </div>
-              <h4 style={{ fontSize: "16px", color: "#ffffff", margin: "0 0 10px 0" }}>
-                Why Low CTA Contrast Hurts Conversion
+              <h4 style={{ fontSize: "16px", fontWeight: 500, color: "#111622", margin: "0 0 8px 0" }}>
+                Why low CTA contrast creates hesitation
               </h4>
-              <p style={{ fontSize: "13px", color: "#cbd5e1", lineHeight: 1.6, margin: "0 0 14px 0" }}>
-                Human visual saliency follows luminance contrast. At 2.8:1, the button fails the pre-attentive perception threshold. Users spend 2.4× longer scanning before locating the conversion trigger.
+              <p style={{ fontSize: "13px", color: "#3c4453", lineHeight: 1.55, margin: "0 0 12px 0" }}>
+                At 2.8:1, primary button labels blend into adjacent controls. Increasing luminance separation helps users identify the main action immediately.
               </p>
-              <div style={{ background: "#090d16", padding: "10px 14px", borderRadius: "8px", borderLeft: "3px solid #38bdf8", fontSize: "12px", color: "#bae6fd" }}>
-                Impact: Elevating luminance contrast increases first-time action engagement by +28%.
+              <div style={{ background: "#f7f5ed", padding: "10px 12px", borderRadius: "8px", borderLeft: "3px solid #166534", fontSize: "12px", color: "#111622" }}>
+                Target: 4.5:1+ WCAG AA contrast with clear hierarchy over secondary actions
               </div>
             </div>
           )}
 
-          {/* STEP 5: PROPOSE FIXES */}
           {activeStepIndex === 4 && (
-            <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "12px", padding: "20px" }}>
-              <div style={{ fontSize: "12px", fontWeight: 700, color: "#10b981", marginBottom: "12px" }}>
-                AI Suggested Design Mutations:
+            <div style={cardSurface}>
+              <div style={{ fontSize: "12px", fontWeight: 500, color: "#111622", marginBottom: "12px" }}>
+                Actual change (Before → After)
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                <div style={{ background: "#090d16", padding: "12px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.08)" }}>
-                  <span style={{ fontSize: "11px", color: "#f87171", fontWeight: 700 }}>BEFORE (FAILING)</span>
-                  <div style={{ fontSize: "13px", color: "#94a3b8", marginTop: "4px" }}>fill: #334155</div>
-                  <div style={{ fontSize: "13px", color: "#94a3b8" }}>height: 34px</div>
-                  <div style={{ fontSize: "13px", color: "#94a3b8" }}>contrast: 2.8:1</div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", fontFamily: "var(--gc-font-mono)" }}>
+                <div style={{ background: "#fcfbf7", padding: "12px", borderRadius: "8px", border: "1px solid #e6e3da" }}>
+                  <span style={{ fontSize: "12px", color: "#b91c1c", fontWeight: 500 }}>Before</span>
+                  <div style={{ fontSize: "12px", color: "#3c4453", marginTop: "6px" }}>fill: #334155</div>
+                  <div style={{ fontSize: "12px", color: "#3c4453" }}>height: 34px</div>
+                  <div style={{ fontSize: "12px", color: "#3c4453" }}>contrast: 2.8:1</div>
                 </div>
-                <div style={{ background: "rgba(16, 185, 129, 0.1)", padding: "12px", borderRadius: "8px", border: "1px solid rgba(16, 185, 129, 0.3)" }}>
-                  <span style={{ fontSize: "11px", color: "#10b981", fontWeight: 700 }}>PROPOSED (WCAG AAA)</span>
-                  <div style={{ fontSize: "13px", color: "#6ee7b7", marginTop: "4px" }}>fill: #10b981</div>
-                  <div style={{ fontSize: "13px", color: "#6ee7b7" }}>height: 48px</div>
-                  <div style={{ fontSize: "13px", color: "#6ee7b7" }}>contrast: 8.4:1</div>
+                <div style={{ background: "#edf5ef", padding: "12px", borderRadius: "8px", border: "1px solid #c5decb" }}>
+                  <span style={{ fontSize: "12px", color: "#166534", fontWeight: 500 }}>After</span>
+                  <div style={{ fontSize: "12px", color: "#166534", marginTop: "6px" }}>fill: #111622</div>
+                  <div style={{ fontSize: "12px", color: "#166534" }}>height: 48px</div>
+                  <div style={{ fontSize: "12px", color: "#166534" }}>contrast: 16.4:1</div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* STEP 6: DESIGNER EDITS */}
           {activeStepIndex === 5 && (
-            <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "12px", padding: "20px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
-                <strong style={{ fontSize: "14px", color: "#ffffff" }}>Gocara Editor Canvas</strong>
-                <span style={{ fontSize: "12px", color: "#34d399", background: "rgba(16,185,129,0.15)", padding: "2px 8px", borderRadius: "4px" }}>Designer in Control</span>
+            <div style={cardSurface}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+                <strong style={{ fontSize: "14px", fontWeight: 500, color: "#111622" }}>Manual editor</strong>
+                <span style={{ fontSize: "12px", color: "#166534", background: "#edf5ef", border: "1px solid #c5decb", padding: "2px 8px", borderRadius: "4px" }}>Shared state</span>
               </div>
-              <div style={{ background: "#090d16", borderRadius: "8px", padding: "14px", marginBottom: "12px" }}>
-                <div style={{ display: "flex", gap: "10px", alignItems: "center", marginBottom: "8px" }}>
-                  <span style={{ fontSize: "12px", color: "#94a3b8", width: "70px" }}>Color:</span>
-                  <span style={{ background: "#10b981", width: "16px", height: "16px", borderRadius: "4px", display: "inline-block" }} />
-                  <code style={{ fontSize: "12px", color: "#ffffff" }}>#10b981</code>
+              <div style={{ background: "#fcfbf7", border: "1px solid #e6e3da", borderRadius: "8px", padding: "12px", marginBottom: "12px", fontFamily: "var(--gc-font-mono)", fontSize: "12px" }}>
+                <div style={{ display: "flex", gap: "12px", alignItems: "center", marginBottom: "6px" }}>
+                  <span style={{ color: "#657082", width: "68px" }}>Fill</span>
+                  <span style={{ background: "#111622", width: "14px", height: "14px", borderRadius: "4px", display: "inline-block" }} />
+                  <code style={{ color: "#111622" }}>#111622</code>
                 </div>
-                <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-                  <span style={{ fontSize: "12px", color: "#94a3b8", width: "70px" }}>Padding:</span>
-                  <code style={{ fontSize: "12px", color: "#ffffff" }}>14px 24px (48px envelope)</code>
+                <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
+                  <span style={{ color: "#657082", width: "68px" }}>Height</span>
+                  <code style={{ color: "#111622" }}>48px</code>
                 </div>
               </div>
               <div style={{ display: "flex", gap: "8px" }}>
-                <button type="button" style={{ background: "#10b981", border: "none", color: "#ffffff", padding: "6px 14px", borderRadius: "6px", fontSize: "12px", fontWeight: 700 }}>✓ Accept Fix</button>
-                <button type="button" style={{ background: "#1e293b", border: "1px solid rgba(255,255,255,0.1)", color: "#cbd5e1", padding: "6px 14px", borderRadius: "6px", fontSize: "12px" }}>Fine-tune</button>
-                <button type="button" style={{ background: "transparent", border: "none", color: "#94a3b8", fontSize: "12px" }}>Reject</button>
+                <span style={{ background: "#111622", color: "#ffffff", padding: "6px 12px", borderRadius: "6px", fontSize: "12px", fontWeight: 500 }}>Apply fix</span>
+                <span style={{ background: "#f7f5ed", border: "1px solid #e6e3da", color: "#111622", padding: "6px 12px", borderRadius: "6px", fontSize: "12px" }}>Edit property</span>
               </div>
             </div>
           )}
 
-          {/* STEP 7: RE-AUDIT */}
           {activeStepIndex === 6 && (
-            <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "12px", padding: "24px", textAlign: "center" }}>
-              <span style={{ fontSize: "12px", fontWeight: 800, color: "#10b981", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                Re-Audit Verification
+            <div style={{ ...cardSurface, textAlign: "center" }}>
+              <span style={{ fontSize: "12px", fontWeight: 500, color: "#166534" }}>
+                Approved snapshot validated
               </span>
               <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "20px", margin: "16px 0" }}>
                 <div>
-                  <div style={{ fontSize: "11px", color: "#94a3b8" }}>BASELINE SCORE</div>
-                  <div style={{ fontSize: "28px", fontWeight: 800, color: "#64748b" }}>62</div>
+                  <div style={{ fontSize: "12px", color: "#657082" }}>Baseline</div>
+                  <div style={{ fontSize: "28px", fontWeight: 500, color: "#657082" }}>62</div>
                 </div>
-                <div style={{ fontSize: "24px", color: "#10b981" }}>→</div>
+                <div style={{ fontSize: "20px", color: "#166534" }}>→</div>
                 <div>
-                  <div style={{ fontSize: "11px", color: "#10b981", fontWeight: 700 }}>NEW VERIFIED SCORE</div>
-                  <div style={{ fontSize: "36px", fontWeight: 800, color: "#10b981" }}>86</div>
+                  <div style={{ fontSize: "12px", color: "#166534", fontWeight: 500 }}>Validated</div>
+                  <div style={{ fontSize: "32px", fontWeight: 500, color: "#166534" }}>86</div>
                 </div>
               </div>
-              <div style={{ display: "inline-block", background: "rgba(16,185,129,0.15)", border: "1px solid rgba(16,185,129,0.3)", padding: "4px 14px", borderRadius: "999px", color: "#34d399", fontSize: "13px", fontWeight: 700 }}>
-                +24 Points Lift · WCAG AAA Compliance Passed
+              <div style={{ display: "inline-block", background: "#edf5ef", border: "1px solid #c5decb", padding: "4px 12px", borderRadius: "6px", color: "#166534", fontSize: "12px", fontWeight: 500 }}>
+                +24 pts verified lift
               </div>
             </div>
           )}
 
-          {/* STEP 8: EXPORT */}
           {activeStepIndex === 7 && (
-            <div style={{ background: "#0f172a", border: "1px solid rgba(255,255,255,0.12)", borderRadius: "12px", padding: "20px" }}>
+            <div style={cardSurface}>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "10px" }}>
-                <span style={{ fontSize: "12px", fontWeight: 700, color: "#10b981" }}>Ready for Engineering Handoff</span>
-                <span style={{ fontSize: "12px", color: "#cbd5e1" }}>React 19 + Tailwind CSS</span>
+                <span style={{ fontSize: "12px", fontWeight: 500, color: "#166534" }}>Validated export bundle</span>
+                <span style={{ fontSize: "12px", color: "#657082" }}>React + Tailwind</span>
               </div>
-              <pre style={{ margin: "0 0 12px 0", padding: "12px", background: "#090d16", borderRadius: "8px", fontSize: "11px", color: "#93c5fd", overflowX: "auto", fontFamily: "monospace" }}>
-{`<button className="min-h-[48px] px-6 bg-emerald-500
-  text-white font-bold rounded-xl shadow-lg">
-  Start Integration →
+              <pre style={{ margin: "0 0 12px 0", padding: "12px", background: "#fcfbf7", border: "1px solid #e6e3da", borderRadius: "8px", fontSize: "12px", color: "#111622", overflowX: "auto", fontFamily: "var(--gc-font-mono)" }}>
+{`<button className="min-h-12 px-6 bg-[#111622]
+  text-white font-medium rounded-lg">
+  Start Integration
 </button>`}
               </pre>
-              <div style={{ display: "flex", gap: "10px", fontSize: "12px" }}>
-                <span style={{ background: "#111827", padding: "4px 8px", borderRadius: "4px", border: "1px solid rgba(255,255,255,0.1)", color: "#cbd5e1" }}>❖ Sync Code: GOC842</span>
-                <span style={{ background: "#111827", padding: "4px 8px", borderRadius: "4px", border: "1px solid rgba(255,255,255,0.1)", color: "#cbd5e1" }}>🖨 PDF Certificate</span>
+              <div style={{ display: "flex", gap: "8px", fontSize: "12px", flexWrap: "wrap" }}>
+                <span style={{ background: "#f7f5ed", padding: "4px 8px", borderRadius: "4px", border: "1px solid #e6e3da", color: "#111622", fontFamily: "var(--gc-font-mono)" }}>Sync code: GOC842</span>
+                <span style={{ background: "#f7f5ed", padding: "4px 8px", borderRadius: "4px", border: "1px solid #e6e3da", color: "#111622" }}>Audit Certificate</span>
               </div>
             </div>
           )}
@@ -324,36 +322,36 @@ export function WorkflowDemo() {
           <span
             style={{
               display: "inline-block",
-              fontSize: "11px",
-              fontWeight: 800,
-              letterSpacing: "0.08em",
-              textTransform: "uppercase",
-              color: "#10b981",
+              fontFamily: "var(--gc-font-mono)",
+              fontSize: "12px",
+              fontWeight: 500,
+              color: "#166534",
               marginBottom: "8px",
             }}
           >
-            STAGE 0{current.step} OF 08 · {current.category}
+            Step 0{current.step} of 08 · {current.category}
           </span>
-          <h3 style={{ fontSize: "24px", fontWeight: 800, color: "#ffffff", lineHeight: 1.25, margin: "0 0 12px 0" }}>
+          <h3 style={{ fontSize: "22px", fontWeight: 500, color: "#111622", lineHeight: 1.25, margin: "0 0 12px 0" }}>
             {current.headline}
           </h3>
-          <p style={{ fontSize: "15px", color: "#cbd5e1", lineHeight: 1.6, margin: "0 0 24px 0" }}>
+          <p style={{ fontSize: "14px", color: "#3c4453", lineHeight: 1.6, margin: "0 0 24px 0" }}>
             {current.description}
           </p>
 
-          <div style={{ display: "flex", gap: "10px" }}>
+          <div style={{ display: "flex", gap: "12px" }}>
             <button
               type="button"
               disabled={activeStepIndex === 0}
               onClick={() => setActiveStepIndex((prev) => Math.max(0, prev - 1))}
               style={{
                 padding: "8px 16px",
+                minHeight: "36px",
                 borderRadius: "8px",
-                border: "1px solid rgba(255, 255, 255, 0.14)",
-                background: "transparent",
-                color: activeStepIndex === 0 ? "#475569" : "#cbd5e1",
+                border: "1px solid #e6e3da",
+                background: "#ffffff",
+                color: activeStepIndex === 0 ? "#94a3b8" : "#111622",
                 fontSize: "13px",
-                fontWeight: 600,
+                fontWeight: 500,
                 cursor: activeStepIndex === 0 ? "not-allowed" : "pointer",
               }}
             >
@@ -364,17 +362,18 @@ export function WorkflowDemo() {
               disabled={activeStepIndex === STEPS.length - 1}
               onClick={() => setActiveStepIndex((prev) => Math.min(STEPS.length - 1, prev + 1))}
               style={{
-                padding: "8px 18px",
+                padding: "8px 16px",
+                minHeight: "36px",
                 borderRadius: "8px",
                 border: "none",
-                background: "#10b981",
-                color: "#ffffff",
+                background: activeStepIndex === STEPS.length - 1 ? "#e6e3da" : "#111622",
+                color: activeStepIndex === STEPS.length - 1 ? "#657082" : "#ffffff",
                 fontSize: "13px",
-                fontWeight: 700,
+                fontWeight: 500,
                 cursor: activeStepIndex === STEPS.length - 1 ? "not-allowed" : "pointer",
               }}
             >
-              Next: Step 0{Math.min(8, activeStepIndex + 2)} →
+              Next step →
             </button>
           </div>
         </div>

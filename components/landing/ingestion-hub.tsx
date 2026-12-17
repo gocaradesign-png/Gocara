@@ -4,6 +4,7 @@ import React, { useState, useRef } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { FigmaIcon } from "@/components/auth/social-icons";
+import { GlobeIcon, ImageIcon, ShieldIcon } from "@/components/ui/icons";
 import { useSession } from "@/lib/auth/client";
 
 export type IngestionTab = "upload" | "website" | "figma";
@@ -109,13 +110,18 @@ export function IngestionHub({
         }),
       });
 
-      let targetId = `ingest-${Date.now()}`;
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        if (data?.project?.id) {
-          targetId = data.project.id;
-        }
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        setErrorMessage(errData?.error || "Could not create project. Please try again.");
+        return;
       }
+
+      const data = await res.json().catch(() => null);
+      if (!data?.project?.id) {
+        setErrorMessage("Could not create project. Please try again.");
+        return;
+      }
+      const targetId: string = data.project.id;
 
       if (pendingFile && typeof window !== "undefined") {
         try {
@@ -136,9 +142,7 @@ export function IngestionHub({
       const suffix = queryParams ? `?${queryParams}` : "";
       router.push(`/projects/${targetId}${suffix}`);
     } catch {
-      const fallbackId = `ingest-${Date.now()}`;
-      const suffix = queryParams ? `?${queryParams}` : "";
-      router.push(`/projects/${fallbackId}${suffix}`);
+      setErrorMessage("Could not create project. Please check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -208,17 +212,17 @@ export function IngestionHub({
 
   return (
     <div
+      className="gc-ingestion-hub"
       style={{
         width: "100%",
         maxWidth: "840px",
         margin: "0 auto",
-        background: "rgba(17, 24, 39, 0.95)",
-        border: "1px solid rgba(255, 255, 255, 0.12)",
-        borderRadius: "20px",
-        padding: "32px",
-        boxShadow: "0 25px 60px -15px rgba(0, 0, 0, 0.8), 0 0 40px rgba(16, 185, 129, 0.12)",
-        backdropFilter: "blur(20px)",
-        color: "#ffffff",
+        background: "#ffffff",
+        border: "1px solid #e6e3da",
+        borderRadius: "16px",
+        boxShadow: "0 2px 8px rgba(17, 22, 34, 0.04)",
+        color: "#111622",
+        boxSizing: "border-box",
       }}
       aria-label="Centralized 3-Way Design Ingestion Hub"
     >
@@ -226,15 +230,14 @@ export function IngestionHub({
       <div
         role="tablist"
         aria-label="Ingestion methods"
+        className="gc-ingestion-tablist"
         style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(3, 1fr)",
-          gap: "8px",
-          background: "#090d16",
-          padding: "6px",
-          borderRadius: "14px",
-          border: "1px solid rgba(255, 255, 255, 0.08)",
-          marginBottom: "28px",
+          background: "#f7f5ed",
+          padding: "4px",
+          borderRadius: "10px",
+          border: "1px solid #e6e3da",
+          marginBottom: "24px",
+          boxSizing: "border-box",
         }}
       >
         <button
@@ -245,24 +248,15 @@ export function IngestionHub({
             setActiveTab("upload");
             setErrorMessage(null);
           }}
+          className="gc-ingestion-tab"
           style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "8px",
-            padding: "12px 14px",
-            fontSize: "15px",
-            fontWeight: 700,
-            borderRadius: "10px",
-            border: "none",
-            cursor: "pointer",
-            transition: "all 0.2s ease",
-            background: activeTab === "upload" ? "#111827" : "transparent",
-            color: activeTab === "upload" ? "#10b981" : "#94a3b8",
-            boxShadow: activeTab === "upload" ? "0 2px 10px rgba(0,0,0,0.5)" : "none",
+            border: activeTab === "upload" ? "1px solid #e6e3da" : "1px solid transparent",
+            background: activeTab === "upload" ? "#ffffff" : "transparent",
+            color: activeTab === "upload" ? "#111622" : "#657082",
+            boxShadow: activeTab === "upload" ? "0 1px 2px rgba(17, 22, 34, 0.05)" : "none",
           }}
         >
-          <span style={{ fontSize: "16px" }}>📸</span>
+          <ImageIcon size={16} />
           <span>Upload Image</span>
         </button>
 
@@ -274,24 +268,15 @@ export function IngestionHub({
             setActiveTab("website");
             setErrorMessage(null);
           }}
+          className="gc-ingestion-tab"
           style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "8px",
-            padding: "12px 14px",
-            fontSize: "15px",
-            fontWeight: 700,
-            borderRadius: "10px",
-            border: "none",
-            cursor: "pointer",
-            transition: "all 0.2s ease",
-            background: activeTab === "website" ? "#111827" : "transparent",
-            color: activeTab === "website" ? "#10b981" : "#94a3b8",
-            boxShadow: activeTab === "website" ? "0 2px 10px rgba(0,0,0,0.5)" : "none",
+            border: activeTab === "website" ? "1px solid #e6e3da" : "1px solid transparent",
+            background: activeTab === "website" ? "#ffffff" : "transparent",
+            color: activeTab === "website" ? "#111622" : "#657082",
+            boxShadow: activeTab === "website" ? "0 1px 2px rgba(17, 22, 34, 0.05)" : "none",
           }}
         >
-          <span style={{ fontSize: "16px" }}>🌐</span>
+          <GlobeIcon size={16} />
           <span>Website URL</span>
         </button>
 
@@ -303,21 +288,12 @@ export function IngestionHub({
             setActiveTab("figma");
             setErrorMessage(null);
           }}
+          className="gc-ingestion-tab"
           style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "8px",
-            padding: "12px 14px",
-            fontSize: "15px",
-            fontWeight: 700,
-            borderRadius: "10px",
-            border: "none",
-            cursor: "pointer",
-            transition: "all 0.2s ease",
-            background: activeTab === "figma" ? "#111827" : "transparent",
-            color: activeTab === "figma" ? "#10b981" : "#94a3b8",
-            boxShadow: activeTab === "figma" ? "0 2px 10px rgba(0,0,0,0.5)" : "none",
+            border: activeTab === "figma" ? "1px solid #e6e3da" : "1px solid transparent",
+            background: activeTab === "figma" ? "#ffffff" : "transparent",
+            color: activeTab === "figma" ? "#111622" : "#657082",
+            boxShadow: activeTab === "figma" ? "0 1px 2px rgba(17, 22, 34, 0.05)" : "none",
           }}
         >
           <FigmaIcon size={16} />
@@ -332,10 +308,10 @@ export function IngestionHub({
           style={{
             padding: "12px 16px",
             marginBottom: "20px",
-            borderRadius: "10px",
-            background: "rgba(239, 68, 68, 0.12)",
-            border: "1px solid rgba(239, 68, 68, 0.3)",
-            color: "#f87171",
+            borderRadius: "8px",
+            background: "#fef2f2",
+            border: "1px solid #fecaca",
+            color: "#b91c1c",
             fontSize: "14px",
           }}
         >
@@ -353,14 +329,14 @@ export function IngestionHub({
               if (requireAuthGate()) return;
               fileInputRef.current?.click();
             }}
+            className="gc-ingestion-dropzone"
             style={{
-              border: "2px dashed rgba(16, 185, 129, 0.4)",
-              borderRadius: "14px",
-              padding: "36px 20px",
+              border: "1.5px dashed #d5d1c5",
+              borderRadius: "12px",
               textAlign: "center",
               cursor: "pointer",
-              background: "rgba(9, 13, 22, 0.72)",
-              transition: "all 0.2s ease",
+              background: "#fcfbf7",
+              transition: "border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
               marginBottom: "20px",
             }}
           >
@@ -387,10 +363,10 @@ export function IngestionHub({
                     maxWidth: "100%",
                     borderRadius: "8px",
                     objectFit: "contain",
-                    border: "1px solid rgba(255,255,255,0.1)",
+                    border: "1px solid #e6e3da",
                   }}
                 />
-                <span style={{ fontSize: "14px", color: "#10b981", fontWeight: 600 }}>
+                <span style={{ fontSize: "14px", color: "#166534", fontWeight: 500 }}>
                   ✓ {selectedFile?.name} ({(selectedFile!.size / 1024).toFixed(0)} KB) — Click or drop to replace
                 </span>
               </div>
@@ -398,33 +374,33 @@ export function IngestionHub({
               <div>
                 <div
                   style={{
-                    width: "52px",
-                    height: "52px",
-                    borderRadius: "12px",
-                    background: "rgba(16, 185, 129, 0.12)",
-                    border: "1px solid rgba(16, 185, 129, 0.3)",
+                    width: "44px",
+                    height: "44px",
+                    borderRadius: "10px",
+                    background: "#ffffff",
+                    border: "1px solid #e6e3da",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    margin: "0 auto 14px auto",
-                    fontSize: "24px",
+                    margin: "0 auto 12px auto",
+                    color: "#111622",
                   }}
                 >
-                  📸
+                  <ImageIcon size={20} />
                 </div>
-                <h3 style={{ fontSize: "18px", fontWeight: 700, margin: "0 0 6px 0", color: "#ffffff" }}>
-                  Drag &amp; drop your screenshot or mockup here
+                <h3 style={{ fontSize: "16px", fontWeight: 500, margin: "0 0 6px 0", color: "#111622" }}>
+                  Drop a UI screenshot or mockup here
                 </h3>
-                <p style={{ fontSize: "14px", color: "#cbd5e1", margin: 0 }}>
-                  Supports high-DPI PNG, JPG, or WEBP up to 8MB
+                <p style={{ fontSize: "14px", color: "#657082", margin: 0 }}>
+                  Supports PNG, JPG, or WEBP up to 8 MB
                 </p>
               </div>
             )}
           </div>
 
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
-            <span style={{ fontSize: "14px", color: "#94a3b8" }}>
-              ⚡ Evaluates 8 core UX pillars (WCAG AAA, Touch Targets, Contrast)
+          <div className="gc-ingestion-footer-row">
+            <span style={{ fontSize: "13px", color: "#657082" }}>
+              Evaluates contrast, tap targets, spacing, hierarchy, and visual balance
             </span>
             <button
               type="submit"
@@ -435,24 +411,18 @@ export function IngestionHub({
                   requireAuthGate();
                 }
               }}
+              className="gc-ingestion-submit-btn"
               style={{
-                height: "48px",
-                padding: "0 28px",
-                background:
-                  !isAuthenticated || selectedFile
-                    ? "linear-gradient(135deg, #10b981 0%, #3b82f6 100%)"
-                    : "#334155",
-                color: "#ffffff",
+                height: "44px",
+                padding: "0 20px",
+                background: !isAuthenticated || selectedFile ? "#111622" : "#e6e3da",
+                color: !isAuthenticated || selectedFile ? "#ffffff" : "#657082",
                 border: "none",
-                borderRadius: "10px",
-                fontSize: "16px",
-                fontWeight: 700,
+                borderRadius: "8px",
+                fontSize: "14px",
+                fontWeight: 500,
                 cursor: !isAuthenticated || selectedFile ? "pointer" : "not-allowed",
-                boxShadow:
-                  !isAuthenticated || selectedFile
-                    ? "0 4px 16px rgba(16, 185, 129, 0.3)"
-                    : "none",
-                transition: "all 0.15s ease",
+                transition: "background-color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
             >
               {!isAuthenticated
@@ -471,11 +441,11 @@ export function IngestionHub({
           <div style={{ marginBottom: "20px" }}>
             <label
               htmlFor="website-url-input"
-              style={{ display: "block", fontSize: "15px", fontWeight: 600, color: "#e2e8f0", marginBottom: "8px" }}
+              style={{ display: "block", fontSize: "14px", fontWeight: 500, color: "#111622", marginBottom: "8px" }}
             >
-              Target Website URL
+              Target website URL
             </label>
-            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+            <div className="gc-ingestion-url-row">
               <input
                 id="website-url-input"
                 type="url"
@@ -483,17 +453,20 @@ export function IngestionHub({
                 value={websiteUrl}
                 onChange={(e) => setWebsiteUrl(e.target.value)}
                 placeholder="https://example.com"
+                className="gc-ingestion-url-input"
                 style={{
-                  flex: 1,
-                  minWidth: "240px",
-                  height: "48px",
-                  padding: "0 16px",
-                  fontSize: "15px",
-                  background: "#090d16",
-                  border: "1px solid rgba(255, 255, 255, 0.15)",
-                  borderRadius: "10px",
-                  color: "#ffffff",
+                  minWidth: 0,
+                  width: "100%",
+                  height: "44px",
+                  minHeight: "44px",
+                  padding: "0 14px",
+                  fontSize: "14px",
+                  background: "#fcfbf7",
+                  border: "1px solid #d5d1c5",
+                  borderRadius: "8px",
+                  color: "#111622",
                   outline: "none",
+                  boxSizing: "border-box",
                 }}
               />
               <button
@@ -505,17 +478,17 @@ export function IngestionHub({
                     requireAuthGate();
                   }
                 }}
+                className="gc-ingestion-submit-btn"
                 style={{
-                  height: "48px",
-                  padding: "0 24px",
-                  background: "linear-gradient(135deg, #10b981 0%, #3b82f6 100%)",
+                  height: "44px",
+                  padding: "0 20px",
+                  background: "#111622",
                   color: "#ffffff",
                   border: "none",
-                  borderRadius: "10px",
-                  fontSize: "16px",
-                  fontWeight: 700,
+                  borderRadius: "8px",
+                  fontSize: "14px",
+                  fontWeight: 500,
                   cursor: "pointer",
-                  boxShadow: "0 4px 16px rgba(16, 185, 129, 0.3)",
                   whiteSpace: "nowrap",
                 }}
               >
@@ -528,63 +501,126 @@ export function IngestionHub({
             </div>
           </div>
 
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
+          <div className="gc-ingestion-viewport-row">
             {/* Viewport Selectors */}
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-              <span style={{ fontSize: "14px", color: "#cbd5e1", fontWeight: 600 }}>Viewport:</span>
+            <div className="gc-ingestion-viewport-pills" role="group" aria-label="Capture viewport preset">
+              <span className="gc-ingestion-viewport-label">Viewport</span>
               <button
                 type="button"
+                aria-pressed={viewport === "desktop"}
                 onClick={() => setViewport("desktop")}
+                className="gc-ingestion-vp-btn"
                 style={{
-                  padding: "8px 14px",
-                  fontSize: "14px",
-                  borderRadius: "8px",
-                  border: viewport === "desktop" ? "1px solid #10b981" : "1px solid rgba(255,255,255,0.12)",
-                  background: viewport === "desktop" ? "rgba(16, 185, 129, 0.15)" : "#090d16",
-                  color: viewport === "desktop" ? "#10b981" : "#e2e8f0",
-                  cursor: "pointer",
-                  fontWeight: 600,
+                  border: viewport === "desktop" ? "1px solid #111622" : "1px solid #e6e3da",
+                  background: viewport === "desktop" ? "#111622" : "#fcfbf7",
+                  color: viewport === "desktop" ? "#ffffff" : "#3c4453",
                 }}
               >
-                🖥 Desktop (1280×800)
+                Desktop (1280×800)
               </button>
               <button
                 type="button"
+                aria-pressed={viewport === "tablet"}
                 onClick={() => setViewport("tablet")}
+                className="gc-ingestion-vp-btn"
                 style={{
-                  padding: "8px 14px",
-                  fontSize: "14px",
-                  borderRadius: "8px",
-                  border: viewport === "tablet" ? "1px solid #10b981" : "1px solid rgba(255,255,255,0.12)",
-                  background: viewport === "tablet" ? "rgba(16, 185, 129, 0.15)" : "#090d16",
-                  color: viewport === "tablet" ? "#10b981" : "#e2e8f0",
-                  cursor: "pointer",
-                  fontWeight: 600,
+                  border: viewport === "tablet" ? "1px solid #111622" : "1px solid #e6e3da",
+                  background: viewport === "tablet" ? "#111622" : "#fcfbf7",
+                  color: viewport === "tablet" ? "#ffffff" : "#3c4453",
                 }}
               >
-                📱 Tablet (820×1000)
+                Tablet (820×1000)
               </button>
               <button
                 type="button"
+                aria-pressed={viewport === "mobile"}
                 onClick={() => setViewport("mobile")}
+                className="gc-ingestion-vp-btn"
                 style={{
-                  padding: "8px 14px",
-                  fontSize: "14px",
-                  borderRadius: "8px",
-                  border: viewport === "mobile" ? "1px solid #10b981" : "1px solid rgba(255,255,255,0.12)",
-                  background: viewport === "mobile" ? "rgba(16, 185, 129, 0.15)" : "#090d16",
-                  color: viewport === "mobile" ? "#10b981" : "#e2e8f0",
-                  cursor: "pointer",
-                  fontWeight: 600,
+                  border: viewport === "mobile" ? "1px solid #111622" : "1px solid #e6e3da",
+                  background: viewport === "mobile" ? "#111622" : "#fcfbf7",
+                  color: viewport === "mobile" ? "#ffffff" : "#3c4453",
                 }}
               >
-                📲 Mobile (390×844)
+                Mobile (390×844)
               </button>
             </div>
 
-            <span style={{ fontSize: "14px", color: "#94a3b8" }}>
-              🔒 Enterprise SSRF Firewall Protected
+            <span style={{ fontSize: "13px", color: "#657082", display: "inline-flex", alignItems: "center", gap: "6px" }}>
+              <ShieldIcon size={14} />
+              <span>SSRF-protected capture</span>
             </span>
+          </div>
+
+          {/* Genuine Viewport-Aware Capture Preview */}
+          <div
+            data-testid="ingestion-viewport-preview"
+            data-selected-viewport={viewport}
+            className="gc-ingestion-preview-well"
+          >
+            <div className={`gc-ingestion-preview-device gc-ingestion-preview-${viewport}`}>
+              <div className="gc-ingestion-preview-bar">
+                <span className="gc-ingestion-preview-url">
+                  {websiteUrl.trim() || "https://example.com"}
+                </span>
+                <span className="gc-ingestion-preview-meta">
+                  {viewport === "desktop"
+                    ? "Desktop · 1280×800"
+                    : viewport === "tablet"
+                    ? "Tablet · 820×1000"
+                    : "Mobile · 390×844"}
+                </span>
+              </div>
+
+              <div className="gc-ingestion-preview-canvas">
+                <div className="gc-ingestion-preview-nav">
+                  <strong>Acme Studio</strong>
+                  {viewport === "desktop" ? (
+                    <span className="gc-ingestion-preview-links">Products · Pricing · Docs</span>
+                  ) : (
+                    <span className="gc-ingestion-preview-menu" aria-hidden="true">Menu</span>
+                  )}
+                </div>
+
+                <div
+                  className={`gc-ingestion-preview-hero ${
+                    viewport === "desktop" ? "is-desktop" : viewport === "tablet" ? "is-tablet" : "is-mobile"
+                  }`}
+                >
+                  <div>
+                    <div className="gc-ingestion-preview-title">
+                      Clear hierarchy at every breakpoint
+                    </div>
+                    <div className="gc-ingestion-preview-sub">
+                      {viewport === "desktop"
+                        ? "Multi-column desktop hero with contrast, spacing & CTA targets audited."
+                        : viewport === "tablet"
+                        ? "Two-column tablet structure with balanced card gutters."
+                        : "Single-column mobile layout with 44px touch targets."}
+                    </div>
+                    <span className="gc-ingestion-preview-cta">Primary Action</span>
+                  </div>
+                  {viewport === "desktop" && (
+                    <div className="gc-ingestion-preview-aside" aria-hidden="true">
+                      <span />
+                      <span />
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className={`gc-ingestion-preview-cards ${
+                    viewport === "desktop" ? "cols-3" : viewport === "tablet" ? "cols-2" : "cols-1"
+                  }`}
+                >
+                  <div className="gc-ingestion-preview-mini-card">Contrast 4.5:1+</div>
+                  <div className="gc-ingestion-preview-mini-card">Spacing Grid</div>
+                  {viewport === "desktop" && (
+                    <div className="gc-ingestion-preview-mini-card">CTA Hierarchy</div>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         </form>
       )}
@@ -595,9 +631,9 @@ export function IngestionHub({
           <div style={{ marginBottom: "16px" }}>
             <label
               htmlFor="figma-url-input"
-              style={{ display: "block", fontSize: "15px", fontWeight: 600, color: "#e2e8f0", marginBottom: "8px" }}
+              style={{ display: "block", fontSize: "14px", fontWeight: 500, color: "#111622", marginBottom: "8px" }}
             >
-              Figma Frame or File URL
+              Figma frame or file URL
             </label>
             <input
               id="figma-url-input"
@@ -608,13 +644,13 @@ export function IngestionHub({
               placeholder="https://figma.com/design/:fileId/:fileName?node-id=1:2"
               style={{
                 width: "100%",
-                height: "48px",
-                padding: "0 16px",
-                fontSize: "15px",
-                background: "#090d16",
-                border: "1px solid rgba(255, 255, 255, 0.15)",
-                borderRadius: "10px",
-                color: "#ffffff",
+                height: "44px",
+                padding: "0 14px",
+                fontSize: "14px",
+                background: "#fcfbf7",
+                border: "1px solid #d5d1c5",
+                borderRadius: "8px",
+                color: "#111622",
                 outline: "none",
                 boxSizing: "border-box",
               }}
@@ -624,35 +660,35 @@ export function IngestionHub({
           <div style={{ marginBottom: "20px" }}>
             <label
               htmlFor="figma-token-input"
-              style={{ display: "block", fontSize: "15px", fontWeight: 600, color: "#e2e8f0", marginBottom: "8px" }}
+              style={{ display: "block", fontSize: "14px", fontWeight: 500, color: "#111622", marginBottom: "8px" }}
             >
-              Figma Personal Access Token{" "}
-              <span style={{ fontWeight: 400, color: "#94a3b8" }}>(optional for private canvases)</span>
+              Figma personal access token{" "}
+              <span style={{ fontWeight: 400, color: "#657082" }}>(optional for private frames)</span>
             </label>
             <input
               id="figma-token-input"
               type="password"
               value={figmaToken}
               onChange={(e) => setFigmaToken(e.target.value)}
-              placeholder="figd_••••••••••••••••••••••••"
+              placeholder="figd_..."
               style={{
                 width: "100%",
-                height: "48px",
-                padding: "0 16px",
-                fontSize: "15px",
-                background: "#090d16",
-                border: "1px solid rgba(255, 255, 255, 0.15)",
-                borderRadius: "10px",
-                color: "#ffffff",
+                height: "44px",
+                padding: "0 14px",
+                fontSize: "14px",
+                background: "#fcfbf7",
+                border: "1px solid #d5d1c5",
+                borderRadius: "8px",
+                color: "#111622",
                 outline: "none",
                 boxSizing: "border-box",
               }}
             />
           </div>
 
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
-            <span style={{ fontSize: "14px", color: "#10b981", fontWeight: 600 }}>
-              ❖ Frame Inspection Ready · Design tokens &amp; layer hierarchy audit
+          <div className="gc-ingestion-footer-row">
+            <span style={{ fontSize: "13px", color: "#166534", fontWeight: 500 }}>
+              Frame hierarchy inspection and Bridge sync ready
             </span>
             <button
               type="submit"
@@ -663,17 +699,17 @@ export function IngestionHub({
                   requireAuthGate();
                 }
               }}
+              className="gc-ingestion-submit-btn"
               style={{
-                height: "48px",
-                padding: "0 28px",
-                background: "linear-gradient(135deg, #10b981 0%, #3b82f6 100%)",
+                height: "44px",
+                padding: "0 20px",
+                background: "#111622",
                 color: "#ffffff",
                 border: "none",
-                borderRadius: "10px",
-                fontSize: "16px",
-                fontWeight: 700,
+                borderRadius: "8px",
+                fontSize: "14px",
+                fontWeight: 500,
                 cursor: "pointer",
-                boxShadow: "0 4px 16px rgba(16, 185, 129, 0.3)",
               }}
             >
               {!isAuthenticated
