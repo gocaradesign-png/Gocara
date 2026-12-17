@@ -143,16 +143,165 @@ const WORKFLOW_STEPS: Array<{ id: WorkflowStep; label: string; number: string }>
   { id: "export", label: "Export", number: "06" },
 ];
 
+function DiagnosticAnnotationPin({
+  anchorXPercent,
+  anchorYPercent,
+  label,
+  ariaLabel,
+  title,
+  color,
+  isActive,
+  isHovered,
+  isQuiet,
+  testId,
+  buttonRef,
+  onClick,
+  onMouseEnter,
+  onMouseLeave,
+}: {
+  anchorXPercent: number;
+  anchorYPercent: number;
+  label: string;
+  ariaLabel: string;
+  title: string;
+  color: string;
+  isActive: boolean;
+  isHovered: boolean;
+  isQuiet: boolean;
+  testId: string;
+  buttonRef?: (el: HTMLElement | null) => void;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+}) {
+  const goLeft = anchorXPercent > 72;
+  const goUp = anchorYPercent > 86;
+  const dx = goLeft ? -20 : 20;
+  const dy = goUp ? -12 : 12;
+  const arrowBaseX = goLeft ? -15 : 15;
+  const badgeLeft = goLeft ? -41 : 21;
+  const badgeTop = dy - 10;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: `${anchorXPercent}%`,
+        top: `${anchorYPercent}%`,
+        width: 0,
+        height: 0,
+        overflow: "visible",
+        pointerEvents: "none",
+        zIndex: isActive ? 35 : isHovered ? 30 : 24,
+        opacity: isQuiet ? 0.45 : 1,
+        transition: "opacity 0.15s ease",
+      }}
+    >
+      {/* 7px Target Dot */}
+      <span
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          left: "-3.5px",
+          top: "-3.5px",
+          width: "7px",
+          height: "7px",
+          borderRadius: "999px",
+          background: isActive ? "#111622" : color,
+          border: "1.5px solid #ffffff",
+          boxShadow: "0 1px 3px rgba(17, 22, 34, 0.3)",
+          display: "block",
+        }}
+      />
+      {/* Thin SVG Leader Line + Subtle Arrowhead */}
+      <svg
+        aria-hidden="true"
+        width="1"
+        height="1"
+        viewBox="0 0 1 1"
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          overflow: "visible",
+          pointerEvents: "none",
+        }}
+      >
+        <path
+          d={`M 0 0 L 0 ${dy} L ${dx} ${dy}`}
+          fill="none"
+          stroke={isActive ? "#111622" : color}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d={`M ${arrowBaseX} ${dy - 3} L ${dx} ${dy} L ${arrowBaseX} ${dy + 3}`}
+          fill="none"
+          stroke={isActive ? "#111622" : color}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+      {/* Compact ~20px Marker Badge */}
+      <button
+        ref={buttonRef}
+        type="button"
+        data-testid={testId}
+        data-active={String(isActive)}
+        data-hovered={String(isHovered)}
+        aria-label={ariaLabel}
+        title={title}
+        onClick={onClick}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+        style={{
+          position: "absolute",
+          left: `${badgeLeft}px`,
+          top: `${badgeTop}px`,
+          width: "20px",
+          height: "20px",
+          padding: 0,
+          borderRadius: "999px",
+          border: "1.5px solid #ffffff",
+          background: isActive ? "#111622" : color,
+          color: "#ffffff",
+          fontSize: "10px",
+          fontWeight: 700,
+          lineHeight: 1,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          pointerEvents: "auto",
+          cursor: "pointer",
+          boxShadow: isActive
+            ? "0 3px 10px rgba(17, 22, 34, 0.28)"
+            : "0 2px 6px rgba(17, 22, 34, 0.2)",
+          transform: isActive ? "scale(1.1)" : isHovered ? "scale(1.05)" : "scale(1)",
+          transition: "transform 0.14s ease, background-color 0.14s ease",
+        }}
+      >
+        {label}
+      </button>
+    </div>
+  );
+}
+
 function SandboxedAfterIframe({
   hostRef,
   html,
   title,
   afterViewport,
   isWebsiteCapturedHtml,
+  forceProportionalScale,
   targetDesktopWidth,
+  targetDesktopHeight,
   afterHostWidth,
   canvasViewportWidth,
   boxHeightPx,
+  scaledHeightPx,
+  scrollExternally,
   withBoxShadow,
   children,
 }: {
@@ -161,10 +310,14 @@ function SandboxedAfterIframe({
   title: string;
   afterViewport: SandboxViewportMode;
   isWebsiteCapturedHtml: boolean;
+  forceProportionalScale?: boolean;
   targetDesktopWidth: number;
+  targetDesktopHeight?: number;
   afterHostWidth: number;
   canvasViewportWidth: number;
   boxHeightPx: number;
+  scaledHeightPx?: number;
+  scrollExternally?: boolean;
   withBoxShadow?: boolean;
   children?: React.ReactNode;
 }) {
@@ -173,19 +326,26 @@ function SandboxedAfterIframe({
       ? 390
       : afterViewport === "tablet"
       ? 768
-      : isWebsiteCapturedHtml
-      ? Math.max(1024, targetDesktopWidth || 1440)
+      : isWebsiteCapturedHtml || forceProportionalScale
+      ? Math.max(320, targetDesktopWidth || 1440)
       : 0;
   const measuredHost =
     afterHostWidth ||
     (canvasViewportWidth > 0
       ? withBoxShadow
-        ? Math.max(260, Math.floor((canvasViewportWidth - 36) / 2))
+        ? Math.max(220, Math.floor((canvasViewportWidth - 52) / 2))
         : canvasViewportWidth
       : 0);
-  const useScaledViewport = isWebsiteCapturedHtml && targetViewportPx > 0 && measuredHost > 0;
+  const useScaledViewport =
+    (isWebsiteCapturedHtml || Boolean(forceProportionalScale)) &&
+    targetViewportPx > 0 &&
+    measuredHost > 0;
   const scale = useScaledViewport ? Math.min(1, measuredHost / targetViewportPx) : 1;
-  const scaledIframeHeight = Math.round(boxHeightPx / scale);
+  const resolvedBoxHeight = scaledHeightPx ?? boxHeightPx;
+  const scaledIframeHeight =
+    scrollExternally && targetDesktopHeight
+      ? Math.max(Math.round(resolvedBoxHeight / scale), targetDesktopHeight)
+      : Math.round(resolvedBoxHeight / scale);
 
   return (
     <div
@@ -200,9 +360,10 @@ function SandboxedAfterIframe({
       {useScaledViewport ? (
         <div
           style={{
+            position: "relative",
             width: `${Math.round(targetViewportPx * scale)}px`,
             maxWidth: "100%",
-            height: `${boxHeightPx}px`,
+            height: `${resolvedBoxHeight}px`,
             overflow: "hidden",
             border: "1px solid #d5d1c5",
             borderRadius: "8px",
@@ -215,6 +376,7 @@ function SandboxedAfterIframe({
             sandbox="allow-scripts"
             srcDoc={html}
             title={title}
+            scrolling={scrollExternally ? "no" : "yes"}
             data-testid="after-redesign-iframe"
             data-after-viewport={afterViewport}
             data-viewport-px={String(targetViewportPx)}
@@ -224,35 +386,49 @@ function SandboxedAfterIframe({
               border: "none",
               background: "#ffffff",
               display: "block",
+              overflow: scrollExternally ? "hidden" : "auto",
               transform: scale < 1 ? `scale(${scale})` : undefined,
               transformOrigin: "top left",
             }}
           />
+          {children}
         </div>
       ) : (
-        <iframe
-          sandbox="allow-scripts"
-          srcDoc={html}
-          title={title}
-          data-testid="after-redesign-iframe"
+        <div
           style={{
+            position: "relative",
             width:
               afterViewport === "mobile"
                 ? "min(100%, 390px)"
                 : afterViewport === "tablet"
                 ? "min(100%, 768px)"
                 : "100%",
-            height: `${boxHeightPx}px`,
+            height: `${resolvedBoxHeight}px`,
             border: "1px solid #d5d1c5",
             borderRadius: "8px",
             background: "#ffffff",
-            display: "block",
+            overflow: "hidden",
             ...(withBoxShadow ? { boxShadow: "0 4px 14px rgba(17, 22, 34, 0.08)" } : {}),
             transition: "width 0.18s ease",
           }}
-        />
+        >
+          <iframe
+            sandbox="allow-scripts"
+            srcDoc={html}
+            title={title}
+            scrolling={scrollExternally ? "no" : "yes"}
+            data-testid="after-redesign-iframe"
+            style={{
+              width: "100%",
+              height: "100%",
+              border: "none",
+              background: "#ffffff",
+              display: "block",
+            }}
+          />
+          {children}
+        </div>
       )}
-      {children}
     </div>
   );
 }
@@ -324,6 +500,7 @@ export function DualPaneWorkspace({
   const [zoomPercent, setZoomPercent] = useState<number>(DEFAULT_FIT_ZOOM);
   const [isFitWidth, setIsFitWidth] = useState<boolean>(true);
   const [canvasViewportWidth, setCanvasViewportWidth] = useState<number>(0);
+  const [beforeHostWidth, setBeforeHostWidth] = useState<number>(0);
   const [afterHostWidth, setAfterHostWidth] = useState<number>(0);
   const [naturalImageSize, setNaturalImageSize] = useState<{ width: number; height: number } | null>(null);
 
@@ -346,7 +523,11 @@ export function DualPaneWorkspace({
   const issueCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const canvasTargetRefs = useRef<Record<string, HTMLElement | null>>({});
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
+  const beforeHostRef = useRef<HTMLDivElement | null>(null);
   const afterHostRef = useRef<HTMLDivElement | null>(null);
+  const beforeScrollRef = useRef<HTMLDivElement | null>(null);
+  const afterScrollRef = useRef<HTMLDivElement | null>(null);
+  const isSyncingCompareScrollRef = useRef<boolean>(false);
 
   useEffect(() => {
     const container = canvasScrollRef.current;
@@ -421,27 +602,47 @@ export function DualPaneWorkspace({
   const workingDoc = activeCanonicalDesign.document;
 
   useEffect(() => {
-    const host = afterHostRef.current;
-    if (!host) return;
+    const afterHost = afterHostRef.current;
+    const beforeHost = beforeHostRef.current;
+    if (!afterHost && !beforeHost) return;
 
-    const updateAfterWidth = () => {
-      const w = Math.max(200, Math.round(host.clientWidth));
-      setAfterHostWidth((prev) => (prev === w ? prev : w));
+    const updateWidths = () => {
+      if (afterHost) {
+        const w = Math.max(200, Math.round(afterHost.clientWidth));
+        setAfterHostWidth((prev) => (prev === w ? prev : w));
+      }
+      if (beforeHost) {
+        const bw = Math.max(200, Math.round(beforeHost.clientWidth));
+        setBeforeHostWidth((prev) => (prev === bw ? prev : bw));
+      }
     };
 
-    updateAfterWidth();
+    updateWidths();
 
     if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", updateAfterWidth);
-      return () => window.removeEventListener("resize", updateAfterWidth);
+      window.addEventListener("resize", updateWidths);
+      return () => window.removeEventListener("resize", updateWidths);
     }
 
     const observer = new ResizeObserver(() => {
-      updateAfterWidth();
+      updateWidths();
     });
-    observer.observe(host);
+    if (afterHost) observer.observe(afterHost);
+    if (beforeHost) observer.observe(beforeHost);
     return () => observer.disconnect();
   }, [canvasMode, afterViewport, activeCanonicalDesign.revision, isLiveRedesignSupported]);
+
+  function handleComparePaneScroll(source: "before" | "after") {
+    if (isSyncingCompareScrollRef.current) return;
+    const from = source === "before" ? beforeScrollRef.current : afterScrollRef.current;
+    const to = source === "before" ? afterScrollRef.current : beforeScrollRef.current;
+    if (!from || !to) return;
+    isSyncingCompareScrollRef.current = true;
+    to.scrollTop = from.scrollTop;
+    requestAnimationFrame(() => {
+      isSyncingCompareScrollRef.current = false;
+    });
+  }
 
   const computedBaselineDualAxis = useMemo<DualAxisScoreSummary>(
     () =>
@@ -800,6 +1001,34 @@ export function DualPaneWorkspace({
   }
 
   const selectedElement = workingDoc.elements.find((el) => el.id === selectedElementId);
+
+  const compareIntrinsicWidth = Math.max(
+    320,
+    naturalImageSize?.width ?? initialDocument.width ?? 1440,
+  );
+  const compareIntrinsicHeight = Math.max(
+    320,
+    naturalImageSize?.height ?? initialDocument.height ?? 900,
+  );
+  const compareSharedPaneWidth =
+    beforeHostWidth > 0 && afterHostWidth > 0
+      ? Math.min(beforeHostWidth, afterHostWidth)
+      : afterHostWidth ||
+        beforeHostWidth ||
+        Math.max(220, Math.floor((canvasViewportWidth - 52) / 2));
+  const compareFitScale =
+    compareSharedPaneWidth > 0 ? Math.min(1, compareSharedPaneWidth / compareIntrinsicWidth) : 1;
+  const compareDisplayWidth =
+    compareSharedPaneWidth > 0 ? Math.round(compareIntrinsicWidth * compareFitScale) : 280;
+  const compareScaledHeight = Math.max(
+    240,
+    Math.round(compareIntrinsicHeight * compareFitScale),
+  );
+  const compareViewportHeight = Math.min(580, Math.max(320, compareScaledHeight));
+  const compareNeedsVerticalScroll = compareScaledHeight > compareViewportHeight;
+  const appliedFixesForAfter = fixes.filter(
+    (fix) => fix.applied === true && fix.applyStatus !== "failed",
+  );
 
   return (
     <div
@@ -1744,242 +1973,446 @@ export function DualPaneWorkspace({
           >
             {/* COMPARE MODE: Side-by-Side Split */}
             {canvasMode === "compare" ? (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))",
-                  gap: "12px",
-                  width: stageWidthCss,
-                  margin: zoomPercent <= 100 ? "0 auto" : "0",
-                }}
-              >
-                {/* Left: Original */}
-                <div style={{ position: "relative", background: "#fcfbf7", borderRadius: "10px", padding: "12px", border: "1px solid #e6e3da" }}>
+                <div
+                  data-testid="before-after-compare-grid"
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))",
+                    gap: "12px",
+                    width: stageWidthCss,
+                    margin: zoomPercent <= 100 ? "0 auto" : "0",
+                    alignItems: "start",
+                  }}
+                >
+                  {/* Left: Original (BEFORE) */}
                   <div
+                    data-testid="compare-before-pane"
                     style={{
-                      display: "inline-block",
-                      marginBottom: "10px",
-                      padding: "4px 10px",
-                      borderRadius: "6px",
-                      background: "#fef2f2",
-                      border: "1px solid #fecaca",
-                      color: "#b91c1c",
-                      fontSize: "12px",
-                      fontWeight: 700,
+                      position: "relative",
+                      minWidth: 0,
+                      background: "#fcfbf7",
+                      borderRadius: "10px",
+                      padding: "10px",
+                      border: "1px solid #e6e3da",
+                      boxSizing: "border-box",
                     }}
                   >
-                    BEFORE ({baselineScore}/100)
-                  </div>
-                  {screenshotUrl ? (
-                    <div style={{ position: "relative", width: "100%" }}>
-                      <Image
-                        src={screenshotUrl}
-                        alt="Original capture"
-                        width={naturalImageSize?.width ?? 1440}
-                        height={naturalImageSize?.height ?? 900}
-                        unoptimized
-                        style={{ width: "100%", height: "auto", display: "block", borderRadius: "6px" }}
-                      />
-                      {showAnnotations &&
-                        fixes.map((fix) => {
-                          const isActive = activeIssueId === fix.id;
-                          const isHovered = hoveredIssueId === fix.id;
-                          const palette = TARGET_HIGHLIGHT_COLORS[fix.severity] ?? TARGET_HIGHLIGHT_COLORS.medium;
-                          if (fix.hasReliableTarget && fix.targetBoxPercent) {
-                            const box = fix.targetBoxPercent;
-                            return (
-                              <div
-                                key={`compare-orig-${fix.id}`}
-                                ref={(el) => {
-                                  canvasTargetRefs.current[fix.id] = el;
-                                }}
-                                data-testid={`issue-target-${fix.number}`}
-                                data-active={String(isActive)}
-                                data-hovered={String(isHovered)}
-                                onClick={() => handleSelectIssueFromPin(fix.id)}
-                                onMouseEnter={() => handleHoverIssueStart(fix.id)}
-                                onMouseLeave={() => handleHoverIssueEnd(fix.id)}
-                                style={{
-                                  position: "absolute",
-                                  left: `${box.leftPercent}%`,
-                                  top: `${box.topPercent}%`,
-                                  width: `${box.widthPercent}%`,
-                                  height: `${box.heightPercent}%`,
-                                  border: `${isActive || isHovered ? 2 : 1.5}px solid ${palette.stroke}`,
-                                  background: isActive || isHovered ? palette.activeTint : palette.tint,
-                                  boxShadow: isActive || isHovered ? palette.glow : "none",
-                                  borderRadius: "8px",
-                                  cursor: "pointer",
-                                  zIndex: isActive ? 25 : isHovered ? 22 : 18,
-                                }}
-                              >
-                                <span
-                                  data-testid={`issue-pin-${fix.number}`}
-                                  data-active={String(isActive)}
-                                  style={{
-                                    position: "absolute",
-                                    bottom: "-11px",
-                                    right: "-6px",
-                                    padding: "1px 7px",
-                                    borderRadius: "999px",
-                                    background: isActive ? "#111622" : palette.stroke,
-                                    border: "2px solid #ffffff",
-                                    color: "#ffffff",
-                                    fontSize: "10px",
-                                    fontWeight: 700,
-                                  }}
-                                >
-                                  #{fix.number}
-                                </span>
-                              </div>
-                            );
-                          }
-                          return (
-                            <button
-                              key={`compare-orig-${fix.id}`}
-                              ref={(el) => {
-                                canvasTargetRefs.current[fix.id] = el;
-                              }}
-                              type="button"
-                              data-testid={`issue-pin-${fix.number}`}
-                              data-active={String(isActive)}
-                              onClick={() => handleSelectIssueFromPin(fix.id)}
-                              onMouseEnter={() => handleHoverIssueStart(fix.id)}
-                              onMouseLeave={() => handleHoverIssueEnd(fix.id)}
-                              style={{
-                                position: "absolute",
-                                left: `${fix.pinPosition.xPercent}%`,
-                                top: `${fix.pinPosition.yPercent}%`,
-                                transform: "translate(-50%, -50%)",
-                                padding: "2px 8px",
-                                borderRadius: "999px",
-                                background: isActive ? "#111622" : palette.stroke,
-                                border: "2px solid #ffffff",
-                                color: "#ffffff",
-                                fontSize: "11px",
-                                fontWeight: 700,
-                                cursor: "pointer",
-                                zIndex: isActive ? 25 : 18,
-                              }}
-                            >
-                              #{fix.number}
-                            </button>
-                          );
-                        })}
-                    </div>
-                  ) : (
-                    <iframe
-                      sandbox="allow-scripts"
-                      srcDoc={originalDesign.html}
-                      title={`Original baseline design for ${projectName}`}
-                      data-testid="before-design-iframe"
-                      style={{
-                        width: "100%",
-                        height: "480px",
-                        border: "1px solid #e6e3da",
-                        borderRadius: "8px",
-                        background: "#ffffff",
-                        display: "block",
-                      }}
-                    />
-                  )}
-                </div>
-
-                {/* Right: Live Sandboxed Redesigned UI OR Honest Fallback */}
-                <div style={{ position: "relative", background: "#fcfbf7", borderRadius: "10px", padding: "12px", border: "1px solid #e6e3da" }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", marginBottom: "10px" }}>
                     <div
                       style={{
-                        display: "inline-block",
-                        padding: "4px 10px",
-                        borderRadius: "6px",
-                        background: isLiveRedesignSupported ? "#f0fdf4" : "#fff7ed",
-                        border: isLiveRedesignSupported ? "1px solid #bbf7d0" : "1px solid #fed7aa",
-                        color: isLiveRedesignSupported ? "#166534" : "#9a3412",
-                        fontSize: "12px",
-                        fontWeight: 700,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        minHeight: "28px",
+                        marginBottom: "8px",
+                        gap: "6px",
                       }}
                     >
-                      {isLiveRedesignSupported
-                        ? validationReport
-                          ? `AFTER · ${currentScore}/100 · ${currentScore >= baselineScore ? `+${currentScore - baselineScore}` : `${currentScore - baselineScore}`}`
-                          : `AFTER · Live Draft rev #${activeCanonicalDesign.revision} (${appliedCount} staged)`
-                        : "AFTER · Unavailable"}
+                      <span
+                        style={{
+                          display: "inline-block",
+                          padding: "3px 8px",
+                          borderRadius: "6px",
+                          background: "#fef2f2",
+                          border: "1px solid #fecaca",
+                          color: "#b91c1c",
+                          fontSize: "11.5px",
+                          fontWeight: 700,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        BEFORE ({baselineScore}/100)
+                      </span>
+                      <span style={{ fontSize: "11px", color: "#657082", whiteSpace: "nowrap" }}>
+                        {fixes.length} issue{fixes.length === 1 ? "" : "s"}
+                      </span>
                     </div>
 
-                    {isLiveRedesignSupported && (
-                      <div style={{ display: "inline-flex", gap: "4px", background: "#f7f5ed", padding: "2px", borderRadius: "7px", border: "1px solid #e6e3da" }}>
-                        {(["desktop", "tablet", "mobile"] as const).map((vp) => (
-                          <button
-                            key={`cmp-vp-${vp}`}
-                            type="button"
-                            data-testid={`after-viewport-${vp}`}
-                            aria-pressed={afterViewport === vp}
-                            onClick={() => setAfterViewport(vp)}
-                            style={{
-                              padding: "3px 8px",
-                              borderRadius: "5px",
-                              border: "none",
-                              background: afterViewport === vp ? "#111622" : "transparent",
-                              color: afterViewport === vp ? "#ffffff" : "#657082",
-                              fontSize: "11px",
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              textTransform: "capitalize",
-                            }}
-                          >
-                            {vp}
-                          </button>
-                        ))}
+                    <div
+                      ref={beforeHostRef}
+                      style={{ width: "100%", boxSizing: "border-box" }}
+                    >
+                      <div
+                        ref={beforeScrollRef}
+                        data-testid="compare-before-viewport"
+                        onScroll={() => handleComparePaneScroll("before")}
+                        style={{
+                          width: "100%",
+                          height: `${compareViewportHeight}px`,
+                          overflowY: compareNeedsVerticalScroll ? "auto" : "hidden",
+                          overflowX: "hidden",
+                          display: "flex",
+                          justifyContent: "center",
+                          alignItems: "flex-start",
+                          borderRadius: "8px",
+                          background: "#ffffff",
+                        }}
+                      >
+                        <div
+                          style={{
+                            position: "relative",
+                            width: `${compareDisplayWidth}px`,
+                            height: `${compareScaledHeight}px`,
+                            flexShrink: 0,
+                            border: "1px solid #d5d1c5",
+                            borderRadius: "8px",
+                            overflow: screenshotUrl ? "visible" : "hidden",
+                            background: "#ffffff",
+                            boxShadow: "0 4px 14px rgba(17, 22, 34, 0.08)",
+                          }}
+                        >
+                          {screenshotUrl ? (
+                            <Image
+                              src={screenshotUrl}
+                              alt="Original capture"
+                              width={compareIntrinsicWidth}
+                              height={compareIntrinsicHeight}
+                              unoptimized
+                              style={{
+                                width: "100%",
+                                height: "100%",
+                                objectFit: "contain",
+                                display: "block",
+                                borderRadius: "7px",
+                              }}
+                            />
+                          ) : (
+                            <iframe
+                              sandbox="allow-scripts"
+                              srcDoc={originalDesign.html}
+                              title={`Original baseline design for ${projectName}`}
+                              scrolling="no"
+                              data-testid="before-design-iframe"
+                              style={{
+                                width: `${compareIntrinsicWidth}px`,
+                                height: `${Math.round(compareScaledHeight / compareFitScale)}px`,
+                                border: "none",
+                                background: "#ffffff",
+                                display: "block",
+                                overflow: "hidden",
+                                transform: compareFitScale < 1 ? `scale(${compareFitScale})` : undefined,
+                                transformOrigin: "top left",
+                              }}
+                            />
+                          )}
+                          {showAnnotations &&
+                            fixes.map((fix) => {
+                              const isActive = activeIssueId === fix.id;
+                              const isHovered = hoveredIssueId === fix.id;
+                              const isQuiet = activeIssueId !== null && !isActive && !isHovered;
+                              const palette =
+                                TARGET_HIGHLIGHT_COLORS[fix.severity] ??
+                                TARGET_HIGHLIGHT_COLORS.medium;
+                              const hasBox = Boolean(
+                                fix.hasReliableTarget && fix.targetBoxPercent,
+                              );
+                              const box = fix.targetBoxPercent;
+                              const anchorX =
+                                hasBox && box
+                                  ? Math.min(
+                                      96,
+                                      Math.max(4, box.leftPercent + box.widthPercent * 0.5),
+                                    )
+                                  : fix.pinPosition.xPercent;
+                              const anchorY =
+                                hasBox && box
+                                  ? box.topPercent + box.heightPercent > 88
+                                    ? Math.max(4, box.topPercent)
+                                    : Math.min(96, box.topPercent + box.heightPercent)
+                                  : fix.pinPosition.yPercent;
+
+                              return (
+                                <React.Fragment key={`compare-orig-${fix.id}`}>
+                                  {hasBox && box && (
+                                    <div
+                                      ref={(el) => {
+                                        canvasTargetRefs.current[fix.id] = el;
+                                      }}
+                                      data-testid={`issue-target-${fix.number}`}
+                                      data-active={String(isActive)}
+                                      data-hovered={String(isHovered)}
+                                      onClick={() => handleSelectIssueFromPin(fix.id)}
+                                      onMouseEnter={() => handleHoverIssueStart(fix.id)}
+                                      onMouseLeave={() => handleHoverIssueEnd(fix.id)}
+                                      style={{
+                                        position: "absolute",
+                                        left: `${box.leftPercent}%`,
+                                        top: `${box.topPercent}%`,
+                                        width: `${box.widthPercent}%`,
+                                        height: `${box.heightPercent}%`,
+                                        border: `${isActive || isHovered ? 1.5 : 1}px solid ${palette.stroke}`,
+                                        background:
+                                          isActive || isHovered
+                                            ? palette.activeTint
+                                            : "transparent",
+                                        boxShadow:
+                                          isActive || isHovered ? palette.glow : "none",
+                                        borderRadius: "4px",
+                                        cursor: "pointer",
+                                        opacity: isQuiet ? 0.55 : 1,
+                                        zIndex: isActive ? 25 : isHovered ? 22 : 18,
+                                      }}
+                                    />
+                                  )}
+                                  <DiagnosticAnnotationPin
+                                    anchorXPercent={anchorX}
+                                    anchorYPercent={anchorY}
+                                    label={String(fix.number)}
+                                    ariaLabel={`Issue #${fix.number}: ${fix.title}`}
+                                    title={`#${fix.number}: ${fix.title}`}
+                                    color={palette.stroke}
+                                    isActive={isActive}
+                                    isHovered={isHovered}
+                                    isQuiet={isQuiet}
+                                    testId={`issue-pin-${fix.number}`}
+                                    buttonRef={
+                                      !hasBox
+                                        ? (el) => {
+                                            canvasTargetRefs.current[fix.id] = el;
+                                          }
+                                        : undefined
+                                    }
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleSelectIssueFromPin(fix.id);
+                                    }}
+                                    onMouseEnter={() => handleHoverIssueStart(fix.id)}
+                                    onMouseLeave={() => handleHoverIssueEnd(fix.id)}
+                                  />
+                                </React.Fragment>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right: Live Sandboxed Redesigned UI (AFTER) */}
+                  <div
+                    data-testid="compare-after-pane"
+                    style={{
+                      position: "relative",
+                      minWidth: 0,
+                      background: "#fcfbf7",
+                      borderRadius: "10px",
+                      padding: "10px",
+                      border: "1px solid #e6e3da",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "6px",
+                        minHeight: "28px",
+                        marginBottom: "8px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "inline-block",
+                          padding: "3px 8px",
+                          borderRadius: "6px",
+                          background: isLiveRedesignSupported ? "#f0fdf4" : "#fff7ed",
+                          border: isLiveRedesignSupported ? "1px solid #bbf7d0" : "1px solid #fed7aa",
+                          color: isLiveRedesignSupported ? "#166534" : "#9a3412",
+                          fontSize: "11.5px",
+                          fontWeight: 700,
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {isLiveRedesignSupported
+                          ? validationReport
+                            ? `AFTER · ${currentScore}/100 · ${currentScore >= baselineScore ? `+${currentScore - baselineScore}` : `${currentScore - baselineScore}`}`
+                            : `AFTER · rev #${activeCanonicalDesign.revision} (${appliedCount} staged)`
+                          : "AFTER · Unavailable"}
+                      </div>
+
+                      {isLiveRedesignSupported && (
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            gap: "2px",
+                            background: "#f7f5ed",
+                            padding: "2px",
+                            borderRadius: "6px",
+                            border: "1px solid #e6e3da",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {(["desktop", "tablet", "mobile"] as const).map((vp) => (
+                            <button
+                              key={`cmp-vp-${vp}`}
+                              type="button"
+                              data-testid={`after-viewport-${vp}`}
+                              aria-pressed={afterViewport === vp}
+                              onClick={() => setAfterViewport(vp)}
+                              style={{
+                                padding: "2px 6px",
+                                borderRadius: "4px",
+                                border: "none",
+                                background: afterViewport === vp ? "#111622" : "transparent",
+                                color: afterViewport === vp ? "#ffffff" : "#657082",
+                                fontSize: "10.5px",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                                textTransform: "capitalize",
+                              }}
+                            >
+                              {vp}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {isLiveRedesignSupported ? (
+                      <div
+                        ref={afterScrollRef}
+                        data-testid="compare-after-viewport"
+                        onScroll={() => handleComparePaneScroll("after")}
+                        style={{
+                          width: "100%",
+                          height: `${compareViewportHeight}px`,
+                          overflowY: compareNeedsVerticalScroll ? "auto" : "hidden",
+                          overflowX: "hidden",
+                          borderRadius: "8px",
+                          background: "#ffffff",
+                        }}
+                      >
+                        <SandboxedAfterIframe
+                          hostRef={afterHostRef}
+                          html={activeCanonicalDesign.html}
+                          title={`Live redesigned UI for ${projectName}`}
+                          afterViewport={afterViewport}
+                          isWebsiteCapturedHtml={isWebsiteCapturedHtml}
+                          forceProportionalScale
+                          targetDesktopWidth={compareIntrinsicWidth}
+                          targetDesktopHeight={compareIntrinsicHeight}
+                          afterHostWidth={compareSharedPaneWidth}
+                          canvasViewportWidth={canvasViewportWidth}
+                          boxHeightPx={compareScaledHeight}
+                          scaledHeightPx={compareScaledHeight}
+                          scrollExternally
+                          withBoxShadow
+                        >
+                          {showAnnotations &&
+                            appliedFixesForAfter.map((fix) => {
+                              const isActive = activeIssueId === fix.id;
+                              const isHovered = hoveredIssueId === fix.id;
+                              const isQuiet = activeIssueId !== null && !isActive && !isHovered;
+                              const hasBox = Boolean(
+                                fix.hasReliableTarget && fix.targetBoxPercent,
+                              );
+                              const box = fix.targetBoxPercent;
+                              const anchorX =
+                                hasBox && box
+                                  ? Math.min(
+                                      96,
+                                      Math.max(4, box.leftPercent + box.widthPercent * 0.5),
+                                    )
+                                  : fix.pinPosition.xPercent;
+                              const anchorY =
+                                hasBox && box
+                                  ? box.topPercent + box.heightPercent > 88
+                                    ? Math.max(4, box.topPercent)
+                                    : Math.min(96, box.topPercent + box.heightPercent)
+                                  : fix.pinPosition.yPercent;
+
+                              return (
+                                <React.Fragment key={`compare-after-${fix.id}`}>
+                                  {hasBox && box && (
+                                    <div
+                                      data-testid={`after-applied-target-${fix.number}`}
+                                      data-active={String(isActive)}
+                                      data-hovered={String(isHovered)}
+                                      onClick={() => handleSelectIssueFromPin(fix.id)}
+                                      onMouseEnter={() => handleHoverIssueStart(fix.id)}
+                                      onMouseLeave={() => handleHoverIssueEnd(fix.id)}
+                                      style={{
+                                        position: "absolute",
+                                        left: `${box.leftPercent}%`,
+                                        top: `${box.topPercent}%`,
+                                        width: `${box.widthPercent}%`,
+                                        height: `${box.heightPercent}%`,
+                                        border:
+                                          isActive || isHovered
+                                            ? "1.5px solid #10b981"
+                                            : "1px dashed rgba(16, 185, 129, 0.5)",
+                                        background:
+                                          isActive || isHovered
+                                            ? "rgba(16, 185, 129, 0.12)"
+                                            : "transparent",
+                                        boxShadow:
+                                          isActive || isHovered
+                                            ? "0 0 0 3px rgba(16, 185, 129, 0.18)"
+                                            : "none",
+                                        borderRadius: "4px",
+                                        cursor: "pointer",
+                                        opacity: isQuiet ? 0.5 : 1,
+                                        zIndex: isActive ? 25 : isHovered ? 22 : 18,
+                                      }}
+                                    />
+                                  )}
+                                  <DiagnosticAnnotationPin
+                                    anchorXPercent={anchorX}
+                                    anchorYPercent={anchorY}
+                                    label="✓"
+                                    ariaLabel={`Applied fix #${fix.number}: ${fix.title}`}
+                                    title={`Fixed #${fix.number}: ${fix.title}`}
+                                    color="#10b981"
+                                    isActive={isActive}
+                                    isHovered={isHovered}
+                                    isQuiet={isQuiet}
+                                    testId={`after-applied-pin-${fix.number}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleSelectIssueFromPin(fix.id);
+                                    }}
+                                    onMouseEnter={() => handleHoverIssueStart(fix.id)}
+                                    onMouseLeave={() => handleHoverIssueEnd(fix.id)}
+                                  />
+                                </React.Fragment>
+                              );
+                            })}
+                        </SandboxedAfterIframe>
+                      </div>
+                    ) : (
+                      <div
+                        data-testid="live-redesign-fallback"
+                        style={{
+                          height: `${compareViewportHeight}px`,
+                          display: "flex",
+                          flexDirection: "column",
+                          justifyContent: "center",
+                          gap: "10px",
+                          padding: "24px",
+                          borderRadius: "10px",
+                          background: "#ffffff",
+                          border: "1px dashed #d5d1c5",
+                          color: "#111622",
+                          boxSizing: "border-box",
+                        }}
+                      >
+                        <span style={{ fontSize: "12px", fontWeight: 700, color: "#9a3412", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                          No Editable Source Tree
+                        </span>
+                        <h3 style={{ margin: 0, fontSize: "17px", fontWeight: 700, color: "#111622" }}>
+                          Editable reconstruction is not available for this input yet.
+                        </h3>
+                        <p style={{ margin: 0, fontSize: "13px", color: "#657082", lineHeight: 1.55 }}>
+                          Structural confidence was too low to reconstruct reliable UI components cleanly without inventing content. Your original capture stays visible with zero unresolved changes faked.
+                        </p>
+                        <div style={{ fontSize: "12px", fontWeight: 600, color: "#3c4453" }}>
+                          Score unchanged: {baselineScore}/100 · Resolved: 0/{fixes.length}
+                        </div>
                       </div>
                     )}
                   </div>
-
-                  {isLiveRedesignSupported ? (
-                    <SandboxedAfterIframe
-                      hostRef={afterHostRef}
-                      html={activeCanonicalDesign.html}
-                      title={`Live redesigned UI for ${projectName}`}
-                      afterViewport={afterViewport}
-                      isWebsiteCapturedHtml={isWebsiteCapturedHtml}
-                      targetDesktopWidth={initialDocument.width}
-                      afterHostWidth={afterHostWidth}
-                      canvasViewportWidth={canvasViewportWidth}
-                      boxHeightPx={isWebsiteCapturedHtml ? 560 : 480}
-                      withBoxShadow
-                    />
-                  ) : (
-                    <div
-                      data-testid="live-redesign-fallback"
-                      style={{
-                        minHeight: "320px",
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "center",
-                        gap: "10px",
-                        padding: "24px",
-                        borderRadius: "10px",
-                        background: "#ffffff",
-                        border: "1px dashed #d5d1c5",
-                        color: "#111622",
-                      }}
-                    >
-                      <span style={{ fontSize: "12px", fontWeight: 700, color: "#9a3412", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                        No Editable Source Tree
-                      </span>
-                      <h3 style={{ margin: 0, fontSize: "17px", fontWeight: 700, color: "#111622" }}>
-                        Editable reconstruction is not available for this input yet.
-                      </h3>
-                      <p style={{ margin: 0, fontSize: "13px", color: "#657082", lineHeight: 1.55 }}>
-                        Structural confidence was too low to reconstruct reliable UI components cleanly without inventing content. Your original capture stays visible with zero unresolved changes faked.
-                      </p>
-                      <div style={{ fontSize: "12px", fontWeight: 600, color: "#3c4453" }}>
-                        Score unchanged: {baselineScore}/100 · Resolved: 0/{fixes.length}
-                      </div>
-                    </div>
-                  )}
                 </div>
-              </div>
             ) : isLiveRedesignSupported && canvasMode === "fixed" && activeCanonicalDesign.revision > 0 ? (
               /* LIVE SANDBOXED AFTER PREVIEW (When editable fixes exist in Updated Preview) */
               <div
@@ -2041,59 +2474,35 @@ export function DualPaneWorkspace({
                         const isActive = activeIssueId === fix.id;
                         const isHovered = hoveredIssueId === fix.id;
                         const isQuiet = activeIssueId !== null && !isActive && !isHovered;
+                        const isAppliedClean = fix.applied && fix.applyStatus !== "failed";
                         const palette =
                           TARGET_HIGHLIGHT_COLORS[
-                            fix.status === "validated" ? "resolved" : fix.severity
+                            isAppliedClean || fix.status === "validated" ? "resolved" : fix.severity
                           ] ?? TARGET_HIGHLIGHT_COLORS.medium;
+                        const box = fix.hasReliableTarget ? fix.targetBoxPercent : undefined;
+                        const anchorX = box ? box.leftPercent + box.widthPercent * 0.5 : fix.pinPosition.xPercent;
+                        const anchorY = box ? box.topPercent + box.heightPercent * 0.5 : fix.pinPosition.yPercent;
 
                         return (
-                          <button
+                          <DiagnosticAnnotationPin
                             key={`iframe-pin-${fix.id}`}
-                            ref={(el) => {
+                            anchorXPercent={anchorX}
+                            anchorYPercent={anchorY}
+                            label={isAppliedClean ? "✓" : String(fix.number)}
+                            ariaLabel={`Issue #${fix.number}: ${fix.title}`}
+                            title={`#${fix.number}: ${fix.title}`}
+                            color={isAppliedClean ? "#10b981" : palette.stroke}
+                            isActive={isActive}
+                            isHovered={isHovered}
+                            isQuiet={isQuiet}
+                            testId={`issue-pin-${fix.number}`}
+                            buttonRef={(el) => {
                               canvasTargetRefs.current[fix.id] = el;
                             }}
-                            type="button"
-                            data-testid={`issue-pin-${fix.number}`}
-                            data-active={String(isActive)}
-                            data-hovered={String(isHovered)}
                             onClick={() => handleSelectIssueFromPin(fix.id)}
                             onMouseEnter={() => handleHoverIssueStart(fix.id)}
                             onMouseLeave={() => handleHoverIssueEnd(fix.id)}
-                            aria-label={`Issue #${fix.number}: ${fix.title}`}
-                            title={`#${fix.number}: ${fix.title}`}
-                            style={{
-                              position: "absolute",
-                              left: `${fix.pinPosition.xPercent}%`,
-                              top: `${fix.pinPosition.yPercent}%`,
-                              transform: isActive
-                                ? "translate(-50%, -50%) scale(1.08)"
-                                : isHovered
-                                ? "translate(-50%, -50%) scale(1.04)"
-                                : "translate(-50%, -50%)",
-                              zIndex: isActive ? 32 : isHovered ? 28 : 24,
-                              opacity: isQuiet ? 0.68 : 1,
-                              pointerEvents: "auto",
-                              cursor: "pointer",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              minWidth: "28px",
-                              height: "24px",
-                              padding: "0 8px",
-                              borderRadius: "999px",
-                              border: "2px solid #ffffff",
-                              background: isActive ? "#111622" : palette.stroke,
-                              color: "#ffffff",
-                              fontSize: "11px",
-                              fontWeight: 700,
-                              boxShadow: isActive
-                                ? `0 6px 18px rgba(17, 22, 34, 0.28), ${palette.glow}`
-                                : "0 3px 10px rgba(17, 22, 34, 0.16)",
-                              transition: "all 0.16s ease",
-                            }}
-                          >
-                            {fix.status === "validated" ? `✓ #${fix.number}` : `#${fix.number}`}
-                          </button>
+                          />
                         );
                       })}
                     </div>
@@ -2201,138 +2610,91 @@ export function DualPaneWorkspace({
                     </div>
                   )}
 
-                  {/* TARGET BOUNDING BOXES & OUTSIDE NUMBERED PINS (Hidden when Show Annotations is OFF) */}
+                  {/* TARGET BOUNDING BOXES & DIAGNOSTIC LEADER PINS (Hidden when Show Annotations is OFF) */}
                   {showAnnotations &&
                     canvasMode !== "heatmap" &&
                     fixes.map((fix) => {
                       const isActive = activeIssueId === fix.id;
                       const isHovered = hoveredIssueId === fix.id;
                       const isQuiet = activeIssueId !== null && !isActive && !isHovered;
+                      const isAppliedClean = fix.applied && fix.applyStatus !== "failed";
                       const palette =
-                        TARGET_HIGHLIGHT_COLORS[fix.applied ? "resolved" : fix.severity] ??
+                        TARGET_HIGHLIGHT_COLORS[isAppliedClean ? "resolved" : fix.severity] ??
                         TARGET_HIGHLIGHT_COLORS.medium;
+                      const markerColor = isAppliedClean ? "#10b981" : palette.stroke;
 
                       if (fix.hasReliableTarget && fix.targetBoxPercent) {
                         const box = fix.targetBoxPercent;
+                        const anchorX = box.leftPercent + box.widthPercent * 0.5;
+                        const anchorY = box.topPercent + box.heightPercent * 0.5;
                         return (
-                          <div
-                            key={fix.id}
-                            ref={(el) => {
-                              canvasTargetRefs.current[fix.id] = el;
-                            }}
-                            data-testid={`issue-target-${fix.number}`}
-                            data-active={String(isActive)}
-                            data-hovered={String(isHovered)}
-                            onClick={() => handleSelectIssueFromPin(fix.id)}
-                            onMouseEnter={() => handleHoverIssueStart(fix.id)}
-                            onMouseLeave={() => handleHoverIssueEnd(fix.id)}
-                            title={`#${fix.number}: ${fix.title}`}
-                            style={{
-                              position: "absolute",
-                              left: `${box.leftPercent}%`,
-                              top: `${box.topPercent}%`,
-                              width: `${box.widthPercent}%`,
-                              height: `${box.heightPercent}%`,
-                              borderRadius: "8px",
-                              border: `${isActive || isHovered ? 2 : 1.5}px solid ${palette.stroke}`,
-                              background: isActive || isHovered ? palette.activeTint : palette.tint,
-                              boxShadow: isActive || isHovered ? palette.glow : "none",
-                              opacity: isQuiet ? 0.68 : 1,
-                              zIndex: isActive ? 30 : isHovered ? 27 : 22,
-                              cursor: "pointer",
-                              transition: "all 0.16s ease",
-                            }}
-                          >
-                            <button
-                              type="button"
-                              data-testid={`issue-pin-${fix.number}`}
+                          <React.Fragment key={fix.id}>
+                            <div
+                              data-testid={`issue-target-${fix.number}`}
                               data-active={String(isActive)}
-                              aria-label={`Issue #${fix.number}: ${fix.title}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSelectIssueFromPin(fix.id);
-                              }}
+                              data-hovered={String(isHovered)}
+                              onClick={() => handleSelectIssueFromPin(fix.id)}
                               onMouseEnter={() => handleHoverIssueStart(fix.id)}
                               onMouseLeave={() => handleHoverIssueEnd(fix.id)}
+                              title={`#${fix.number}: ${fix.title}`}
                               style={{
                                 position: "absolute",
-                                bottom: "-14px",
-                                right: "-6px",
-                                zIndex: isActive ? 34 : 28,
+                                left: `${box.leftPercent}%`,
+                                top: `${box.topPercent}%`,
+                                width: `${box.widthPercent}%`,
+                                height: `${box.heightPercent}%`,
+                                borderRadius: "6px",
+                                border: `${isActive || isHovered ? 2 : 1}px solid ${markerColor}`,
+                                background: isActive || isHovered ? palette.activeTint : "transparent",
+                                boxShadow: isActive || isHovered ? palette.glow : "none",
+                                opacity: isQuiet ? 0.6 : 1,
+                                zIndex: isActive ? 30 : isHovered ? 27 : 22,
                                 cursor: "pointer",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                gap: "4px",
-                                minWidth: "28px",
-                                height: "24px",
-                                padding: "0 8px",
-                                borderRadius: "999px",
-                                border: isActive ? "2px solid #ffffff" : "1.5px solid #ffffff",
-                                background: isActive ? "#111622" : palette.stroke,
-                                color: "#ffffff",
-                                fontSize: "11px",
-                                fontWeight: 700,
-                                boxShadow: isActive
-                                  ? "0 6px 16px rgba(17, 22, 34, 0.28)"
-                                  : "0 3px 10px rgba(17, 22, 34, 0.16)",
-                                transform: isActive ? "scale(1.08)" : isHovered ? "scale(1.04)" : "scale(1)",
-                                transition: "all 0.16s ease",
+                                transition: "border-color 0.16s ease, background-color 0.16s ease, opacity 0.16s ease",
                               }}
-                            >
-                              {fix.applied ? `✓ #${fix.number}` : `#${fix.number}`}
-                            </button>
-                          </div>
+                            />
+                            <DiagnosticAnnotationPin
+                              anchorXPercent={anchorX}
+                              anchorYPercent={anchorY}
+                              label={isAppliedClean ? "✓" : String(fix.number)}
+                              ariaLabel={`Issue #${fix.number}: ${fix.title}`}
+                              title={`#${fix.number}: ${fix.title}`}
+                              color={markerColor}
+                              isActive={isActive}
+                              isHovered={isHovered}
+                              isQuiet={isQuiet}
+                              testId={`issue-pin-${fix.number}`}
+                              buttonRef={(el) => {
+                                canvasTargetRefs.current[fix.id] = el;
+                              }}
+                              onClick={() => handleSelectIssueFromPin(fix.id)}
+                              onMouseEnter={() => handleHoverIssueStart(fix.id)}
+                              onMouseLeave={() => handleHoverIssueEnd(fix.id)}
+                            />
+                          </React.Fragment>
                         );
                       }
 
                       return (
-                        <button
+                        <DiagnosticAnnotationPin
                           key={fix.id}
-                          ref={(el) => {
+                          anchorXPercent={fix.pinPosition.xPercent}
+                          anchorYPercent={fix.pinPosition.yPercent}
+                          label={isAppliedClean ? "✓" : String(fix.number)}
+                          ariaLabel={`Issue #${fix.number}: ${fix.title}`}
+                          title={`#${fix.number}: ${fix.title}`}
+                          color={markerColor}
+                          isActive={isActive}
+                          isHovered={isHovered}
+                          isQuiet={isQuiet}
+                          testId={`issue-pin-${fix.number}`}
+                          buttonRef={(el) => {
                             canvasTargetRefs.current[fix.id] = el;
                           }}
-                          type="button"
-                          data-testid={`issue-pin-${fix.number}`}
-                          data-active={String(isActive)}
-                          data-hovered={String(isHovered)}
                           onClick={() => handleSelectIssueFromPin(fix.id)}
                           onMouseEnter={() => handleHoverIssueStart(fix.id)}
                           onMouseLeave={() => handleHoverIssueEnd(fix.id)}
-                          aria-label={`Issue #${fix.number}: ${fix.title}`}
-                          title={`#${fix.number}: ${fix.title}`}
-                          style={{
-                            position: "absolute",
-                            left: `${fix.pinPosition.xPercent}%`,
-                            top: `${fix.pinPosition.yPercent}%`,
-                            transform: isActive
-                              ? "translate(-50%, -50%) scale(1.08)"
-                              : isHovered
-                              ? "translate(-50%, -50%) scale(1.04)"
-                              : "translate(-50%, -50%)",
-                            zIndex: isActive ? 32 : isHovered ? 28 : 24,
-                            opacity: isQuiet ? 0.68 : 1,
-                            cursor: "pointer",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            minWidth: "28px",
-                            height: "24px",
-                            padding: "0 8px",
-                            borderRadius: "999px",
-                            border: "2px solid #ffffff",
-                            background: isActive ? "#111622" : palette.stroke,
-                            color: "#ffffff",
-                            fontSize: "11px",
-                            fontWeight: 700,
-                            boxShadow: isActive
-                              ? `0 6px 18px rgba(17, 22, 34, 0.28), ${palette.glow}`
-                              : "0 3px 10px rgba(17, 22, 34, 0.16)",
-                            transition: "all 0.16s ease",
-                          }}
-                        >
-                          {fix.applied ? `✓ #${fix.number}` : `#${fix.number}`}
-                        </button>
+                        />
                       );
                     })}
               </div>
