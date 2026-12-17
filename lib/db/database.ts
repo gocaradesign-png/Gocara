@@ -4,6 +4,7 @@ import { JsonFileStorageAdapter } from "./adapters/json-file-adapter.ts";
 import { MemoryStorageAdapter } from "./adapters/memory-adapter.ts";
 import type {
   AuditRepository,
+  CertificateRepository,
   DesignInputRepository,
   ProjectRepository,
   StorageAdapter,
@@ -11,6 +12,7 @@ import type {
   VersionRepository,
 } from "./interfaces.ts";
 import { StorageAuditRepository } from "./repositories/audit-repository.ts";
+import { StorageCertificateRepository } from "./repositories/certificate-repository.ts";
 import { StorageDesignInputRepository } from "./repositories/design-input-repository.ts";
 import { StorageProjectRepository } from "./repositories/project-repository.ts";
 import { StorageUserRepository } from "./repositories/user-repository.ts";
@@ -26,6 +28,7 @@ export class GocaraDatabase {
   readonly audits: AuditRepository;
   readonly versions: VersionRepository;
   readonly designInputs: DesignInputRepository;
+  readonly certificates: CertificateRepository;
 
   private isInitialized = false;
 
@@ -36,6 +39,7 @@ export class GocaraDatabase {
     this.audits = new StorageAuditRepository(adapter);
     this.versions = new StorageVersionRepository(adapter);
     this.designInputs = new StorageDesignInputRepository(adapter);
+    this.certificates = new StorageCertificateRepository(adapter);
   }
 
   async init(): Promise<void> {

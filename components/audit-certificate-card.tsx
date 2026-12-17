@@ -12,7 +12,9 @@ import {
 } from "@/lib/domain/audit";
 import type { ImprovementHistoryEntry } from "@/lib/domain/improvement";
 import { generateAuditCertificateData, type AuditCertificateData } from "@/lib/export/audit-certificate";
+import type { IssuedCertificateResponse } from "@/lib/certificates/types";
 import { GocaraLogo } from "./brand/gocara-logo";
+import { CertificateQr } from "./ui/certificate-qr";
 
 const subscribeNoop = () => () => {};
 const getClientSnapshot = () => true;
@@ -39,6 +41,9 @@ interface Props {
   currentDualAxis?: DualAxisScoreSummary;
   auditIssues?: AuditIssue[];
   improvementHistory?: ImprovementHistoryEntry[];
+  serverCertificate?: IssuedCertificateResponse | null;
+  isIssuingCertificate?: boolean;
+  certificateIssueError?: string | null;
 }
 
 export function AuditCertificateCard({
@@ -56,6 +61,9 @@ export function AuditCertificateCard({
   currentDualAxis,
   auditIssues,
   improvementHistory,
+  serverCertificate,
+  isIssuingCertificate = false,
+  certificateIssueError = null,
 }: Props) {
   const isClient = useSyncExternalStore(subscribeNoop, getClientSnapshot, getServerSnapshot);
 
@@ -72,9 +80,19 @@ export function AuditCertificateCard({
     });
   }, [projectId, projectName, baselineScore, currentScore, baselineDualAxis, currentDualAxis, auditIssues, improvementHistory]);
 
-  const effectiveValidated = isValidated ?? true;
-  const displayTarget = (auditedUrl && auditedUrl.trim()) || certificate.projectName;
-  const effectiveDateIso = auditDate || certificate.issuedAt;
+  const issuedCert = serverCertificate?.certificate;
+  const effectiveValidated = Boolean(isValidated ?? true) && Boolean(issuedCert?.isValidated);
+  const displayCertificateId = issuedCert?.certificateId ?? "UNISSUED-DRAFT";
+  const displayVerificationUrl = serverCertificate?.verificationUrl ?? null;
+  const displayVerificationPath = serverCertificate?.verificationPath ?? null;
+  const displayTarget =
+    issuedCert?.auditedUrl || (auditedUrl && auditedUrl.trim()) || certificate.projectName;
+  const effectiveBaselineScore = issuedCert?.baselineScore ?? certificate.baselineScore;
+  const effectiveCurrentScore = issuedCert?.currentScore ?? certificate.currentScore;
+  const effectiveScoreDelta =
+    issuedCert ? issuedCert.scoreDelta : effectiveCurrentScore - effectiveBaselineScore;
+  const effectiveRatingTier = issuedCert?.ratingTier ?? certificate.ratingTier;
+  const effectiveDateIso = issuedCert?.validatedAt || auditDate || certificate.issuedAt;
   const formattedDate = useMemo(() => {
     const parsed = new Date(effectiveDateIso);
     if (Number.isNaN(parsed.getTime())) return effectiveDateIso;
@@ -115,7 +133,7 @@ export function AuditCertificateCard({
   }, [totalIssuesCount, resolvedCount, printResolvedIssues.length]);
 
   const scoreLiftLabel =
-    certificate.scoreDelta >= 0 ? `+${certificate.scoreDelta} pts` : `${certificate.scoreDelta} pts`;
+    effectiveScoreDelta >= 0 ? `+${effectiveScoreDelta} pts` : `${effectiveScoreDelta} pts`;
 
   function handlePrint() {
     window.print();
@@ -124,9 +142,9 @@ export function AuditCertificateCard({
   return (
     <div className="audit-certificate-container" style={{ marginTop: "32px" }}>
       <div className="section-copy" style={{ marginBottom: "16px" }}>
-        <p className="eyebrow">SHAREABLE CLIENT REPORT</p>
+        <p className="eyebrow">Shareable client report</p>
         <h2>Executive UX Audit Certificate</h2>
-        <p>A client-ready executive summary documenting verified UX score improvements, resolved design frictions, and verification authenticity.</p>
+        <p>Client-ready proof summary documenting verified score gains, resolved frictions, and snapshot authenticity.</p>
       </div>
 
       <div
@@ -134,85 +152,72 @@ export function AuditCertificateCard({
         style={{
           background: "#ffffff",
           border: "1px solid #e6e3da",
-          borderRadius: "18px",
+          borderRadius: "16px",
           padding: "32px",
-          boxShadow: "0 16px 40px -12px rgba(17, 22, 34, 0.08)",
+          boxShadow: "0 2px 8px rgba(17, 22, 34, 0.04)",
           position: "relative",
           overflow: "hidden",
           color: "#111622",
+          fontVariantNumeric: "tabular-nums",
         }}
       >
-        {/* Official Gocara Geometric Prism Watermark */}
-        <div
-          style={{
-            position: "absolute",
-            top: "-20px",
-            right: "-20px",
-            width: "140px",
-            height: "140px",
-            opacity: 0.06,
-            pointerEvents: "none",
-            transform: "rotate(15deg)",
-          }}
-          aria-hidden="true"
-        >
-          <GocaraLogo variant="icon-only" size={140} inverted idSuffix="cert-watermark" />
-        </div>
-
         {/* Certificate Header */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", borderBottom: "1px solid #e6e3da", paddingBottom: "20px", marginBottom: "24px", position: "relative", zIndex: 1 }}>
           <div>
             <div style={{ marginBottom: "6px" }}>
               <GocaraLogo variant="compact" size={28} casing="TitleCase" idSuffix="cert-header" />
             </div>
-            <p style={{ margin: 0, fontSize: "13px", color: "#657082", textTransform: "uppercase", letterSpacing: "0.06em", fontWeight: 600 }}>
-              Official UX Performance &amp; Compliance Audit
+            <p style={{ margin: 0, fontSize: "13px", color: "#657082", fontWeight: 500 }}>
+              UX Performance &amp; Accessibility Proof
             </p>
           </div>
 
           <div style={{ textAlign: "right" }}>
-            <span style={{ fontFamily: "var(--gc-font-mono)", fontSize: "13px", color: "#111622", background: "#f7f5ed", border: "1px solid #e6e3da", padding: "4px 10px", borderRadius: "6px" }}>
-              {certificate.certificateId}
+            <span
+              data-testid="certificate-id-badge"
+              style={{ fontFamily: "var(--gc-font-mono)", fontSize: "12px", color: "#111622", background: "#f7f5ed", border: "1px solid #e6e3da", padding: "4px 10px", borderRadius: "6px" }}
+            >
+              {displayCertificateId}
             </span>
-            <div style={{ fontSize: "13px", color: "#657082", marginTop: "6px" }}>
-              Issued {new Date(certificate.issuedAt).toLocaleDateString()}
+            <div style={{ fontSize: "12px", color: "#657082", marginTop: "6px" }}>
+              {effectiveValidated ? `Validated ${formattedDate}` : "Validation pending"}
             </div>
           </div>
         </div>
 
         {/* Score Comparison Section */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "16px", marginBottom: "28px" }}>
-          <div style={{ background: "#fcfbf7", border: "1px solid #e6e3da", borderRadius: "12px", padding: "18px", textAlign: "center" }}>
-            <div style={{ fontSize: "12px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: "#657082", marginBottom: "6px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "16px", marginBottom: "24px" }}>
+          <div style={{ background: "#fcfbf7", border: "1px solid #e6e3da", borderRadius: "12px", padding: "16px", textAlign: "center" }}>
+            <div style={{ fontSize: "12px", fontWeight: 500, color: "#657082", marginBottom: "6px" }}>
               Baseline UX Score
             </div>
-            <div style={{ fontSize: "34px", fontWeight: 700, color: "#111622" }}>
-              {certificate.baselineScore}<span style={{ fontSize: "16px", fontWeight: 500, color: "#657082" }}>/100</span>
+            <div style={{ fontSize: "32px", fontWeight: 500, color: "#111622", lineHeight: 1.1 }}>
+              {effectiveBaselineScore}<span style={{ fontSize: "16px", fontWeight: 400, color: "#657082" }}>/100</span>
             </div>
-            <div style={{ fontSize: "13px", color: "#657082", marginTop: "6px" }}>Initial Design Intake</div>
+            <div style={{ fontSize: "12px", color: "#657082", marginTop: "6px" }}>Initial design intake</div>
           </div>
 
-          <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: "12px", padding: "18px", textAlign: "center" }}>
-            <div style={{ fontSize: "12px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: "#166534", marginBottom: "6px" }}>
+          <div style={{ background: effectiveValidated ? "#edf5ef" : "#f7f5ed", border: effectiveValidated ? "1px solid #c5decb" : "1px solid #e6e3da", borderRadius: "12px", padding: "16px", textAlign: "center" }}>
+            <div style={{ fontSize: "12px", fontWeight: 500, color: effectiveValidated ? "#166534" : "#657082", marginBottom: "6px" }}>
               Post-Improvement Score
             </div>
-            <div style={{ fontSize: "34px", fontWeight: 700, color: "#15803d" }}>
-              {certificate.currentScore}<span style={{ fontSize: "16px", fontWeight: 500, color: "#166534" }}>/100</span>
+            <div style={{ fontSize: "32px", fontWeight: 500, color: effectiveValidated ? "#166534" : "#111622", lineHeight: 1.1 }}>
+              {effectiveCurrentScore}<span style={{ fontSize: "16px", fontWeight: 400, color: effectiveValidated ? "#166534" : "#657082" }}>/100</span>
             </div>
-            <div style={{ fontSize: "13px", fontWeight: 600, color: "#166534", marginTop: "6px" }}>
-              Tier: {certificate.ratingTier}
+            <div style={{ fontSize: "12px", fontWeight: 500, color: effectiveValidated ? "#166534" : "#657082", marginTop: "6px" }}>
+              Tier: {effectiveRatingTier}
             </div>
           </div>
 
-          <div style={{ background: "#f7f5ed", border: "1px solid #e6e3da", borderRadius: "12px", padding: "18px", textAlign: "center" }}>
-            <div style={{ fontSize: "12px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: "#657082", marginBottom: "6px" }}>
+          <div style={{ background: "#f7f5ed", border: "1px solid #e6e3da", borderRadius: "12px", padding: "16px", textAlign: "center" }}>
+            <div style={{ fontSize: "12px", fontWeight: 500, color: "#657082", marginBottom: "6px" }}>
               Net Score Gain
             </div>
-            <div style={{ fontSize: "34px", fontWeight: 700, color: "#111622" }}>
-              +{certificate.scoreDelta}<span style={{ fontSize: "16px", fontWeight: 500, color: "#657082" }}> pts</span>
+            <div style={{ fontSize: "32px", fontWeight: 500, color: "#111622", lineHeight: 1.1 }}>
+              {effectiveScoreDelta >= 0 ? `+${effectiveScoreDelta}` : effectiveScoreDelta}<span style={{ fontSize: "16px", fontWeight: 400, color: "#657082" }}> pts</span>
             </div>
-            <div style={{ fontSize: "13px", color: "#3c4453", marginTop: "6px" }}>
-              +{certificate.improvementPercentage}% Overall Lift
+            <div style={{ fontSize: "12px", color: "#3c4453", marginTop: "6px" }}>
+              {effectiveBaselineScore > 0 ? `+${Math.round((effectiveScoreDelta / effectiveBaselineScore) * 100)}% overall lift` : "Verified delta"}
             </div>
           </div>
         </div>
@@ -258,11 +263,11 @@ export function AuditCertificateCard({
         )}
 
         {/* Top 3 Resolved Issues */}
-        <div style={{ marginBottom: "28px" }}>
-          <h4 style={{ fontSize: "14px", textTransform: "uppercase", letterSpacing: "0.05em", color: "#111622", marginBottom: "12px", fontWeight: 700 }}>
-            Top Resolved Design &amp; Usability Frictions
+        <div style={{ marginBottom: "24px" }}>
+          <h4 style={{ fontSize: "14px", color: "#111622", marginBottom: "12px", fontWeight: 500 }}>
+            Top resolved design and usability frictions
           </h4>
-          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             {certificate.topResolvedIssues.map((issue, idx) => (
               <div
                 key={issue.id}
@@ -270,19 +275,19 @@ export function AuditCertificateCard({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  padding: "14px 16px",
+                  padding: "12px 16px",
                   background: "#fcfbf7",
                   border: "1px solid #e6e3da",
-                  borderRadius: "10px",
+                  borderRadius: "8px",
                   fontSize: "14px",
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                  <span style={{ background: "#111622", color: "#ffffff", width: "24px", height: "24px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "13px", fontWeight: 700 }}>
+                  <span style={{ background: "#111622", color: "#ffffff", width: "24px", height: "24px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "12px", fontWeight: 600 }}>
                     {idx + 1}
                   </span>
                   <div>
-                    <strong style={{ color: "#111622" }}>{issue.title}</strong>
+                    <strong style={{ color: "#111622", fontWeight: 500 }}>{issue.title}</strong>
                     <div style={{ fontSize: "13px", color: "#3c4453", marginTop: "2px" }}>
                       {issue.impactDescription}
                     </div>
@@ -290,15 +295,14 @@ export function AuditCertificateCard({
                 </div>
                 <span
                   style={{
-                    background: "#f0fdf4",
+                    background: "#edf5ef",
                     color: "#166534",
-                    border: "1px solid #bbf7d0",
-                    padding: "4px 10px",
+                    border: "1px solid #c5decb",
+                    padding: "4px 8px",
                     borderRadius: "6px",
                     fontSize: "12px",
-                    fontWeight: 700,
-                    textTransform: "uppercase",
-                    letterSpacing: "0.04em",
+                    fontWeight: 500,
+                    textTransform: "capitalize",
                   }}
                 >
                   {issue.category}
@@ -320,17 +324,25 @@ export function AuditCertificateCard({
             gap: "12px",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-              title="Gocara Verified"
-            >
-              <GocaraLogo variant="icon-only" size={44} inverted idSuffix="cert-footer" />
-            </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
+            {effectiveValidated && displayVerificationUrl ? (
+              <CertificateQr
+                url={displayVerificationUrl}
+                sizePx={72}
+                label={`Verify certificate ${displayCertificateId}`}
+              />
+            ) : (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+                title="Gocara Certificate"
+              >
+                <GocaraLogo variant="icon-only" size={44} inverted idSuffix="cert-footer" />
+              </div>
+            )}
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}>
                 <span
@@ -339,21 +351,51 @@ export function AuditCertificateCard({
                     fontWeight: 700,
                     textTransform: "uppercase",
                     letterSpacing: "0.04em",
-                    background: "#ccf381",
-                    color: "#111622",
+                    background: effectiveValidated ? "#ccf381" : "#fff7ed",
+                    border: effectiveValidated ? "1px solid #b9ec61" : "1px solid #fed7aa",
+                    color: effectiveValidated ? "#111622" : "#9a3412",
                     padding: "2px 8px",
                     borderRadius: "4px",
                   }}
                 >
-                  Gocara Verified
+                  {effectiveValidated
+                    ? "Gocara Verified"
+                    : isIssuingCertificate
+                    ? "Issuing Certificate..."
+                    : "Unvalidated Draft"}
                 </span>
                 <strong style={{ fontSize: "14px", color: "#111622" }}>
-                  {certificate.verificationStamp.statement}
+                  {effectiveValidated
+                    ? "Server-signed via HMAC-SHA256"
+                    : certificateIssueError
+                    ? certificateIssueError
+                    : isIssuingCertificate
+                    ? "Signing validated snapshot on server..."
+                    : "Validate snapshot to generate verifiable proof & QR"}
                 </strong>
               </div>
-              <span style={{ fontSize: "13px", color: "#657082" }}>
-                {certificate.verificationStamp.engineName} · Signature: <code>{certificate.verificationStamp.shaSignature}</code>
-              </span>
+              <div style={{ fontSize: "12.5px", color: "#657082", display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+                {issuedCert ? (
+                  <>
+                    <span>
+                      Snapshot Digest: <code>{issuedCert.originalDesignHash.slice(0, 14)}...</code>
+                    </span>
+                    {displayVerificationPath && (
+                      <a
+                        href={displayVerificationPath}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="verify-certificate-link"
+                        style={{ color: "#166534", fontWeight: 600, textDecoration: "underline" }}
+                      >
+                        Public Verifier ↗
+                      </a>
+                    )}
+                  </>
+                ) : (
+                  <span>Public verification QR requires a completed validation run.</span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -465,7 +507,7 @@ export function AuditCertificateCard({
                       marginTop: "2px",
                     }}
                   >
-                    {certificate.certificateId}
+                    {displayCertificateId}
                   </div>
                 </div>
               </div>
@@ -493,7 +535,7 @@ export function AuditCertificateCard({
                       letterSpacing: "-0.02em",
                     }}
                   >
-                    {certificate.baselineScore}
+                    {effectiveBaselineScore}
                   </div>
                   <div
                     style={{
@@ -527,7 +569,7 @@ export function AuditCertificateCard({
                       letterSpacing: "-0.02em",
                     }}
                   >
-                    {certificate.currentScore}
+                    {effectiveCurrentScore}
                   </div>
                   <div
                     style={{
@@ -546,8 +588,8 @@ export function AuditCertificateCard({
 
                 <div
                   style={{
-                    background: certificate.scoreDelta > 0 ? "#edf5ef" : "#f7f5ed",
-                    border: certificate.scoreDelta > 0 ? "1px solid #c5decb" : "1px solid #e6e3da",
+                    background: effectiveScoreDelta > 0 ? "#edf5ef" : "#f7f5ed",
+                    border: effectiveScoreDelta > 0 ? "1px solid #c5decb" : "1px solid #e6e3da",
                     borderRadius: "8px",
                     padding: "8px 14px",
                     textAlign: "right",
@@ -557,14 +599,14 @@ export function AuditCertificateCard({
                     style={{
                       fontSize: "20px",
                       fontWeight: 700,
-                      color: certificate.scoreDelta > 0 ? "#166534" : "#111622",
+                      color: effectiveScoreDelta > 0 ? "#166534" : "#111622",
                       lineHeight: 1.1,
                     }}
                   >
                     {scoreLiftLabel}
                   </div>
                   <div style={{ fontSize: "10.5px", color: "#3c4453", marginTop: "3px" }}>
-                    {certificate.ratingTier}
+                    {effectiveRatingTier}
                   </div>
                 </div>
               </div>
@@ -780,22 +822,22 @@ export function AuditCertificateCard({
                 )}
               </div>
 
-              {/* VERIFICATION SECTION */}
+              {/* VERIFICATION SECTION WITH QR */}
               <div
                 style={{
                   background: "#f7f5ed",
                   border: "1px solid #e6e3da",
                   borderRadius: "8px",
-                  padding: "4.5mm 5.5mm",
+                  padding: "4mm 5mm",
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
                   gap: "12px",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                  <GocaraLogo variant="icon-only" size={30} inverted idSuffix="print-cert-stamp" />
-                  <div>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: 1 }}>
+                  <GocaraLogo variant="icon-only" size={28} inverted idSuffix="print-cert-stamp" />
+                  <div style={{ minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "nowrap" }}>
                       <span
                         style={{
@@ -814,36 +856,54 @@ export function AuditCertificateCard({
                       >
                         {effectiveValidated ? "GOCARA VERIFIED" : "DRAFT SNAPSHOT"}
                       </span>
-                      <strong style={{ fontSize: "11.5px", color: "#111622", whiteSpace: "nowrap" }}>
+                      <strong style={{ fontSize: "11px", color: "#111622", whiteSpace: "nowrap" }}>
                         {effectiveValidated
-                          ? certificate.verificationStamp.statement
+                          ? "HMAC-SHA256 Server-Signed Audit Proof"
                           : "Validation pending before final verification"}
                       </strong>
                     </div>
                     <div
                       style={{
                         fontFamily: "var(--font-mono, monospace)",
-                        fontSize: "10.5px",
+                        fontSize: "9.5px",
                         color: "#3c4453",
                         marginTop: "3px",
                       }}
                     >
-                      Signature: {certificate.verificationStamp.shaSignature}
+                      ID: {displayCertificateId} · {formattedDate}
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: "var(--font-mono, monospace)",
+                        fontSize: "9px",
+                        color: "#657082",
+                        marginTop: "2px",
+                      }}
+                    >
+                      Verify: gocara-pi.vercel.app/verify/{displayCertificateId}
                     </div>
                   </div>
                 </div>
-                <div
-                  style={{
-                    textAlign: "right",
-                    fontFamily: "var(--font-mono, monospace)",
-                    fontSize: "10px",
-                    color: "#657082",
-                    flexShrink: 0,
-                  }}
-                >
-                  <div>ID: {certificate.certificateId}</div>
-                  <div>{formattedDate}</div>
-                </div>
+                {effectiveValidated && displayVerificationUrl ? (
+                  <CertificateQr
+                    url={displayVerificationUrl}
+                    sizePx={58}
+                    label={`QR verification link for ${displayCertificateId}`}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      textAlign: "right",
+                      fontFamily: "var(--font-mono, monospace)",
+                      fontSize: "9.5px",
+                      color: "#657082",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <div>UNISSUED</div>
+                    <div>{formattedDate}</div>
+                  </div>
+                )}
               </div>
 
               {/* FOOTER */}
@@ -858,9 +918,9 @@ export function AuditCertificateCard({
                   color: "#657082",
                 }}
               >
-                <span>Verified by Gocara · {certificate.verificationStamp.engineName}</span>
+                <span>Verified by Gocara · HMAC-SHA256 Cryptographic Proof</span>
                 <span style={{ fontFamily: "var(--font-mono, monospace)" }}>
-                  Ref: {certificate.certificateId}
+                  Ref: {displayCertificateId}
                 </span>
               </div>
             </div>

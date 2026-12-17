@@ -1,6 +1,7 @@
 import type {
   AuditIssueRecord,
   AuditRecord,
+  CertificateRecord,
   DesignInputRecord,
   EditorDocumentRecord,
   ProjectRecord,
@@ -59,4 +60,16 @@ export interface DesignInputRepository {
   create(input: DesignInputRecord): Promise<DesignInputRecord>;
   update(id: string, updates: Partial<DesignInputRecord>): Promise<DesignInputRecord | null>;
   delete(id: string): Promise<boolean>;
+}
+
+export interface CertificateRepository {
+  findById(certificateId: string): Promise<CertificateRecord | null>;
+  findByProjectId(projectId: string): Promise<CertificateRecord[]>;
+  findBySnapshot(
+    projectId: string,
+    approvedSnapshotId: string,
+    approvedRevision: number,
+    originalDesignHash: string,
+  ): Promise<CertificateRecord | null>;
+  create(certificate: CertificateRecord): Promise<CertificateRecord>;
 }

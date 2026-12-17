@@ -2,6 +2,7 @@ import type {
   AuditCategory,
   AuditEvidence,
   AuditStatus,
+  DualAxisScoreSummary,
   EditableElement,
   IssueSeverity,
   ProjectType,
@@ -149,6 +150,38 @@ export interface BetaUsageEventRecord {
   createdAt: string;
 }
 
+export interface CertificateResolvedIssueRecord {
+  id: string;
+  title: string;
+  category?: string;
+}
+
+export interface CertificateRecord {
+  certificateId: string;
+  projectId: string;
+  projectName: string;
+  auditedUrl: string;
+  issuedAt: string;
+  validatedAt: string;
+  isValidated: boolean;
+  baselineScore: number;
+  currentScore: number;
+  uiScore?: number;
+  uxScore?: number;
+  baselineDualAxis?: DualAxisScoreSummary;
+  currentDualAxis?: DualAxisScoreSummary;
+  resolvedCount: number;
+  totalIssuesCount: number;
+  resolvedIssues: CertificateResolvedIssueRecord[];
+  originalDesignHash: string;
+  approvedSnapshotId: string;
+  approvedRevision: number;
+  signature: string;
+  version: number;
+  issuerUserId?: string;
+  isDemo?: boolean;
+}
+
 export interface DatabaseSchema {
   schemaVersion: number;
   users: UserRecord[];
@@ -158,6 +191,7 @@ export interface DatabaseSchema {
   issues: AuditIssueRecord[];
   versions: VersionRecord[];
   editorDocuments: EditorDocumentRecord[];
+  certificates?: CertificateRecord[];
   betaFeedbacks?: BetaFeedbackRecord[];
   betaEvents?: BetaUsageEventRecord[];
 }
@@ -171,6 +205,7 @@ export const INITIAL_DATABASE_SCHEMA: DatabaseSchema = {
   issues: [],
   versions: [],
   editorDocuments: [],
+  certificates: [],
   betaFeedbacks: [],
   betaEvents: [],
 };

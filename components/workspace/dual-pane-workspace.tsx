@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { GocaraLogo } from "@/components/brand/gocara-logo";
 import { AuditCertificateCard } from "@/components/audit-certificate-card";
+import type { IssuedCertificateResponse } from "@/lib/certificates/types";
 import { FigmaBridgeModal, type FigmaBridgeSyncData } from "@/components/figma-bridge-modal";
 import { UxAuditExportPanel } from "@/components/workspace/ux-audit-export-panel";
 import { BetaFeedbackModal } from "@/components/beta/beta-feedback-modal";
@@ -514,6 +515,11 @@ export function DualPaneWorkspace({
   );
   const [approvedDesign, setApprovedDesign] = useState<DesignArtifactSnapshot | null>(null);
   const [validationReport, setValidationReport] = useState<DesignValidationReport | null>(null);
+  const [serverCertificateState, setServerCertificateState] = useState<{
+    snapshotKey: string;
+    issued: IssuedCertificateResponse;
+  } | null>(null);
+  const [certificateIssueError, setCertificateIssueError] = useState<string | null>(null);
   const [fixes, setFixes] = useState<DualPaneFixItem[]>(initialFixes);
   const [activeIssueId, setActiveIssueId] = useState<string | null>(initialFixes[0]?.id ?? null);
   const [hoveredIssueId, setHoveredIssueId] = useState<string | null>(null);
@@ -941,6 +947,7 @@ export function DualPaneWorkspace({
   function handleRunValidation() {
     const targetApproved = approvedDesign;
     if (!targetApproved || !isLiveRedesignSupported) return;
+    setCertificateIssueError(null);
     const { report, verifiedFixes } = validateApprovedDesign(
       targetApproved,
       baselineScore,
@@ -953,6 +960,94 @@ export function DualPaneWorkspace({
     trackBetaEvent("validation_completed", { projectId, isDemo: isDemoMode });
     maybeTriggerSessionFeedbackPrompt();
   }
+
+  const validatedSnapshotKey =
+    validationReport && approvedDesign && isLiveRedesignSupported
+      ? `${projectId}:${approvedDesign.id}:${approvedDesign.revision}:${validationReport.validatedAt}`
+      : null;
+
+  const activeServerCertificate =
+    validatedSnapshotKey && serverCertificateState?.snapshotKey === validatedSnapshotKey
+      ? serverCertificateState.issued
+      : null;
+
+  const isIssuingCertificate = Boolean(
+    validatedSnapshotKey && !activeServerCertificate && !certificateIssueError,
+  );
+
+  useEffect(() => {
+    if (!validatedSnapshotKey || !validationReport || !approvedDesign || !isLiveRedesignSupported) {
+      return;
+    }
+    if (serverCertificateState?.snapshotKey === validatedSnapshotKey) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    void fetch("/api/certificates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        projectId,
+        projectName,
+        auditedUrl:
+          activePageRecord?.url ?? initialDocument.reconstruction?.pageUrl ?? sourceLabel ?? projectName,
+        baselineScore,
+        baselineDualAxis,
+        originalDocument: originalDesign.document,
+        approvedDesign,
+        validationReport,
+        fixes,
+        isDemo: isDemoMode,
+      }),
+    })
+      .then(async (res) => {
+        const data = (await res.json().catch(() => null)) as
+          | (IssuedCertificateResponse & { error?: string })
+          | null;
+        if (!active) return;
+        if (!res.ok || !data?.certificate) {
+          setCertificateIssueError(
+            data?.error || "Could not issue server-signed certificate.",
+          );
+          return;
+        }
+        setCertificateIssueError(null);
+        setServerCertificateState({
+          snapshotKey: validatedSnapshotKey,
+          issued: data,
+        });
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setCertificateIssueError("Could not reach certificate issuance service.");
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    validatedSnapshotKey,
+    validationReport,
+    approvedDesign,
+    isLiveRedesignSupported,
+    serverCertificateState?.snapshotKey,
+    projectId,
+    projectName,
+    activePageRecord?.url,
+    initialDocument.reconstruction?.pageUrl,
+    sourceLabel,
+    baselineScore,
+    baselineDualAxis,
+    originalDesign.document,
+    fixes,
+    isDemoMode,
+  ]);
 
   async function handleInitiateFigmaSync() {
     setIsFigmaLoading(true);
@@ -4273,6 +4368,9 @@ export function DualPaneWorkspace({
               baselineDualAxis={computedBaselineDualAxis}
               currentDualAxis={currentDualAxis}
               auditIssues={auditIssues}
+              serverCertificate={activeServerCertificate}
+              isIssuingCertificate={isIssuingCertificate}
+              certificateIssueError={certificateIssueError}
             />
           </div>
         </div>
