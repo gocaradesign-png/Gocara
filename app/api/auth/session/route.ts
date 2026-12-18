@@ -44,8 +44,11 @@ export async function GET(request: Request): Promise<NextResponse> {
       return response;
     }
 
+    const { googleSub: _omittedGoogleSub, ...publicSession } = session;
+    void _omittedGoogleSub;
+
     return NextResponse.json(
-      { user: session.user, session },
+      { user: session.user, session: publicSession },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   } catch {

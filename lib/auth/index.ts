@@ -26,3 +26,16 @@ export {
   exchangeGoogleCodeForTokens,
   verifyGoogleIdentity,
 } from "./google-oauth.ts";
+export {
+  DEFAULT_RESERVED_ADMIN_EMAIL,
+  AdminUnauthorizedError,
+  AdminForbiddenError,
+  getConfiguredAdminGoogleSub,
+  getReservedAdminEmails,
+  isReservedAdminEmail,
+  isAdminSession,
+  assertAdminSession,
+  isAdminPagePath,
+  isAdminApiPath,
+  evaluateAdminRouteAccess,
+} from "./admin.ts";

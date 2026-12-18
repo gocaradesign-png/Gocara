@@ -252,6 +252,9 @@ export async function createSessionToken(
       sessionId: session.sessionId,
       iat: session.issuedAt,
       exp: session.expiresAt,
+      ...(session.authMethod ? { authMethod: session.authMethod } : {}),
+      ...(session.provider ? { provider: session.provider } : {}),
+      ...(session.googleSub ? { googleSub: session.googleSub } : {}),
     },
     secret,
   );
@@ -274,11 +277,27 @@ export async function verifySessionToken(
     return null;
   }
 
+  const authMethod =
+    payload.authMethod === "google" || payload.authMethod === "password"
+      ? payload.authMethod
+      : undefined;
+  const provider =
+    payload.provider === "google" || payload.provider === "password"
+      ? payload.provider
+      : undefined;
+  const googleSub =
+    typeof payload.googleSub === "string" && payload.googleSub.trim()
+      ? payload.googleSub.trim()
+      : undefined;
+
   return {
     user,
     sessionId,
     issuedAt: typeof payload.iat === "number" ? payload.iat : Date.now(),
     expiresAt: payload.exp as number,
+    ...(authMethod ? { authMethod } : {}),
+    ...(provider ? { provider } : {}),
+    ...(googleSub ? { googleSub } : {}),
   };
 }
 

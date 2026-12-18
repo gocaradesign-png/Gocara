@@ -18,7 +18,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     const result = await authService.signUp({ email, password, name });
 
     if (result.status === "error") {
-      const status = result.reason.includes("already registered") ? 409 : 400;
+      const status = result.reason.includes("already registered")
+        ? 409
+        : result.reason.includes("reserved")
+        ? 403
+        : 400;
       return NextResponse.json({ error: result.reason }, { status });
     }
 

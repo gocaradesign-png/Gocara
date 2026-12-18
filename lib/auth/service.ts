@@ -1,5 +1,6 @@
-import type { AuthCredentials, AuthProvider, AuthResult, StoredUser, User, UserSession } from "./types.ts";
+import type { AuthCredentials, AuthMethod, AuthProvider, AuthResult, StoredUser, User, UserSession } from "./types.ts";
 import { createSessionToken, hashPassword, verifyPassword, verifySessionToken } from "./crypto.ts";
+import { isReservedAdminEmail } from "./admin.ts";
 import { getUserStore, InMemoryUserStore } from "./store.ts";
 
 export const SESSION_COOKIE_NAME = "gocara_session";
@@ -66,7 +67,10 @@ export class AuthService implements AuthProvider {
     }
 
     const user = this.sanitizeUser(storedUser);
-    const session = this.buildSession(user, SESSION_TTL_MS);
+    const session = this.buildSession(user, SESSION_TTL_MS, {
+      authMethod: "password",
+      provider: "password",
+    });
     const sessionToken = await createSessionToken(session);
 
     return {
@@ -83,6 +87,13 @@ export class AuthService implements AuthProvider {
       return { status: "error", reason: emailValidation.reason! };
     }
     const email = credentials.email!;
+
+    if (isReservedAdminEmail(email)) {
+      return {
+        status: "error",
+        reason: "This email address is reserved and cannot be registered with a password.",
+      };
+    }
 
     const passwordValidation = validatePassword(credentials.password);
     if (!passwordValidation.ok) {
@@ -110,7 +121,10 @@ export class AuthService implements AuthProvider {
     await this.store.createUser(storedUser);
 
     const user = this.sanitizeUser(storedUser);
-    const session = this.buildSession(user, SESSION_TTL_MS);
+    const session = this.buildSession(user, SESSION_TTL_MS, {
+      authMethod: "password",
+      provider: "password",
+    });
     const sessionToken = await createSessionToken(session);
 
     return {
@@ -176,7 +190,12 @@ export class AuthService implements AuthProvider {
     }
 
     const user = this.sanitizeUser(storedUser);
-    const session = this.buildSession(user, SESSION_TTL_MS);
+    const googleSub = profile.providerAccountId?.trim() || undefined;
+    const session = this.buildSession(user, SESSION_TTL_MS, {
+      authMethod: profile.provider,
+      provider: profile.provider,
+      ...(googleSub ? { googleSub } : {}),
+    });
     const sessionToken = await createSessionToken(session);
 
     return {
@@ -230,7 +249,11 @@ export class AuthService implements AuthProvider {
     };
   }
 
-  private buildSession(user: User, ttlMs: number): UserSession {
+  private buildSession(
+    user: User,
+    ttlMs: number,
+    metadata: { authMethod?: AuthMethod; provider?: AuthMethod; googleSub?: string } = {},
+  ): UserSession {
     const now = Date.now();
     const randomSuffix = typeof globalThis.crypto?.randomUUID === "function"
       ? globalThis.crypto.randomUUID()
@@ -240,6 +263,9 @@ export class AuthService implements AuthProvider {
       sessionId: `sess-${randomSuffix}`,
       issuedAt: now,
       expiresAt: now + ttlMs,
+      ...(metadata.authMethod ? { authMethod: metadata.authMethod } : {}),
+      ...(metadata.provider ? { provider: metadata.provider } : {}),
+      ...(metadata.googleSub ? { googleSub: metadata.googleSub } : {}),
     };
   }
 }

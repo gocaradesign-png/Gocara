@@ -2,11 +2,26 @@ import "server-only";
 import { cookies } from "next/headers";
 import type { User, UserSession } from "./types.ts";
 import { getAuthService, SESSION_COOKIE_NAME } from "./service.ts";
+import {
+  AdminForbiddenError,
+  AdminUnauthorizedError,
+  assertAdminSession,
+  isAdminSession,
+} from "./admin.ts";
 
-export class UnauthorizedError extends Error {
+export { isAdminSession };
+
+export class UnauthorizedError extends AdminUnauthorizedError {
   constructor(message: string = "Authentication required") {
     super(message);
     this.name = "UnauthorizedError";
+  }
+}
+
+export class ForbiddenError extends AdminForbiddenError {
+  constructor(message: string = "Admin access denied") {
+    super(message);
+    this.name = "ForbiddenError";
   }
 }
 
@@ -58,4 +73,20 @@ export async function requireAuth(): Promise<UserSession> {
     throw new UnauthorizedError("You must be signed in to perform this action.");
   }
   return session;
+}
+
+/**
+ * Require an authenticated Gocara owner admin session (Google OAuth + GOCARA_ADMIN_GOOGLE_SUB).
+ * Throws UnauthorizedError when unauthenticated or ForbiddenError otherwise.
+ */
+export async function requireAdmin(): Promise<UserSession> {
+  const session = await requireAuth();
+  try {
+    return assertAdminSession(session);
+  } catch (err) {
+    if (err instanceof AdminForbiddenError) {
+      throw new ForbiddenError(err.message);
+    }
+    throw err;
+  }
 }

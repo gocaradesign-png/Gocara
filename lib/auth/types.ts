@@ -1,3 +1,5 @@
+export type AuthMethod = "password" | "google";
+
 export interface User {
   id: string;
   email: string;
@@ -12,6 +14,9 @@ export interface UserSession {
   sessionId: string;
   expiresAt: number; // Unix timestamp in milliseconds
   issuedAt: number; // Unix timestamp in milliseconds
+  authMethod?: AuthMethod;
+  provider?: AuthMethod;
+  googleSub?: string;
 }
 
 export interface AuthCredentials {
