@@ -48,6 +48,8 @@ export async function POST(request: Request): Promise<NextResponse> {
       rating: typeof payload.rating === "number" ? payload.rating : undefined,
       projectId: typeof payload.projectId === "string" ? payload.projectId : undefined,
       userId: session.user.id,
+      userEmail: session.user.email,
+      userName: session.user.name,
       route: typeof payload.route === "string" ? payload.route : "/",
       workflowStep: typeof payload.workflowStep === "string" ? payload.workflowStep : undefined,
     });

@@ -125,6 +125,8 @@ export interface BetaFeedbackRecord {
   rating?: number;
   projectId?: string;
   userId?: string;
+  userEmail?: string;
+  userName?: string;
   route: string;
   workflowStep?: string;
   appVersion: string;

@@ -1,13 +1,45 @@
 import { AdminUnauthorizedError, isAdminSession } from "../auth/admin.ts";
 import type { UserSession } from "../auth/types.ts";
 import { getDatabase, type GocaraDatabase } from "../db/database.ts";
-import type { AuditRecord, ProjectRecord, UserRecord } from "../db/schema.ts";
+import type {
+  AuditRecord,
+  BetaFeedbackRecord,
+  BetaFeedbackStatus,
+  BetaFeedbackType,
+  ProjectRecord,
+  UserRecord,
+} from "../db/schema.ts";
 import type { AuditStatus, ProjectStatus, ProjectType } from "../domain/index.ts";
 
 export interface AdminUserSummary {
   id: string;
   email: string;
   name: string;
+  createdAt: string;
+}
+
+export interface AdminFeedbackSummary {
+  id: string;
+  type: BetaFeedbackType;
+  message: string;
+  category: string | null;
+  rating: number | null;
+  route: string;
+  userId: string | null;
+  userName: string | null;
+  userEmail: string | null;
+  createdAt: string;
+  status: BetaFeedbackStatus;
+}
+
+export interface AdminActivityItem {
+  id: string;
+  kind: "user" | "feedback" | "suggestion";
+  title: string;
+  detail: string;
+  actorName: string | null;
+  actorEmail: string | null;
+  status: string;
   createdAt: string;
 }
 
@@ -39,15 +71,10 @@ export interface AdminAuditSummary {
 
 export interface AdminOverviewResponse {
   totals: {
-    users: number;
-    projects: number;
-    audits: number;
-    certificates: number;
-  };
-  visitorAnalytics: {
-    tracked: false;
-    statusLabel: "Not tracked yet";
-    description: string;
+    totalUsers: number;
+    newUsersLast30Days: number;
+    feedback: number;
+    suggestions: number;
   };
   persistenceMode: "memory" | "vercel-tmp" | "local-json";
   generatedAt: string;
@@ -56,11 +83,14 @@ export interface AdminOverviewResponse {
 export interface AdminDashboardSnapshot {
   overview: AdminOverviewResponse;
   recentUsers: AdminUserSummary[];
-  recentProjects: AdminProjectSummary[];
-  recentAudits: AdminAuditSummary[];
+  recentFeedback: AdminFeedbackSummary[];
+  recentSuggestions: AdminFeedbackSummary[];
+  recentActivity: AdminActivityItem[];
 }
 
 const DEFAULT_RECENT_LIMIT = 10;
+const DEFAULT_ACTIVITY_LIMIT = 15;
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
 function parseTimestamp(value?: string): number {
   if (!value) return 0;
@@ -74,6 +104,35 @@ function resolvePersistenceMode(): "memory" | "vercel-tmp" | "local-json" {
   return "local-json";
 }
 
+function getRegisteredUsers(users: UserRecord[]): UserRecord[] {
+  return users.filter((u) => !u.isGuest);
+}
+
+function countUsersInLast30Days(users: UserRecord[], nowMs: number = Date.now()): number {
+  const cutoffMs = nowMs - THIRTY_DAYS_MS;
+  return users.filter((u) => {
+    const ts = parseTimestamp(u.createdAt);
+    return ts > 0 && ts >= cutoffMs && ts <= nowMs;
+  }).length;
+}
+
+function isSuggestionRecord(record: BetaFeedbackRecord): boolean {
+  return record.type === "feature-request";
+}
+
+function formatFeedbackKindTitle(type: BetaFeedbackType): string {
+  switch (type) {
+    case "bug":
+      return "Bug feedback";
+    case "ux-problem":
+      return "UX feedback";
+    case "feature-request":
+      return "Suggestion";
+    default:
+      return "General feedback";
+  }
+}
+
 /**
  * Project a UserRecord down to non-sensitive administrative fields only.
  * Never returns passwordHash, tokens, secrets, or internal auth claims.
@@ -84,6 +143,26 @@ export function toSafeAdminUser(user: UserRecord): AdminUserSummary {
     email: user.email,
     name: user.name,
     createdAt: user.createdAt,
+  };
+}
+
+function toSafeAdminFeedback(
+  record: BetaFeedbackRecord,
+  usersById: Map<string, UserRecord>,
+): AdminFeedbackSummary {
+  const matchedUser = record.userId ? usersById.get(record.userId) : undefined;
+  return {
+    id: record.id,
+    type: record.type,
+    message: record.message,
+    category: record.category ?? null,
+    rating: typeof record.rating === "number" ? record.rating : null,
+    route: record.route,
+    userId: record.userId ?? null,
+    userName: record.userName ?? matchedUser?.name ?? null,
+    userEmail: record.userEmail ?? matchedUser?.email ?? null,
+    createdAt: record.createdAt,
+    status: record.status,
   };
 }
 
@@ -134,36 +213,119 @@ async function readInitializedDatabase(db: GocaraDatabase = getDatabase()) {
 
 export async function getAdminOverview(
   db: GocaraDatabase = getDatabase(),
+  nowMs: number = Date.now(),
 ): Promise<AdminOverviewResponse> {
   const data = await readInitializedDatabase(db);
+  const registeredUsers = getRegisteredUsers(data.users);
+  const submissions = Array.isArray(data.betaFeedbacks) ? data.betaFeedbacks : [];
+  const suggestionsCount = submissions.filter(isSuggestionRecord).length;
+  const feedbackCount = submissions.length - suggestionsCount;
+
   return {
     totals: {
-      users: data.users.length,
-      projects: data.projects.length,
-      audits: data.audits.length,
-      certificates: Array.isArray(data.certificates) ? data.certificates.length : 0,
-    },
-    visitorAnalytics: {
-      tracked: false,
-      statusLabel: "Not tracked yet",
-      description: "Persistent visitor analytics are not configured yet.",
+      totalUsers: registeredUsers.length,
+      newUsersLast30Days: countUsersInLast30Days(registeredUsers, nowMs),
+      feedback: feedbackCount,
+      suggestions: suggestionsCount,
     },
     persistenceMode: resolvePersistenceMode(),
-    generatedAt: new Date().toISOString(),
+    generatedAt: new Date(nowMs).toISOString(),
   };
 }
 
 export async function getAdminUsers(
   db: GocaraDatabase = getDatabase(),
-): Promise<{ total: number; users: AdminUserSummary[] }> {
+  nowMs: number = Date.now(),
+): Promise<{ total: number; newUsersLast30Days: number; users: AdminUserSummary[] }> {
   const data = await readInitializedDatabase(db);
-  const users = [...data.users]
+  const registeredUsers = getRegisteredUsers(data.users);
+  const users = [...registeredUsers]
     .sort((a, b) => parseTimestamp(b.createdAt) - parseTimestamp(a.createdAt))
     .map(toSafeAdminUser);
 
   return {
     total: users.length,
+    newUsersLast30Days: countUsersInLast30Days(registeredUsers, nowMs),
     users,
+  };
+}
+
+export async function getAdminFeedback(
+  db: GocaraDatabase = getDatabase(),
+): Promise<{ total: number; feedback: AdminFeedbackSummary[] }> {
+  const data = await readInitializedDatabase(db);
+  const usersById = new Map(data.users.map((user) => [user.id, user]));
+  const submissions = Array.isArray(data.betaFeedbacks) ? data.betaFeedbacks : [];
+  const feedback = submissions
+    .filter((item) => !isSuggestionRecord(item))
+    .sort((a, b) => parseTimestamp(b.createdAt) - parseTimestamp(a.createdAt))
+    .map((item) => toSafeAdminFeedback(item, usersById));
+
+  return {
+    total: feedback.length,
+    feedback,
+  };
+}
+
+export async function getAdminSuggestions(
+  db: GocaraDatabase = getDatabase(),
+): Promise<{ total: number; suggestions: AdminFeedbackSummary[] }> {
+  const data = await readInitializedDatabase(db);
+  const usersById = new Map(data.users.map((user) => [user.id, user]));
+  const submissions = Array.isArray(data.betaFeedbacks) ? data.betaFeedbacks : [];
+  const suggestions = submissions
+    .filter(isSuggestionRecord)
+    .sort((a, b) => parseTimestamp(b.createdAt) - parseTimestamp(a.createdAt))
+    .map((item) => toSafeAdminFeedback(item, usersById));
+
+  return {
+    total: suggestions.length,
+    suggestions,
+  };
+}
+
+export async function getAdminActivity(
+  db: GocaraDatabase = getDatabase(),
+  limit: number = DEFAULT_ACTIVITY_LIMIT,
+): Promise<{ total: number; activity: AdminActivityItem[] }> {
+  const data = await readInitializedDatabase(db);
+  const registeredUsers = getRegisteredUsers(data.users);
+  const usersById = new Map(data.users.map((user) => [user.id, user]));
+  const submissions = Array.isArray(data.betaFeedbacks) ? data.betaFeedbacks : [];
+
+  const userEvents: AdminActivityItem[] = registeredUsers.map((user) => ({
+    id: `act-user-${user.id}`,
+    kind: "user",
+    title: "New user registered",
+    detail: user.name || user.email,
+    actorName: user.name,
+    actorEmail: user.email,
+    status: "registered",
+    createdAt: user.createdAt,
+  }));
+
+  const submissionEvents: AdminActivityItem[] = submissions.map((item) => {
+    const safe = toSafeAdminFeedback(item, usersById);
+    const isSuggestion = isSuggestionRecord(item);
+    return {
+      id: `act-sub-${item.id}`,
+      kind: isSuggestion ? "suggestion" : "feedback",
+      title: isSuggestion ? "New suggestion submitted" : `${formatFeedbackKindTitle(item.type)} submitted`,
+      detail: safe.message,
+      actorName: safe.userName,
+      actorEmail: safe.userEmail,
+      status: safe.status,
+      createdAt: safe.createdAt,
+    };
+  });
+
+  const combined = [...userEvents, ...submissionEvents].sort(
+    (a, b) => parseTimestamp(b.createdAt) - parseTimestamp(a.createdAt),
+  );
+
+  return {
+    total: combined.length,
+    activity: combined.slice(0, limit),
   };
 }
 
@@ -203,19 +365,23 @@ export async function getAdminAudits(
 export async function getAdminDashboardSnapshot(
   db: GocaraDatabase = getDatabase(),
   limit: number = DEFAULT_RECENT_LIMIT,
+  nowMs: number = Date.now(),
 ): Promise<AdminDashboardSnapshot> {
-  const [overview, usersResult, projectsResult, auditsResult] = await Promise.all([
-    getAdminOverview(db),
-    getAdminUsers(db),
-    getAdminProjects(db),
-    getAdminAudits(db),
-  ]);
+  const [overview, usersResult, feedbackResult, suggestionsResult, activityResult] =
+    await Promise.all([
+      getAdminOverview(db, nowMs),
+      getAdminUsers(db, nowMs),
+      getAdminFeedback(db),
+      getAdminSuggestions(db),
+      getAdminActivity(db, DEFAULT_ACTIVITY_LIMIT),
+    ]);
 
   return {
     overview,
     recentUsers: usersResult.users.slice(0, limit),
-    recentProjects: projectsResult.projects.slice(0, limit),
-    recentAudits: auditsResult.audits.slice(0, limit),
+    recentFeedback: feedbackResult.feedback.slice(0, limit),
+    recentSuggestions: suggestionsResult.suggestions.slice(0, limit),
+    recentActivity: activityResult.activity,
   };
 }
 
@@ -231,6 +397,7 @@ export async function loadProtectedAdminDashboard(options: {
   getSessionFn: () => Promise<UserSession | null>;
   db?: GocaraDatabase;
   configuredAdminSub?: string;
+  nowMs?: number;
 }): Promise<AdminPageLoadResult> {
   let session: UserSession | null;
   try {
@@ -250,7 +417,7 @@ export async function loadProtectedAdminDashboard(options: {
     return { status: "forbidden" };
   }
 
-  const snapshot = await getAdminDashboardSnapshot(options.db);
+  const snapshot = await getAdminDashboardSnapshot(options.db, DEFAULT_RECENT_LIMIT, options.nowMs);
   return {
     status: "authorized",
     session,

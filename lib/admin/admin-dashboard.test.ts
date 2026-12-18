@@ -9,11 +9,13 @@ import {
 import { evaluateAdminRouteAccess } from "../auth/admin.ts";
 import { AuthService } from "../auth/service.ts";
 import { InMemoryUserStore } from "../auth/store.ts";
+import { BetaService } from "../beta/service.ts";
 import {
-  getAdminAudits,
+  getAdminActivity,
   getAdminDashboardSnapshot,
+  getAdminFeedback,
   getAdminOverview,
-  getAdminProjects,
+  getAdminSuggestions,
   getAdminUsers,
   loadProtectedAdminDashboard,
   toSafeAdminUser,
@@ -44,6 +46,7 @@ async function createSeededTestEnv() {
 
   const userStore = new InMemoryUserStore(db.users);
   const auth = new AuthService(userStore);
+  const beta = new BetaService(db);
 
   const ownerLogin = await auth.signInWithVerifiedOAuth({
     email: "gocara.design@gmail.com",
@@ -74,76 +77,25 @@ async function createSeededTestEnv() {
     throw new Error("Unexpected test auth failure");
   }
 
-  const project = await db.projects.create({
-    id: "proj-admin-test-1",
-    name: "Checkout Flow Audit",
-    initial: "C",
-    type: "WEBSITE",
-    status: "In progress",
-    updated: "Just now",
-    tone: "mint",
-    ownerId: passwordUser.user.id,
-    createdAt: "2026-12-18T02:00:00.000Z",
-    updatedAt: "2026-12-18T02:30:00.000Z",
+  // Real feedback + suggestion entries submitted through BetaService
+  await beta.submitFeedback({
+    type: "bug",
+    category: "Figma",
+    message: "Frame import timed out once on large workspace file",
+    rating: 4,
+    userId: passwordUser.user.id,
+    userEmail: passwordUser.user.email,
+    userName: passwordUser.user.name,
+    route: "/projects/demo",
   });
 
-  await db.audits.create({
-    id: "audit-admin-test-1",
-    projectId: project.id,
-    inputIds: ["input-1"],
-    status: "complete",
-    score: {
-      overall: 84,
-      scale: { min: 0, max: 100 },
-      categories: { "color-contrast": 88, typography: 82, "layout-spacing": 80, "visual-hierarchy": 86 },
-      dualAxis: {
-        overall: 84,
-        uiScore: 83,
-        uxScore: 85,
-        uiSubcategories: {
-          "color-balance": 82,
-          "visual-hierarchy": 86,
-          typography: 82,
-          "spacing-alignment": 80,
-          "grouping-gestalt": 85,
-        },
-        uxSubcategories: {
-          "accessibility-contrast": 88,
-          "interaction-targets": 86,
-          "cta-clarity": 84,
-          "cognitive-load": 85,
-          usability: 82,
-        },
-      },
-    },
-    issueIds: ["issue-1", "issue-2"],
-    recommendationIds: ["rec-1"],
-    provider: "deterministic-evidence",
-    createdAt: "2026-12-18T02:15:00.000Z",
-    completedAt: "2026-12-18T02:16:00.000Z",
-  });
-
-  await db.certificates.create({
-    certificateId: "cert-admin-test-1",
-    projectId: project.id,
-    projectName: project.name,
-    auditedUrl: "https://example.com",
-    issuedAt: "2026-12-18T02:20:00.000Z",
-    validatedAt: "2026-12-18T02:19:00.000Z",
-    isValidated: true,
-    baselineScore: 68,
-    currentScore: 84,
-    uiScore: 83,
-    uxScore: 85,
-    resolvedCount: 2,
-    totalIssuesCount: 2,
-    resolvedIssues: [],
-    originalDesignHash: "hash-123",
-    approvedSnapshotId: "snap-1",
-    approvedRevision: 1,
-    signature: "sig-123",
-    version: 1,
-    issuerUserId: passwordUser.user.id,
+  await beta.submitFeedback({
+    type: "feature-request",
+    message: "Add bulk export for multiple Figma frames at once",
+    userId: nonOwnerGoogle.user.id,
+    userEmail: nonOwnerGoogle.user.email,
+    userName: nonOwnerGoogle.user.name,
+    route: "/home",
   });
 
   const ownerSession = await auth.verifySession(ownerLogin.sessionToken);
@@ -154,8 +106,9 @@ async function createSeededTestEnv() {
 }
 
 describe("Gocara Admin Dashboard & API", () => {
-  it("allows verified owner admin to access /admin and loads accurate overview, users, projects, and audits", async () => {
+  it("allows verified owner admin to access /admin and shows Total Users, New Users, Feedback, Suggestions, and Recent Activity", async () => {
     const { db, ownerSession } = await createSeededTestEnv();
+    const fixedNow = Date.now() + 1000;
 
     await withEnv("GOCARA_ADMIN_GOOGLE_SUB", OWNER_GOOGLE_SUB, async () => {
       assert.deepEqual(evaluateAdminRouteAccess("/admin", ownerSession), { allowed: true });
@@ -163,49 +116,59 @@ describe("Gocara Admin Dashboard & API", () => {
       const result = await loadProtectedAdminDashboard({
         getSessionFn: async () => ownerSession,
         db,
+        nowMs: fixedNow,
       });
 
       assert.equal(result.status, "authorized");
       if (result.status !== "authorized") return;
 
-      const { overview, recentUsers, recentProjects, recentAudits } = result.snapshot;
-      assert.equal(overview.totals.users >= 4, true);
-      assert.equal(overview.totals.projects >= 4, true);
-      assert.equal(overview.totals.audits >= 1, true);
-      assert.equal(overview.totals.certificates, 1);
+      const { overview, recentUsers, recentFeedback, recentSuggestions, recentActivity } =
+        result.snapshot;
 
-      // Visitor analytics must remain honest and never display fake numbers
-      assert.equal(overview.visitorAnalytics.tracked, false);
-      assert.equal(overview.visitorAnalytics.statusLabel, "Not tracked yet");
-      assert.equal("visitors" in overview.totals, false);
-      assert.equal("pageViews" in overview.totals, false);
+      // Demo user (2026-01-01) + 3 newly created accounts = 4 total, 3 new within last 30 days
+      assert.equal(overview.totals.totalUsers, 4);
+      assert.equal(overview.totals.newUsersLast30Days, 3);
+      assert.equal(overview.totals.feedback, 1);
+      assert.equal(overview.totals.suggestions, 1);
+
+      // Removed KPIs & fake visitor metrics must NOT appear in admin overview
+      assert.equal("projects" in overview.totals, false);
+      assert.equal("audits" in overview.totals, false);
+      assert.equal("certificates" in overview.totals, false);
+      assert.equal("visitorAnalytics" in overview, false);
 
       assert.ok(recentUsers.some((u) => u.email === "gocara.design@gmail.com"));
-      assert.ok(
-        recentProjects.some(
-          (p) =>
-            p.id === "proj-admin-test-1" &&
-            p.ownerEmail === "designer@example.com" &&
-            p.ownerName === "Designer Example",
-        ),
-      );
-      assert.ok(
-        recentAudits.some(
-          (a) =>
-            a.id === "audit-admin-test-1" &&
-            a.projectName === "Checkout Flow Audit" &&
-            a.scoreOverall === 84 &&
-            a.issueCount === 2,
-        ),
-      );
+      assert.equal(recentFeedback.length, 1);
+      assert.equal(recentFeedback[0]?.userEmail, "designer@example.com");
+      assert.equal(recentFeedback[0]?.userName, "Designer Example");
+      assert.equal(recentFeedback[0]?.status, "recorded-locally");
+
+      assert.equal(recentSuggestions.length, 1);
+      assert.equal(recentSuggestions[0]?.type, "feature-request");
+      assert.equal(recentSuggestions[0]?.userEmail, "someone.else@gmail.com");
+
+      // Recent activity combines registrations, feedback, and suggestions
+      assert.ok(recentActivity.some((a) => a.kind === "user"));
+      assert.ok(recentActivity.some((a) => a.kind === "feedback"));
+      assert.ok(recentActivity.some((a) => a.kind === "suggestion"));
     });
+  });
+
+  it("handles empty feedback, suggestions, and activity cleanly without fake data", async () => {
+    const emptyDb = new GocaraDatabase(new MemoryStorageAdapter(INITIAL_DATABASE_SCHEMA));
+    const snapshot = await getAdminDashboardSnapshot(emptyDb);
+
+    assert.equal(snapshot.overview.totals.totalUsers, 1); // seedDemoData creates demo user on init()
+    assert.equal(snapshot.overview.totals.feedback, 0);
+    assert.equal(snapshot.overview.totals.suggestions, 0);
+    assert.deepEqual(snapshot.recentFeedback, []);
+    assert.deepEqual(snapshot.recentSuggestions, []);
   });
 
   it("blocks non-admin and unauthenticated users from /admin before querying database", async () => {
     const { db, nonOwnerSession, passwordSession } = await createSeededTestEnv();
 
     await withEnv("GOCARA_ADMIN_GOOGLE_SUB", OWNER_GOOGLE_SUB, async () => {
-      // Unauthenticated
       assert.deepEqual(evaluateAdminRouteAccess("/admin", null), {
         allowed: false,
         action: "redirect-login",
@@ -217,7 +180,6 @@ describe("Gocara Admin Dashboard & API", () => {
       });
       assert.equal(unauthResult.status, "unauthenticated");
 
-      // Authenticated wrong Google user
       assert.equal(evaluateAdminRouteAccess("/admin", nonOwnerSession).allowed, false);
       const wrongGoogleResult = await loadProtectedAdminDashboard({
         getSessionFn: async () => nonOwnerSession,
@@ -225,7 +187,6 @@ describe("Gocara Admin Dashboard & API", () => {
       });
       assert.equal(wrongGoogleResult.status, "forbidden");
 
-      // Authenticated password user
       assert.equal(evaluateAdminRouteAccess("/admin", passwordSession).allowed, false);
       const passwordResult = await loadProtectedAdminDashboard({
         getSessionFn: async () => passwordSession,
@@ -240,8 +201,9 @@ describe("Gocara Admin Dashboard & API", () => {
     const endpoints = [
       "/api/admin/overview",
       "/api/admin/users",
-      "/api/admin/projects",
-      "/api/admin/audits",
+      "/api/admin/feedback",
+      "/api/admin/suggestions",
+      "/api/admin/activity",
     ];
 
     await withEnv("GOCARA_ADMIN_GOOGLE_SUB", OWNER_GOOGLE_SUB, async () => {
@@ -277,13 +239,15 @@ describe("Gocara Admin Dashboard & API", () => {
     assert.deepEqual(Object.keys(safeSingle).sort(), ["createdAt", "email", "id", "name"]);
     assert.equal("passwordHash" in safeSingle, false);
 
-    const [overview, usersRes, projectsRes, auditsRes, snapshot] = await Promise.all([
-      getAdminOverview(db),
-      getAdminUsers(db),
-      getAdminProjects(db),
-      getAdminAudits(db),
-      getAdminDashboardSnapshot(db),
-    ]);
+    const [overview, usersRes, feedbackRes, suggestionsRes, activityRes, snapshot] =
+      await Promise.all([
+        getAdminOverview(db),
+        getAdminUsers(db),
+        getAdminFeedback(db),
+        getAdminSuggestions(db),
+        getAdminActivity(db),
+        getAdminDashboardSnapshot(db),
+      ]);
 
     for (const u of usersRes.users) {
       assert.deepEqual(Object.keys(u).sort(), ["createdAt", "email", "id", "name"]);
@@ -292,8 +256,9 @@ describe("Gocara Admin Dashboard & API", () => {
     const serialized = JSON.stringify({
       overview,
       usersRes,
-      projectsRes,
-      auditsRes,
+      feedbackRes,
+      suggestionsRes,
+      activityRes,
       snapshot,
     });
 
@@ -304,6 +269,5 @@ describe("Gocara Admin Dashboard & API", () => {
     assert.equal(serialized.includes("refreshToken"), false);
     assert.equal(serialized.includes("googleSub"), false);
     assert.equal(serialized.includes("GOCARA_ADMIN_GOOGLE_SUB"), false);
-    assert.equal(serialized.includes("Not tracked yet"), true);
   });
 });

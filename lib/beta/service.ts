@@ -22,6 +22,8 @@ export interface SubmitBetaFeedbackInput {
   rating?: number;
   projectId?: string;
   userId?: string;
+  userEmail?: string;
+  userName?: string;
   route?: string;
   workflowStep?: string;
 }
@@ -77,6 +79,15 @@ export class BetaService {
       }
     }
 
+    const normalizedUserEmail =
+      typeof input.userEmail === "string" && input.userEmail.trim()
+        ? sanitizeBetaText(input.userEmail.trim().toLowerCase(), 200)
+        : undefined;
+    const normalizedUserName =
+      typeof input.userName === "string" && input.userName.trim()
+        ? sanitizeBetaText(input.userName.trim(), 160)
+        : undefined;
+
     const record: BetaFeedbackRecord = {
       id: makeRecordId("fb"),
       type,
@@ -86,6 +97,8 @@ export class BetaService {
       ...(normalizedRating ? { rating: normalizedRating } : {}),
       ...(normalizedProjectId ? { projectId: normalizedProjectId } : {}),
       ...(input.userId ? { userId: sanitizeOptionalIdentifier(input.userId, 64) } : {}),
+      ...(normalizedUserEmail ? { userEmail: normalizedUserEmail } : {}),
+      ...(normalizedUserName ? { userName: normalizedUserName } : {}),
       route: context.route,
       ...(context.workflowStep ? { workflowStep: context.workflowStep } : {}),
       appVersion: context.appVersion,
