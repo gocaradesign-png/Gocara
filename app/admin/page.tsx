@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AdminDashboard } from "@/components/admin/admin-dashboard";
-import { getAdminDashboardSnapshot } from "@/lib/admin/service";
+import { getAdminAudits, getAdminDashboardSnapshot } from "@/lib/admin/service";
 import { UnauthorizedError, requireAdmin } from "@/lib/auth/server";
 import type { UserSession } from "@/lib/auth/types";
+import { getDatabase } from "@/lib/db";
 
 export const instant = false;
 
@@ -30,8 +31,8 @@ export default async function AdminPage() {
       <div
         style={{
           minHeight: "100vh",
-          background: "#FFFFFF",
-          color: "#111827",
+          background: "#FCFBF7",
+          color: "#111622",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -42,8 +43,8 @@ export default async function AdminPage() {
           style={{
             maxWidth: "420px",
             width: "100%",
-            border: "1px solid #E5E7EB",
-            borderRadius: "10px",
+            border: "1px solid #E6E3DA",
+            borderRadius: "12px",
             padding: "28px",
             background: "#FFFFFF",
           }}
@@ -76,6 +77,20 @@ export default async function AdminPage() {
     );
   }
 
-  const snapshot = await getAdminDashboardSnapshot();
-  return <AdminDashboard snapshot={snapshot} adminEmail={session.user.email} />;
+  const db = getDatabase();
+  const [snapshot, auditsResult, visitsRaw] = await Promise.all([
+    getAdminDashboardSnapshot(db),
+    getAdminAudits(db),
+    db.init().then(() => db.appVisits.list()),
+  ]);
+  const visitTimestamps = visitsRaw.map((visit) => visit.startedAt || visit.lastSeenAt);
+
+  return (
+    <AdminDashboard
+      snapshot={snapshot}
+      adminEmail={session.user.email}
+      initialAudits={auditsResult.audits}
+      initialVisitTimestamps={visitTimestamps}
+    />
+  );
 }

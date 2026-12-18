@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   buildUserActivityCsv,
   type AdminDashboardSnapshot,
@@ -8,12 +9,16 @@ import {
   type AdminPeriod,
   type AdminUserActivityRow,
 } from "@/lib/admin/csv";
+import type { AdminAuditSummary } from "@/lib/admin/service";
+import { getUserInitials } from "./admin-chart-helpers";
+import { InputTypeDonutChart, TimeSeriesAreaChart } from "./admin-charts";
+import "./admin-dashboard.css";
 
-const PERIOD_OPTIONS: ReadonlyArray<{ value: AdminPeriod; label: string }> = [
-  { value: "today", label: "Today" },
-  { value: "week", label: "Week" },
-  { value: "month", label: "Month" },
-  { value: "all", label: "All" },
+const PERIOD_OPTIONS: ReadonlyArray<{ value: AdminPeriod; label: string; hint: string }> = [
+  { value: "today", label: "Today", hint: "Audits in last 24 hours" },
+  { value: "week", label: "Week", hint: "Audits in last 7 days" },
+  { value: "month", label: "Month", hint: "Audits in last 30 days" },
+  { value: "all", label: "All", hint: "All recorded real audits" },
 ];
 
 const STATUS_FILTERS: ReadonlyArray<{ value: "all" | "online" | "offline"; label: string }> = [
@@ -37,17 +42,30 @@ function formatAdminTimestamp(iso: string | null): string {
 export function AdminDashboard({
   snapshot,
   adminEmail,
+  initialAudits = [],
+  initialVisitTimestamps = [],
 }: {
   snapshot: AdminDashboardSnapshot;
   adminEmail: string;
+  initialAudits?: AdminAuditSummary[];
+  initialVisitTimestamps?: string[];
 }) {
-  const [overview, setOverview] = useState<AdminOverviewResponse>(snapshot.overview);
-  const [userActivity, setUserActivity] = useState<AdminUserActivityRow[]>(snapshot.userActivity);
+  const router = useRouter();
+  const [refreshedData, setRefreshedData] = useState<{
+    overview: AdminOverviewResponse;
+    userActivity: AdminUserActivityRow[];
+    audits: AdminAuditSummary[];
+  } | null>(null);
   const [auditPeriod, setAuditPeriod] = useState<AdminPeriod>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "online" | "offline">("all");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+
+  const overview = refreshedData?.overview ?? snapshot.overview;
+  const userActivity = refreshedData?.userActivity ?? snapshot.userActivity;
+  const audits = refreshedData?.audits ?? initialAudits;
+  const visitTimestamps = initialVisitTimestamps;
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -62,32 +80,47 @@ export function AdminDashboard({
     });
   }, [searchQuery, statusFilter, userActivity]);
 
+  const auditTimestamps = useMemo(
+    () => audits.map((audit) => audit.createdAt).filter(Boolean),
+    [audits],
+  );
+
+  const signupTimestamps = useMemo(
+    () => userActivity.map((user) => user.createdAt).filter(Boolean),
+    [userActivity],
+  );
+
   async function handleRefresh() {
     if (isRefreshing) return;
     setIsRefreshing(true);
     setRefreshError(null);
     try {
-      const [overviewRes, usersRes] = await Promise.all([
+      const [overviewRes, usersRes, auditsRes] = await Promise.all([
         fetch("/api/admin/overview", { cache: "no-store" }),
         fetch("/api/admin/users", { cache: "no-store" }),
+        fetch("/api/admin/audits", { cache: "no-store" }),
       ]);
 
-      if (!overviewRes.ok || !usersRes.ok) {
+      if (!overviewRes.ok || !usersRes.ok || !auditsRes.ok) {
         throw new Error("Unable to refresh admin data right now.");
       }
 
-      const [overviewData, usersData] = (await Promise.all([
+      const [overviewData, usersData, auditsData] = (await Promise.all([
         overviewRes.json(),
         usersRes.json(),
+        auditsRes.json(),
       ])) as [
         AdminOverviewResponse,
         { activity?: AdminUserActivityRow[] },
+        { audits?: AdminAuditSummary[] },
       ];
 
-      setOverview(overviewData);
-      if (Array.isArray(usersData.activity)) {
-        setUserActivity(usersData.activity);
-      }
+      setRefreshedData({
+        overview: overviewData,
+        userActivity: Array.isArray(usersData.activity) ? usersData.activity : userActivity,
+        audits: Array.isArray(auditsData.audits) ? auditsData.audits : audits,
+      });
+      router.refresh();
     } catch (err) {
       setRefreshError(err instanceof Error ? err.message : "Failed to refresh admin data.");
     } finally {
@@ -110,76 +143,52 @@ export function AdminDashboard({
 
   const split = overview.inputTypeSplit;
   const splitSegments = [
-    { key: "website", label: split.websiteUrl.label, count: split.websiteUrl.count, pct: split.websiteUrl.percentage, color: "#111827" },
-    { key: "figma", label: split.figma.label, count: split.figma.count, pct: split.figma.percentage, color: "#4B5563" },
-    { key: "image", label: split.imageUpload.label, count: split.imageUpload.count, pct: split.imageUpload.percentage, color: "#9CA3AF" },
+    {
+      key: "website",
+      label: split.websiteUrl.label,
+      count: split.websiteUrl.count,
+      percentage: split.websiteUrl.percentage,
+      color: "#111622",
+    },
+    {
+      key: "figma",
+      label: split.figma.label,
+      count: split.figma.count,
+      percentage: split.figma.percentage,
+      color: "#059669",
+    },
+    {
+      key: "image",
+      label: split.imageUpload.label,
+      count: split.imageUpload.count,
+      percentage: split.imageUpload.percentage,
+      color: "#B45309",
+    },
   ];
 
+  const activePeriodMeta =
+    PERIOD_OPTIONS.find((opt) => opt.value === auditPeriod) ?? PERIOD_OPTIONS[3]!;
+
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        background: "#FFFFFF",
-        color: "#111827",
-        fontFamily: "var(--font-sans, Inter, system-ui, -apple-system, sans-serif)",
-      }}
-    >
-      <main
-        data-testid="admin-dashboard-main"
-        style={{
-          maxWidth: "1180px",
-          margin: "0 auto",
-          padding: "32px 24px 48px",
-        }}
-      >
+    <div className="admin-shell">
+      <main data-testid="admin-dashboard-main" className="admin-container">
         {/* Header */}
-        <header
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-start",
-            gap: "16px",
-            flexWrap: "wrap",
-            paddingBottom: "24px",
-            borderBottom: "1px solid #E5E7EB",
-            marginBottom: "24px",
-          }}
-        >
+        <header className="admin-header">
           <div>
-            <h1
-              style={{
-                margin: "0 0 4px",
-                fontSize: "24px",
-                fontWeight: 600,
-                letterSpacing: "-0.02em",
-                color: "#111827",
-              }}
-            >
-              Gocara Admin
-            </h1>
-            <p style={{ margin: 0, fontSize: "13.5px", color: "#6B7280" }}>
+            <p className="admin-eyebrow">Gocara Console</p>
+            <h1 className="admin-title">Gocara Admin</h1>
+            <p className="admin-subtitle">
               Product overview &amp; user activity ·{" "}
-              <span style={{ fontFamily: "var(--font-mono, monospace)", color: "#111827" }}>
-                {adminEmail}
-              </span>
+              <span className="admin-mono">{adminEmail}</span>
             </p>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <div className="admin-header-actions">
             <button
               type="button"
               onClick={handleExportCsv}
               disabled={filteredUsers.length === 0}
-              style={{
-                padding: "8px 14px",
-                borderRadius: "8px",
-                border: "1px solid #E5E7EB",
-                background: "#FFFFFF",
-                color: filteredUsers.length === 0 ? "#9CA3AF" : "#111827",
-                fontSize: "13px",
-                fontWeight: 500,
-                cursor: filteredUsers.length === 0 ? "not-allowed" : "pointer",
-              }}
+              className="admin-btn-secondary"
             >
               Export CSV
             </button>
@@ -187,16 +196,7 @@ export function AdminDashboard({
               type="button"
               onClick={() => void handleRefresh()}
               disabled={isRefreshing}
-              style={{
-                padding: "8px 14px",
-                borderRadius: "8px",
-                border: "1px solid #111827",
-                background: "#111827",
-                color: "#FFFFFF",
-                fontSize: "13px",
-                fontWeight: 500,
-                cursor: isRefreshing ? "wait" : "pointer",
-              }}
+              className="admin-btn-primary"
             >
               {isRefreshing ? "Refreshing…" : "Refresh"}
             </button>
@@ -204,57 +204,21 @@ export function AdminDashboard({
         </header>
 
         {refreshError && (
-          <div
-            role="alert"
-            style={{
-              marginBottom: "20px",
-              padding: "12px 14px",
-              borderRadius: "8px",
-              border: "1px solid #FECACA",
-              background: "#FEF2F2",
-              color: "#991B1B",
-              fontSize: "13px",
-            }}
-          >
+          <div role="alert" className="admin-alert">
             {refreshError}
           </div>
         )}
 
-        {/* Block 1 — Top KPI Row */}
-        <section
-          aria-label="Key metrics"
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-            gap: "16px",
-            marginBottom: "24px",
-          }}
-        >
+        {/* Block 1 — Equal-Height Top KPI Row */}
+        <section aria-label="Key metrics" className="admin-kpi-grid">
           {/* 1. Audits Run */}
-          <div
-            style={{
-              border: "1px solid #E5E7EB",
-              borderRadius: "10px",
-              padding: "18px 20px",
-              background: "#FFFFFF",
-              display: "flex",
-              flexDirection: "column",
-              gap: "10px",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-              <span style={{ fontSize: "12.5px", fontWeight: 500, color: "#6B7280" }}>
-                Audits Run
-              </span>
+          <div className="admin-card admin-kpi-card">
+            <div className="admin-kpi-top">
+              <span className="admin-kpi-label">Audits Run</span>
               <div
                 role="group"
                 aria-label="Audits Run period"
-                style={{
-                  display: "inline-flex",
-                  border: "1px solid #E5E7EB",
-                  borderRadius: "6px",
-                  overflow: "hidden",
-                }}
+                className="admin-segmented"
               >
                 {PERIOD_OPTIONS.map((opt) => {
                   const active = auditPeriod === opt.value;
@@ -264,16 +228,7 @@ export function AdminDashboard({
                       type="button"
                       onClick={() => setAuditPeriod(opt.value)}
                       aria-pressed={active}
-                      style={{
-                        padding: "3px 7px",
-                        border: "none",
-                        borderRight: opt.value !== "all" ? "1px solid #E5E7EB" : "none",
-                        background: active ? "#111827" : "#FFFFFF",
-                        color: active ? "#FFFFFF" : "#6B7280",
-                        fontSize: "11px",
-                        fontWeight: 500,
-                        cursor: "pointer",
-                      }}
+                      className={`admin-segmented-btn ${active ? "is-active" : ""}`}
                     >
                       {opt.label}
                     </button>
@@ -281,291 +236,120 @@ export function AdminDashboard({
                 })}
               </div>
             </div>
-            <strong
-              data-testid="kpi-audits-run"
-              style={{
-                fontSize: "30px",
-                fontWeight: 600,
-                lineHeight: 1.1,
-                color: "#111827",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
+            <strong data-testid="kpi-audits-run" className="admin-kpi-value">
               {overview.auditsRun[auditPeriod]}
             </strong>
+            <p className="admin-kpi-hint">{activePeriodMeta.hint}</p>
           </div>
 
           {/* 2. Total Visits */}
-          <div
-            style={{
-              border: "1px solid #E5E7EB",
-              borderRadius: "10px",
-              padding: "18px 20px",
-              background: "#FFFFFF",
-              display: "flex",
-              flexDirection: "column",
-              gap: "10px",
-            }}
-          >
-            <span style={{ fontSize: "12.5px", fontWeight: 500, color: "#6B7280" }}>
-              Total Visits
-            </span>
-            <strong
-              data-testid="kpi-total-visits"
-              style={{
-                fontSize: "30px",
-                fontWeight: 600,
-                lineHeight: 1.1,
-                color: "#111827",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
+          <div className="admin-card admin-kpi-card">
+            <div className="admin-kpi-top">
+              <span className="admin-kpi-label">Total Visits</span>
+            </div>
+            <strong data-testid="kpi-total-visits" className="admin-kpi-value">
               {overview.totalVisits}
             </strong>
+            <p className="admin-kpi-hint">30-minute deduplicated sessions</p>
           </div>
 
           {/* 3. Active Now */}
-          <div
-            style={{
-              border: "1px solid #E5E7EB",
-              borderRadius: "10px",
-              padding: "18px 20px",
-              background: "#FFFFFF",
-              display: "flex",
-              flexDirection: "column",
-              gap: "10px",
-            }}
-          >
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                fontSize: "12.5px",
-                fontWeight: 500,
-                color: "#6B7280",
-              }}
-            >
-              <span
-                aria-hidden="true"
-                style={{
-                  width: "8px",
-                  height: "8px",
-                  borderRadius: "50%",
-                  background: "#10B981",
-                  display: "inline-block",
-                }}
-              />
-              Active Now
-            </span>
-            <strong
-              data-testid="kpi-active-now"
-              style={{
-                fontSize: "30px",
-                fontWeight: 600,
-                lineHeight: 1.1,
-                color: "#111827",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
+          <div className="admin-card admin-kpi-card">
+            <div className="admin-kpi-top">
+              <span className="admin-kpi-label">
+                <span aria-hidden="true" className="admin-status-dot is-online" />
+                Active Now
+              </span>
+            </div>
+            <strong data-testid="kpi-active-now" className="admin-kpi-value">
               {overview.activeNow}
             </strong>
+            <p className="admin-kpi-hint">
+              Active within {overview.activeWindowMinutes}-minute window
+            </p>
           </div>
 
           {/* 4. Total Signups */}
-          <div
-            style={{
-              border: "1px solid #E5E7EB",
-              borderRadius: "10px",
-              padding: "18px 20px",
-              background: "#FFFFFF",
-              display: "flex",
-              flexDirection: "column",
-              gap: "10px",
-            }}
-          >
-            <span style={{ fontSize: "12.5px", fontWeight: 500, color: "#6B7280" }}>
-              Total Signups
-            </span>
-            <strong
-              data-testid="kpi-total-signups"
-              style={{
-                fontSize: "30px",
-                fontWeight: 600,
-                lineHeight: 1.1,
-                color: "#111827",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
+          <div className="admin-card admin-kpi-card">
+            <div className="admin-kpi-top">
+              <span className="admin-kpi-label">Total Signups</span>
+            </div>
+            <strong data-testid="kpi-total-signups" className="admin-kpi-value">
               {overview.totalSignups}
             </strong>
+            <p className="admin-kpi-hint">Registered Gocara accounts</p>
           </div>
         </section>
 
-        {/* Block 2 — Input Type Split */}
-        <section
-          aria-labelledby="input-type-split-heading"
-          style={{
-            border: "1px solid #E5E7EB",
-            borderRadius: "10px",
-            padding: "18px 20px",
-            background: "#FFFFFF",
-            marginBottom: "24px",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "baseline",
-              gap: "12px",
-              marginBottom: "12px",
-              flexWrap: "wrap",
-            }}
-          >
-            <h2
-              id="input-type-split-heading"
-              style={{ margin: 0, fontSize: "14px", fontWeight: 600, color: "#111827" }}
-            >
-              Input Type Split
-            </h2>
-            <span
-              style={{
-                fontSize: "12px",
-                color: "#6B7280",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {split.total} total inputs
-            </span>
-          </div>
+        {/* Block 2 — Primary Analytics Row: Audits Trend + Input Type Split Donut */}
+        <section aria-label="Audit analytics" className="admin-analytics-primary">
+          <TimeSeriesAreaChart
+            title="Audits Over Time"
+            subtitle="Completed & tracked audits"
+            timestamps={auditTimestamps}
+            referenceIso={overview.generatedAt}
+            accentColor="#111622"
+            unitLabel="audits"
+            testId="chart-audits-over-time"
+          />
 
-          {split.total === 0 ? (
-            <p style={{ margin: 0, fontSize: "13.5px", color: "#6B7280" }}>No input activity yet</p>
-          ) : (
-            <>
-              <div
-                aria-label="Input distribution bar"
-                style={{
-                  display: "flex",
-                  width: "100%",
-                  height: "10px",
-                  borderRadius: "999px",
-                  overflow: "hidden",
-                  background: "#F3F4F6",
-                  marginBottom: "12px",
-                }}
-              >
-                {splitSegments.map((seg) =>
-                  seg.count > 0 ? (
-                    <div
-                      key={seg.key}
-                      title={`${seg.label}: ${seg.pct}% (${seg.count})`}
-                      style={{
-                        width: `${(seg.count / split.total) * 100}%`,
-                        background: seg.color,
-                      }}
-                    />
-                  ) : null,
-                )}
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: "18px",
-                  fontSize: "13px",
-                  color: "#111827",
-                }}
-              >
-                {splitSegments.map((seg) => (
-                  <div
-                    key={seg.key}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: "9px",
-                        height: "9px",
-                        borderRadius: "2px",
-                        background: seg.color,
-                        display: "inline-block",
-                      }}
-                    />
-                    <span style={{ fontWeight: 500 }}>{seg.label}</span>
-                    <span style={{ color: "#6B7280" }}>
-                      {seg.pct}% ({seg.count})
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
+          <InputTypeDonutChart total={split.total} segments={splitSegments} />
         </section>
 
-        {/* Block 3 — Recent User Activity & Sessions */}
+        {/* Block 3 — Secondary Analytics Row: Visits + Signups Over Time */}
+        <section aria-label="Traffic and signup trends" className="admin-analytics-secondary">
+          <TimeSeriesAreaChart
+            title="Visits Over Time"
+            subtitle="Public route traffic"
+            timestamps={visitTimestamps}
+            referenceIso={overview.generatedAt}
+            accentColor="#059669"
+            unitLabel="visits"
+            testId="chart-visits-over-time"
+          />
+
+          <TimeSeriesAreaChart
+            title="Signups Over Time"
+            subtitle="Account registrations"
+            timestamps={signupTimestamps}
+            referenceIso={overview.generatedAt}
+            accentColor="#0F766E"
+            unitLabel="signups"
+            testId="chart-signups-over-time"
+          />
+        </section>
+
+        {/* Block 4 — Recent User Activity & Sessions */}
         <section
           aria-labelledby="user-activity-heading"
-          style={{
-            border: "1px solid #E5E7EB",
-            borderRadius: "10px",
-            padding: "20px",
-            background: "#FFFFFF",
-          }}
+          className="admin-card admin-activity-card"
         >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: "12px",
-              flexWrap: "wrap",
-              marginBottom: "16px",
-            }}
-          >
-            <h2
-              id="user-activity-heading"
-              style={{ margin: 0, fontSize: "15px", fontWeight: 600, color: "#111827" }}
-            >
-              Recent User Activity &amp; Sessions
-            </h2>
+          <div className="admin-card-header">
+            <div>
+              <h2 id="user-activity-heading" className="admin-card-title">
+                Recent User Activity &amp; Sessions
+              </h2>
+              <p className="admin-card-subtitle">
+                {userActivity.length} registered {userActivity.length === 1 ? "account" : "accounts"}
+              </p>
+            </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+            <div className="admin-activity-controls">
               <input
                 type="search"
                 aria-label="Search users"
                 placeholder="Search users..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                style={{
-                  padding: "7px 11px",
-                  borderRadius: "8px",
-                  border: "1px solid #E5E7EB",
-                  background: "#FFFFFF",
-                  color: "#111827",
-                  fontSize: "13px",
-                  minWidth: "200px",
-                }}
+                className="admin-search-input"
               />
 
               <div
                 role="group"
                 aria-label="Filter users by status"
-                style={{
-                  display: "inline-flex",
-                  border: "1px solid #E5E7EB",
-                  borderRadius: "8px",
-                  overflow: "hidden",
-                }}
+                className="admin-segmented"
               >
-                {STATUS_FILTERS.map((opt, idx) => {
+                {STATUS_FILTERS.map((opt) => {
                   const active = statusFilter === opt.value;
                   return (
                     <button
@@ -573,16 +357,7 @@ export function AdminDashboard({
                       type="button"
                       onClick={() => setStatusFilter(opt.value)}
                       aria-pressed={active}
-                      style={{
-                        padding: "7px 11px",
-                        border: "none",
-                        borderRight: idx < STATUS_FILTERS.length - 1 ? "1px solid #E5E7EB" : "none",
-                        background: active ? "#111827" : "#FFFFFF",
-                        color: active ? "#FFFFFF" : "#6B7280",
-                        fontSize: "12.5px",
-                        fontWeight: 500,
-                        cursor: "pointer",
-                      }}
+                      className={`admin-segmented-btn admin-segmented-btn-lg ${active ? "is-active" : ""}`}
                     >
                       {opt.label}
                     </button>
@@ -593,80 +368,86 @@ export function AdminDashboard({
           </div>
 
           {userActivity.length === 0 ? (
-            <p style={{ margin: 0, fontSize: "13.5px", color: "#6B7280" }}>
-              No registered users yet
-            </p>
-          ) : filteredUsers.length === 0 ? (
-            <p style={{ margin: 0, fontSize: "13.5px", color: "#6B7280" }}>
-              No users match your filter
-            </p>
-          ) : (
-            <div style={{ overflowX: "auto" }}>
-              <table
-                style={{
-                  width: "100%",
-                  borderCollapse: "collapse",
-                  fontSize: "13px",
-                  textAlign: "left",
-                }}
+            <div className="admin-empty-users" role="status">
+              <svg
+                aria-hidden="true"
+                width="26"
+                height="26"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#9CA3AF"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
               >
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+              <p className="admin-empty-users-title">No registered users yet</p>
+              <p className="admin-empty-users-sub">
+                User profiles, live status indicators, and audit counts will appear here once accounts register.
+              </p>
+            </div>
+          ) : filteredUsers.length === 0 ? (
+            <div className="admin-empty-users" role="status">
+              <p className="admin-empty-users-title">No users match your filter</p>
+              <p className="admin-empty-users-sub">
+                Clear the search box or switch the status filter to view registered accounts.
+              </p>
+            </div>
+          ) : (
+            <div className="admin-table-wrap">
+              <table className="admin-table">
                 <thead>
-                  <tr style={{ borderBottom: "1px solid #E5E7EB", color: "#6B7280", fontSize: "12px" }}>
-                    <th style={{ padding: "8px 12px 10px 0", fontWeight: 500 }}>User</th>
-                    <th style={{ padding: "8px 12px 10px", fontWeight: 500 }}>Status</th>
-                    <th style={{ padding: "8px 12px 10px", fontWeight: 500 }}>Login Time</th>
-                    <th style={{ padding: "8px 12px 10px", fontWeight: 500 }}>Logout / Last Active</th>
-                    <th style={{ padding: "8px 12px 10px", fontWeight: 500 }}>Audits Run</th>
-                    <th style={{ padding: "8px 0 10px 12px", fontWeight: 500 }}>Input Used</th>
+                  <tr>
+                    <th>User</th>
+                    <th>Status</th>
+                    <th>Login Time</th>
+                    <th>Logout / Last Active</th>
+                    <th>Audits Run</th>
+                    <th>Input Used</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredUsers.map((row) => {
                     const isOnline = row.status === "online";
+                    const initials = getUserInitials(row.name, row.email);
                     return (
-                      <tr key={row.id} style={{ borderBottom: "1px solid #F3F4F6" }}>
-                        <td style={{ padding: "12px 12px 12px 0" }}>
-                          <div style={{ fontWeight: 500, color: "#111827" }}>{row.name}</div>
-                          <div
-                            style={{
-                              fontSize: "12px",
-                              color: "#6B7280",
-                              fontFamily: "var(--font-mono, monospace)",
-                            }}
-                          >
-                            {row.email}
+                      <tr key={row.id}>
+                        <td>
+                          <div className="admin-user-cell">
+                            <span
+                              aria-hidden="true"
+                              className={`admin-avatar ${isOnline ? "is-online" : ""}`}
+                            >
+                              {initials}
+                            </span>
+                            <div>
+                              <div className="admin-user-name">{row.name}</div>
+                              <div className="admin-user-email">{row.email}</div>
+                            </div>
                           </div>
                         </td>
-                        <td style={{ padding: "12px", whiteSpace: "nowrap" }}>
+                        <td>
                           <span
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "6px",
-                              color: isOnline ? "#111827" : "#6B7280",
-                              fontWeight: 500,
-                            }}
+                            className={`admin-status-badge ${isOnline ? "is-online" : "is-offline"}`}
                           >
                             <span
                               aria-hidden="true"
-                              style={{
-                                width: "8px",
-                                height: "8px",
-                                borderRadius: "50%",
-                                background: isOnline ? "#10B981" : "#9CA3AF",
-                                display: "inline-block",
-                              }}
+                              className={`admin-status-dot ${isOnline ? "is-online" : "is-offline"}`}
                             />
                             {isOnline ? "Online" : "Offline"}
                           </span>
                         </td>
-                        <td style={{ padding: "12px", color: "#374151", whiteSpace: "nowrap" }}>
+                        <td suppressHydrationWarning style={{ color: "#3C4453", whiteSpace: "nowrap" }}>
                           {formatAdminTimestamp(row.loginTime)}
                         </td>
                         <td
+                          suppressHydrationWarning
                           style={{
-                            padding: "12px",
-                            color: isOnline ? "#059669" : "#374151",
+                            color: isOnline ? "#065F46" : "#3C4453",
                             fontWeight: isOnline ? 500 : 400,
                             whiteSpace: "nowrap",
                           }}
@@ -675,16 +456,25 @@ export function AdminDashboard({
                         </td>
                         <td
                           style={{
-                            padding: "12px",
-                            color: "#111827",
-                            fontWeight: 500,
+                            color: "#111622",
+                            fontWeight: 600,
                             fontVariantNumeric: "tabular-nums",
                           }}
                         >
                           {row.auditsRun}
                         </td>
-                        <td style={{ padding: "12px 0 12px 12px", color: "#374151" }}>
-                          {row.inputsUsed.length > 0 ? row.inputsUsed.join(", ") : "—"}
+                        <td>
+                          {row.inputsUsed.length > 0 ? (
+                            <div className="admin-input-tags">
+                              {row.inputsUsed.map((inp) => (
+                                <span key={inp} className="admin-input-tag">
+                                  {inp}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span style={{ color: "#9CA3AF" }}>—</span>
+                          )}
                         </td>
                       </tr>
                     );
