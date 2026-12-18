@@ -2,21 +2,33 @@ import os from "node:os";
 import path from "node:path";
 import { JsonFileStorageAdapter } from "./adapters/json-file-adapter.ts";
 import { MemoryStorageAdapter } from "./adapters/memory-adapter.ts";
+import {
+  PostgresStorageAdapter,
+  resolvePostgresConnectionString,
+  type PostgresQueryExecutor,
+} from "./postgres-storage.ts";
 import type {
   AuditRepository,
+  BetaRepository,
   CertificateRepository,
   DesignInputRepository,
   ProjectRepository,
+  SessionActivityRepository,
   StorageAdapter,
   UserRepository,
   VersionRepository,
+  VisitRepository,
 } from "./interfaces.ts";
 import { StorageAuditRepository } from "./repositories/audit-repository.ts";
+import { StorageBetaRepository } from "./repositories/beta-repository.ts";
 import { StorageCertificateRepository } from "./repositories/certificate-repository.ts";
 import { StorageDesignInputRepository } from "./repositories/design-input-repository.ts";
+import { createPostgresRepositories } from "./repositories/postgres-repositories.ts";
 import { StorageProjectRepository } from "./repositories/project-repository.ts";
+import { StorageSessionActivityRepository } from "./repositories/session-activity-repository.ts";
 import { StorageUserRepository } from "./repositories/user-repository.ts";
 import { StorageVersionRepository } from "./repositories/version-repository.ts";
+import { StorageVisitRepository } from "./repositories/visit-repository.ts";
 import type { DatabaseSchema } from "./schema.ts";
 import { INITIAL_DATABASE_SCHEMA } from "./schema.ts";
 import { seedDemoData } from "./seed.ts";
@@ -29,21 +41,48 @@ export class GocaraDatabase {
   readonly versions: VersionRepository;
   readonly designInputs: DesignInputRepository;
   readonly certificates: CertificateRepository;
+  readonly userSessions: SessionActivityRepository;
+  readonly appVisits: VisitRepository;
+  readonly beta: BetaRepository;
 
+  private readonly postgresAdapter: PostgresStorageAdapter | null;
   private isInitialized = false;
 
   constructor(adapter: StorageAdapter<DatabaseSchema>) {
     this.adapter = adapter;
-    this.users = new StorageUserRepository(adapter);
-    this.projects = new StorageProjectRepository(adapter);
-    this.audits = new StorageAuditRepository(adapter);
-    this.versions = new StorageVersionRepository(adapter);
-    this.designInputs = new StorageDesignInputRepository(adapter);
-    this.certificates = new StorageCertificateRepository(adapter);
+    if (adapter instanceof PostgresStorageAdapter) {
+      this.postgresAdapter = adapter;
+      const pgRepos = createPostgresRepositories(adapter);
+      this.users = pgRepos.users;
+      this.projects = pgRepos.projects;
+      this.audits = pgRepos.audits;
+      this.versions = pgRepos.versions;
+      this.designInputs = pgRepos.designInputs;
+      this.certificates = pgRepos.certificates;
+      this.userSessions = pgRepos.userSessions;
+      this.appVisits = pgRepos.appVisits;
+      this.beta = pgRepos.beta;
+    } else {
+      this.postgresAdapter = null;
+      this.users = new StorageUserRepository(adapter);
+      this.projects = new StorageProjectRepository(adapter);
+      this.audits = new StorageAuditRepository(adapter);
+      this.versions = new StorageVersionRepository(adapter);
+      this.designInputs = new StorageDesignInputRepository(adapter);
+      this.certificates = new StorageCertificateRepository(adapter);
+      this.userSessions = new StorageSessionActivityRepository(adapter);
+      this.appVisits = new StorageVisitRepository(adapter);
+      this.beta = new StorageBetaRepository(adapter);
+    }
   }
 
   async init(): Promise<void> {
     if (this.isInitialized) return;
+    if (this.postgresAdapter) {
+      await this.postgresAdapter.ensureInitialized();
+      this.isInitialized = true;
+      return;
+    }
     const current = await this.adapter.read();
     const seeded = seedDemoData(current);
     if (
@@ -57,6 +96,13 @@ export class GocaraDatabase {
   }
 
   async reset(): Promise<void> {
+    if (
+      this.postgresAdapter &&
+      process.env.NODE_ENV === "production" &&
+      process.env.GOCARA_ALLOW_POSTGRES_RESET !== "true"
+    ) {
+      throw new Error("Database reset is disabled on PostgreSQL in production.");
+    }
     const seeded = seedDemoData(INITIAL_DATABASE_SCHEMA);
     await this.adapter.write(seeded);
     this.isInitialized = true;
@@ -71,6 +117,7 @@ export interface GetDatabaseOptions {
   memory?: boolean;
   filePath?: string;
   forceNew?: boolean;
+  postgresExecutor?: PostgresQueryExecutor;
 }
 
 function resolveDefaultDataDir(): string {
@@ -82,27 +129,39 @@ function resolveDefaultDataDir(): string {
   return ".gocara-data";
 }
 
+function createStorageAdapter(options?: GetDatabaseOptions): StorageAdapter<DatabaseSchema> {
+  const useMemory = Boolean(options?.memory || process.env.GOCARA_DB_MEMORY === "true");
+  if (useMemory) {
+    return new MemoryStorageAdapter(seedDemoData(INITIAL_DATABASE_SCHEMA));
+  }
+
+  if (options?.filePath) {
+    return new JsonFileStorageAdapter(
+      options.filePath,
+      seedDemoData(INITIAL_DATABASE_SCHEMA),
+    );
+  }
+
+  if (options?.postgresExecutor) {
+    return new PostgresStorageAdapter(options.postgresExecutor);
+  }
+
+  const connectionString = resolvePostgresConnectionString();
+  if (connectionString) {
+    return new PostgresStorageAdapter(connectionString);
+  }
+
+  const filePath = path.join(resolveDefaultDataDir(), "gocara.json");
+  return new JsonFileStorageAdapter(filePath, seedDemoData(INITIAL_DATABASE_SCHEMA));
+}
+
 export function getDatabase(options?: GetDatabaseOptions): GocaraDatabase {
   if (options?.forceNew) {
-    const adapter = options.memory
-      ? new MemoryStorageAdapter(seedDemoData(INITIAL_DATABASE_SCHEMA))
-      : new JsonFileStorageAdapter(
-        options.filePath || path.join(resolveDefaultDataDir(), "gocara.json"),
-        seedDemoData(INITIAL_DATABASE_SCHEMA),
-      );
-    return new GocaraDatabase(adapter);
+    return new GocaraDatabase(createStorageAdapter(options));
   }
 
   if (!globalThis.__gocaraDatabase) {
-    const useMemory = options?.memory || process.env.GOCARA_DB_MEMORY === "true";
-    const dataDir = resolveDefaultDataDir();
-    const filePath = options?.filePath || path.join(dataDir, "gocara.json");
-
-    const adapter = useMemory
-      ? new MemoryStorageAdapter(seedDemoData(INITIAL_DATABASE_SCHEMA))
-      : new JsonFileStorageAdapter(filePath, seedDemoData(INITIAL_DATABASE_SCHEMA));
-
-    globalThis.__gocaraDatabase = new GocaraDatabase(adapter);
+    globalThis.__gocaraDatabase = new GocaraDatabase(createStorageAdapter(options));
   }
 
   return globalThis.__gocaraDatabase;

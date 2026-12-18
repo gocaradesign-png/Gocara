@@ -73,6 +73,11 @@ export class StorageAuditRepository implements AuditRepository {
     return data.issues.filter((i) => i.auditId === auditId);
   }
 
+  async list(): Promise<AuditRecord[]> {
+    const data = await this.adapter.read();
+    return [...data.audits];
+  }
+
   async delete(id: string): Promise<boolean> {
     let deleted = false;
     await this.adapter.update((data) => {

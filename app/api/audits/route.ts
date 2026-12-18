@@ -11,6 +11,10 @@ import {
   buildEvidenceSnapshotFromPngAnalysis,
   type AuditEvidenceSnapshot,
 } from "@/lib/audit/dual-axis-engine";
+import { getSession } from "@/lib/auth/server";
+import { BETA_DEMO_PROJECT_ID } from "@/lib/beta/early-access";
+import { getDatabase } from "@/lib/db";
+import { DEMO_USER_ID } from "@/lib/db/seed";
 
 const MAX_AUDIT_REQUEST_BYTES = MAX_SCREENSHOT_BYTES + 512 * 1024;
 const MAX_EVIDENCE_JSON_BYTES = 384 * 1024;
@@ -244,6 +248,84 @@ export async function POST(request: Request) {
       projectId,
       inputIds: auditRequest.inputs.map((input) => input.id),
     });
+
+    // Persist real non-demo audits and design inputs so Admin overview and per-user activity
+    // reflect actual executed audits across server instances.
+    try {
+      const session = await getSession().catch(() => null);
+      const userId = session && !session.user.isGuest ? session.user.id : undefined;
+      if (projectId !== BETA_DEMO_PROJECT_ID && userId !== DEMO_USER_ID) {
+        const db = getDatabase();
+        await db.init();
+        const inputSource =
+          sourceValue === "website-capture"
+            ? "website-capture"
+            : sourceValue === "figma-capture"
+            ? "figma-capture"
+            : "uploaded-screenshot";
+        const persistedInputId = `inp-${projectId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        await db.designInputs.create({
+          id: persistedInputId,
+          projectId,
+          kind:
+            inputSource === "website-capture"
+              ? "website"
+              : inputSource === "figma-capture"
+              ? "figma"
+              : "screenshot",
+          status: "ready",
+          createdAt: now,
+          source: inputSource,
+          file: {
+            name: image.fileName,
+            mimeType: image.mimeType,
+            sizeBytes: image.sizeBytes,
+          },
+          ...(websiteCaptureMetadata ? { website: { url: websiteCaptureMetadata.url } } : {}),
+          ...(figmaCaptureMetadata
+            ? {
+                figma: {
+                  fileKey: figmaCaptureMetadata.fileKey,
+                  ...(figmaCaptureMetadata.nodeId ? { nodeId: figmaCaptureMetadata.nodeId } : {}),
+                  connectionState: "connected" as const,
+                },
+              }
+            : {}),
+        });
+        await db.audits.create({
+          id: validatedResult.audit.id,
+          projectId,
+          inputIds: [persistedInputId],
+          inputSource,
+          ...(userId ? { userId } : {}),
+          status: validatedResult.audit.status,
+          score: validatedResult.score,
+          issueIds: validatedResult.issues.map((issue) => issue.id),
+          recommendationIds: validatedResult.recommendations.map((rec) => rec.id),
+          provider: selection.provider.id,
+          createdAt: now,
+          completedAt: new Date().toISOString(),
+        });
+        if (validatedResult.issues.length > 0) {
+          await db.audits.saveIssues(
+            validatedResult.issues.map((issue) => ({
+              id: issue.id,
+              auditId: validatedResult.audit.id,
+              category: issue.category,
+              severity: issue.severity,
+              title: issue.title,
+              summary: issue.summary,
+              problem: issue.problem,
+              whyItMatters: issue.whyItMatters,
+              ...(issue.evidence ? { evidence: issue.evidence } : {}),
+              createdAt: issue.createdAt || now,
+            })),
+          );
+        }
+      }
+    } catch {
+      // Non-fatal persistence guard so audit response never fails on storage contention
+    }
 
     return NextResponse.json({
       ...validatedResult,

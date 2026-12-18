@@ -8,8 +8,14 @@ import {
   base64UrlEncode,
   base64UrlDecode,
 } from "./crypto.ts";
-import { AuthService, validateEmail, validatePassword } from "./service.ts";
-import { InMemoryUserStore } from "./store.ts";
+import { AuthService, getAuthService, validateEmail, validatePassword } from "./service.ts";
+import { getUserStore, InMemoryUserStore } from "./store.ts";
+import {
+  GocaraDatabase,
+  INITIAL_DATABASE_SCHEMA,
+  MemoryStorageAdapter,
+  seedDemoData,
+} from "../db/index.ts";
 import type { UserSession } from "./types.ts";
 
 test("password hashing generates a PBKDF2 salt-hash string and verifies correctly", async () => {
@@ -257,5 +263,115 @@ test("AuthService handles demo login, bad credentials, and user lifecycle", asyn
   assert.equal(dupResult.status, "error");
   if (dupResult.status === "error") {
     assert.ok(dupResult.reason.includes("already registered"));
+  }
+});
+
+test("InMemoryUserStore treats db.users as authoritative for create, update, delete, and cross-instance isolation", async () => {
+  const dbA = new GocaraDatabase(new MemoryStorageAdapter(seedDemoData(INITIAL_DATABASE_SCHEMA)));
+  await dbA.init();
+  const storeA = new InMemoryUserStore(dbA.users);
+  const authA = new AuthService(storeA);
+
+  // 1. User created directly through db.users is immediately visible via storeA and AuthService
+  const passwordHash = await hashPassword("SharedDbPass123!");
+  const createdOutside = await dbA.users.create({
+    id: "usr-shared-1",
+    email: "shared.user@example.com",
+    name: "Shared User",
+    passwordHash,
+    createdAt: "2026-12-18T10:00:00.000Z",
+    isGuest: false,
+  });
+
+  const foundByEmail = await storeA.getUserByEmail("SHARED.USER@EXAMPLE.COM");
+  assert.equal(foundByEmail?.id, createdOutside.id);
+  const foundById = await storeA.getUserById(createdOutside.id);
+  assert.equal(foundById?.email, "shared.user@example.com");
+
+  const signInResult = await authA.signIn({
+    email: "shared.user@example.com",
+    password: "SharedDbPass123!",
+  });
+  assert.equal(signInResult.status, "authenticated");
+
+  // Even after hydrating/caching, external updates via db.users and store.updateUser are reflected immediately
+  await dbA.users.update(createdOutside.id, {
+    name: "Updated Externally",
+    email: "renamed.external@example.com",
+  });
+  assert.equal(await storeA.getUserByEmail("shared.user@example.com"), null);
+  const afterExternalUpdate = await storeA.getUserByEmail("renamed.external@example.com");
+  assert.equal(afterExternalUpdate?.name, "Updated Externally");
+
+  const afterStoreUpdate = await storeA.updateUser(createdOutside.id, {
+    name: "Updated Via Store",
+  });
+  assert.equal(afterStoreUpdate?.name, "Updated Via Store");
+  assert.equal((await storeA.getUserById(createdOutside.id))?.name, "Updated Via Store");
+
+  // Deleting via storeUser or db.users removes user immediately from subsequent lookups
+  assert.equal(await storeA.deleteUser(createdOutside.id), true);
+  assert.equal(await storeA.getUserById(createdOutside.id), null);
+  assert.equal(await storeA.getUserByEmail("renamed.external@example.com"), null);
+
+  const createdViaStore = await storeA.createUser({
+    id: "usr-store-2",
+    email: "store.two@example.com",
+    name: "Store Two",
+    passwordHash,
+    createdAt: "2026-12-18T10:05:00.000Z",
+    isGuest: false,
+  });
+  assert.equal((await storeA.getUserByEmail("store.two@example.com"))?.id, "usr-store-2");
+
+  // Hydrated stateless user in DB-backed mode must not leak into authoritative lookups when deleted from DB
+  storeA.hydrateVerifiedUser({
+    id: createdViaStore.id,
+    email: createdViaStore.email,
+    name: createdViaStore.name,
+    createdAt: createdViaStore.createdAt,
+    isGuest: false,
+  });
+  await dbA.users.delete(createdViaStore.id);
+  assert.equal(await storeA.getUserByEmail("store.two@example.com"), null);
+  assert.equal(await storeA.getUserById("usr-store-2"), null);
+
+  // Separate database/store instance does not see stale users from dbA/storeA
+  const dbB = new GocaraDatabase(new MemoryStorageAdapter(seedDemoData(INITIAL_DATABASE_SCHEMA)));
+  await dbB.init();
+  const storeB = new InMemoryUserStore(dbB.users);
+  assert.equal(await storeB.getUserByEmail("shared.user@example.com"), null);
+
+  // Global getUserStore / getAuthService recreate cached instance when database instance changes
+  const prevDb = globalThis.__gocaraDatabase;
+  const prevStore = globalThis.__gocaraUserStore;
+  try {
+    globalThis.__gocaraDatabase = dbA;
+    globalThis.__gocaraUserStore = undefined;
+    const globalStoreA = getUserStore();
+    const globalAuthA = getAuthService();
+    assert.equal(globalStoreA.usesRepository(dbA.users), true);
+    assert.equal(globalAuthA.usesStore(globalStoreA), true);
+
+    await dbA.users.create({
+      id: "usr-only-in-a",
+      email: "only.in.a@example.com",
+      name: "Only In A",
+      passwordHash,
+      createdAt: "2026-12-18T10:10:00.000Z",
+      isGuest: false,
+    });
+    assert.ok((await globalStoreA.getUserByEmail("only.in.a@example.com")) !== null);
+
+    globalThis.__gocaraDatabase = dbB;
+    const globalStoreB = getUserStore();
+    const globalAuthB = getAuthService();
+    assert.notEqual(globalStoreB, globalStoreA);
+    assert.notEqual(globalAuthB, globalAuthA);
+    assert.equal(globalStoreB.usesRepository(dbB.users), true);
+    assert.equal(await globalStoreB.getUserByEmail("only.in.a@example.com"), null);
+  } finally {
+    globalThis.__gocaraDatabase = prevDb;
+    globalThis.__gocaraUserStore = prevStore;
   }
 });

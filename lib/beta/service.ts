@@ -50,6 +50,10 @@ export class BetaService {
     this.db = db ?? getDatabase();
   }
 
+  usesDatabase(db: GocaraDatabase): boolean {
+    return this.db === db;
+  }
+
   async submitFeedback(input: SubmitBetaFeedbackInput): Promise<BetaFeedbackRecord> {
     await this.db.init();
 
@@ -113,30 +117,15 @@ export class BetaService {
       createdAt: record.createdAt,
     };
 
-    await this.db.adapter.update((data) => {
-      if (!Array.isArray(data.betaFeedbacks)) {
-        data.betaFeedbacks = [];
-      }
-      if (!Array.isArray(data.betaEvents)) {
-        data.betaEvents = [];
-      }
-      data.betaFeedbacks.unshift(record);
-      if (data.betaFeedbacks.length > 500) {
-        data.betaFeedbacks = data.betaFeedbacks.slice(0, 500);
-      }
-      data.betaEvents.unshift(eventRecord);
-      if (data.betaEvents.length > 1000) {
-        data.betaEvents = data.betaEvents.slice(0, 1000);
-      }
-    });
+    await this.db.beta.createFeedback(record);
+    await this.db.beta.recordEvent(eventRecord);
 
     return record;
   }
 
   async listFeedback(userId?: string): Promise<BetaFeedbackRecord[]> {
     await this.db.init();
-    const data = await this.db.adapter.read();
-    const all = Array.isArray(data.betaFeedbacks) ? data.betaFeedbacks : [];
+    const all = await this.db.beta.listFeedback();
     if (!userId) return all;
     return all.filter((item) => !item.userId || item.userId === userId);
   }
@@ -158,31 +147,23 @@ export class BetaService {
       createdAt: new Date().toISOString(),
     };
 
-    await this.db.adapter.update((data) => {
-      if (!Array.isArray(data.betaEvents)) {
-        data.betaEvents = [];
-      }
-      data.betaEvents.unshift(record);
-      if (data.betaEvents.length > 1000) {
-        data.betaEvents = data.betaEvents.slice(0, 1000);
-      }
-    });
+    await this.db.beta.recordEvent(record);
 
     return record;
   }
 
   async listUsageEvents(): Promise<BetaUsageEventRecord[]> {
     await this.db.init();
-    const data = await this.db.adapter.read();
-    return Array.isArray(data.betaEvents) ? data.betaEvents : [];
+    return this.db.beta.listEvents();
   }
 }
 
 let defaultBetaService: BetaService | null = null;
 
 export function getBetaService(): BetaService {
-  if (!defaultBetaService) {
-    defaultBetaService = new BetaService();
+  const db = getDatabase();
+  if (!defaultBetaService || !defaultBetaService.usesDatabase(db)) {
+    defaultBetaService = new BetaService(db);
   }
   return defaultBetaService;
 }

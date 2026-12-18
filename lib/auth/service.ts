@@ -38,6 +38,10 @@ export class AuthService implements AuthProvider {
     this.store = store ?? getUserStore();
   }
 
+  usesStore(store: InMemoryUserStore): boolean {
+    return this.store === store;
+  }
+
   async signIn(credentials: AuthCredentials): Promise<AuthResult> {
     if (credentials.isGuest) {
       return {
@@ -274,8 +278,9 @@ export class AuthService implements AuthProvider {
 let defaultAuthService: AuthService | null = null;
 
 export function getAuthService(): AuthService {
-  if (!defaultAuthService) {
-    defaultAuthService = new AuthService();
+  const store = getUserStore();
+  if (!defaultAuthService || !defaultAuthService.usesStore(store)) {
+    defaultAuthService = new AuthService(store);
   }
   return defaultAuthService;
 }

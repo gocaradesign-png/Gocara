@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthService, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { recordUserLoginActivity } from "@/lib/analytics/tracking";
 
 export async function POST(request: Request): Promise<NextResponse> {
   try {
@@ -33,6 +34,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
 
     if (result.status === "authenticated") {
+      const verifiedSession = await authService.verifySession(result.sessionToken);
+      if (verifiedSession) {
+        await recordUserLoginActivity(verifiedSession);
+      }
+
       const response = NextResponse.json(
         { user: result.user },
         { status: 200, headers: { "Cache-Control": "no-store" } },

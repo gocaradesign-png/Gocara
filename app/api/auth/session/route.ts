@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthService, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { recordUserHeartbeat } from "@/lib/analytics/tracking";
 
 export async function GET(request: Request): Promise<NextResponse> {
   try {
@@ -43,6 +44,8 @@ export async function GET(request: Request): Promise<NextResponse> {
       });
       return response;
     }
+
+    await recordUserHeartbeat(session);
 
     const { googleSub: _omittedGoogleSub, ...publicSession } = session;
     void _omittedGoogleSub;

@@ -1,220 +1,37 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
-import { AppShell } from "@/components/app-shell";
-import type {
-  AdminActivityItem,
-  AdminDashboardSnapshot,
-  AdminFeedbackSummary,
-  AdminOverviewResponse,
-  AdminUserSummary,
-} from "@/lib/admin/service";
+import { useMemo, useState } from "react";
+import {
+  buildUserActivityCsv,
+  type AdminDashboardSnapshot,
+  type AdminOverviewResponse,
+  type AdminPeriod,
+  type AdminUserActivityRow,
+} from "@/lib/admin/csv";
 
-function formatAdminDate(iso: string | null | undefined): string {
+const PERIOD_OPTIONS: ReadonlyArray<{ value: AdminPeriod; label: string }> = [
+  { value: "today", label: "Today" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "all", label: "All" },
+];
+
+const STATUS_FILTERS: ReadonlyArray<{ value: "all" | "online" | "offline"; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "online", label: "Online" },
+  { value: "offline", label: "Offline" },
+];
+
+function formatAdminTimestamp(iso: string | null): string {
   if (!iso) return "—";
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return iso;
   return new Date(parsed).toLocaleString("en-US", {
-    year: "numeric",
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
-}
-
-function formatFeedbackTypeLabel(type: AdminFeedbackSummary["type"]): string {
-  switch (type) {
-    case "bug":
-      return "Bug Report";
-    case "ux-problem":
-      return "UX Problem";
-    case "feature-request":
-      return "Suggestion";
-    default:
-      return "General";
-  }
-}
-
-function formatStatusLabel(status: string): string {
-  if (status === "recorded-locally") return "Recorded";
-  if (status === "registered") return "Registered";
-  return status;
-}
-
-function getKindPillStyle(kindOrType: string): {
-  background: string;
-  color: string;
-  borderColor: string;
-} {
-  if (kindOrType === "suggestion" || kindOrType === "feature-request") {
-    return {
-      background: "#edf5ef",
-      color: "#166534",
-      borderColor: "#c5decb",
-    };
-  }
-  if (kindOrType === "bug") {
-    return {
-      background: "#fef2f2",
-      color: "#991b1b",
-      borderColor: "#fecaca",
-    };
-  }
-  return {
-    background: "#f7f5ed",
-    color: "#3c4453",
-    borderColor: "#e6e3da",
-  };
-}
-
-function SubmissionSection({
-  id,
-  title,
-  items,
-  totalCount,
-  emptyLabel,
-}: {
-  id: string;
-  title: string;
-  items: AdminFeedbackSummary[];
-  totalCount: number;
-  emptyLabel: string;
-}) {
-  return (
-    <section
-      aria-labelledby={id}
-      className="luxury-card"
-      style={{
-        background: "#ffffff",
-        border: "1px solid #e6e3da",
-        borderRadius: "14px",
-        padding: "20px 24px",
-        marginBottom: "20px",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "baseline",
-          marginBottom: "14px",
-          gap: "12px",
-          flexWrap: "wrap",
-        }}
-      >
-        <h2
-          id={id}
-          style={{ margin: 0, fontSize: "17px", fontWeight: 600, color: "#111622" }}
-        >
-          {title}
-        </h2>
-        <span
-          style={{
-            fontSize: "12.5px",
-            color: "#657082",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          Showing {items.length} of {totalCount}
-        </span>
-      </div>
-
-      {items.length === 0 ? (
-        <p style={{ margin: 0, fontSize: "14px", color: "#657082" }}>{emptyLabel}</p>
-      ) : (
-        <div style={{ overflowX: "auto" }}>
-          <table
-            style={{
-              width: "100%",
-              borderCollapse: "collapse",
-              fontSize: "13.5px",
-              textAlign: "left",
-            }}
-          >
-            <thead>
-              <tr style={{ borderBottom: "1px solid #e6e3da", color: "#657082", fontSize: "12px" }}>
-                <th style={{ padding: "8px 12px 8px 0", fontWeight: 600 }}>User</th>
-                <th style={{ padding: "8px 12px", fontWeight: 600 }}>Message</th>
-                <th style={{ padding: "8px 12px", fontWeight: 600 }}>Type</th>
-                <th style={{ padding: "8px 12px", fontWeight: 600 }}>Status</th>
-                <th style={{ padding: "8px 0 8px 12px", fontWeight: 600 }}>Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => {
-                const pill = getKindPillStyle(item.type);
-                return (
-                  <tr key={item.id} style={{ borderBottom: "1px solid #f0ede3", verticalAlign: "top" }}>
-                    <td style={{ padding: "12px 12px 12px 0", minWidth: "170px" }}>
-                      <div style={{ color: "#111622", fontWeight: 500 }}>
-                        {item.userName || "Gocara User"}
-                      </div>
-                      <div
-                        style={{
-                          fontSize: "12px",
-                          color: "#657082",
-                          fontFamily: "var(--font-mono, monospace)",
-                        }}
-                      >
-                        {item.userEmail || item.userId || "Email unavailable"}
-                      </div>
-                    </td>
-                    <td
-                      style={{
-                        padding: "12px",
-                        color: "#111622",
-                        lineHeight: 1.5,
-                        minWidth: "260px",
-                      }}
-                    >
-                      {item.message}
-                      {(item.category || item.rating !== null) && (
-                        <div style={{ marginTop: "4px", fontSize: "12px", color: "#657082" }}>
-                          {item.category ? `Area: ${item.category}` : ""}
-                          {item.category && item.rating !== null ? " · " : ""}
-                          {item.rating !== null ? `Rating: ${item.rating}/5` : ""}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ padding: "12px", whiteSpace: "nowrap" }}>
-                      <span
-                        style={{
-                          display: "inline-block",
-                          padding: "2px 8px",
-                          borderRadius: "6px",
-                          border: `1px solid ${pill.borderColor}`,
-                          background: pill.background,
-                          color: pill.color,
-                          fontSize: "12px",
-                          fontWeight: 500,
-                        }}
-                      >
-                        {formatFeedbackTypeLabel(item.type)}
-                      </span>
-                    </td>
-                    <td style={{ padding: "12px", color: "#3c4453", whiteSpace: "nowrap" }}>
-                      {formatStatusLabel(item.status)}
-                    </td>
-                    <td
-                      style={{
-                        padding: "12px 0 12px 12px",
-                        color: "#657082",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {formatAdminDate(item.createdAt)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
 }
 
 export function AdminDashboard({
@@ -225,62 +42,52 @@ export function AdminDashboard({
   adminEmail: string;
 }) {
   const [overview, setOverview] = useState<AdminOverviewResponse>(snapshot.overview);
-  const [recentUsers, setRecentUsers] = useState<AdminUserSummary[]>(snapshot.recentUsers);
-  const [recentFeedback, setRecentFeedback] = useState<AdminFeedbackSummary[]>(
-    snapshot.recentFeedback,
-  );
-  const [recentSuggestions, setRecentSuggestions] = useState<AdminFeedbackSummary[]>(
-    snapshot.recentSuggestions,
-  );
-  const [recentActivity, setRecentActivity] = useState<AdminActivityItem[]>(
-    snapshot.recentActivity,
-  );
+  const [userActivity, setUserActivity] = useState<AdminUserActivityRow[]>(snapshot.userActivity);
+  const [auditPeriod, setAuditPeriod] = useState<AdminPeriod>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "online" | "offline">("all");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return userActivity.filter((row) => {
+      if (statusFilter !== "all" && row.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        row.name.toLowerCase().includes(q) ||
+        row.email.toLowerCase().includes(q) ||
+        row.inputsUsed.some((inp) => inp.toLowerCase().includes(q))
+      );
+    });
+  }, [searchQuery, statusFilter, userActivity]);
 
   async function handleRefresh() {
     if (isRefreshing) return;
     setIsRefreshing(true);
     setRefreshError(null);
     try {
-      const [overviewRes, usersRes, feedbackRes, suggestionsRes, activityRes] = await Promise.all([
+      const [overviewRes, usersRes] = await Promise.all([
         fetch("/api/admin/overview", { cache: "no-store" }),
         fetch("/api/admin/users", { cache: "no-store" }),
-        fetch("/api/admin/feedback", { cache: "no-store" }),
-        fetch("/api/admin/suggestions", { cache: "no-store" }),
-        fetch("/api/admin/activity", { cache: "no-store" }),
       ]);
 
-      if (
-        !overviewRes.ok ||
-        !usersRes.ok ||
-        !feedbackRes.ok ||
-        !suggestionsRes.ok ||
-        !activityRes.ok
-      ) {
-        throw new Error("Unable to refresh admin statistics right now.");
+      if (!overviewRes.ok || !usersRes.ok) {
+        throw new Error("Unable to refresh admin data right now.");
       }
 
-      const [overviewData, usersData, feedbackData, suggestionsData, activityData] =
-        (await Promise.all([
-          overviewRes.json(),
-          usersRes.json(),
-          feedbackRes.json(),
-          suggestionsRes.json(),
-          activityRes.json(),
-        ])) as [
-          AdminOverviewResponse,
-          { users: AdminUserSummary[] },
-          { feedback: AdminFeedbackSummary[] },
-          { suggestions: AdminFeedbackSummary[] },
-          { activity: AdminActivityItem[] },
-        ];
+      const [overviewData, usersData] = (await Promise.all([
+        overviewRes.json(),
+        usersRes.json(),
+      ])) as [
+        AdminOverviewResponse,
+        { activity?: AdminUserActivityRow[] },
+      ];
 
       setOverview(overviewData);
-      setRecentUsers(usersData.users.slice(0, 10));
-      setRecentFeedback(feedbackData.feedback.slice(0, 10));
-      setRecentSuggestions(suggestionsData.suggestions.slice(0, 10));
-      setRecentActivity(activityData.activity.slice(0, 15));
+      if (Array.isArray(usersData.activity)) {
+        setUserActivity(usersData.activity);
+      }
     } catch (err) {
       setRefreshError(err instanceof Error ? err.message : "Failed to refresh admin data.");
     } finally {
@@ -288,164 +95,322 @@ export function AdminDashboard({
     }
   }
 
-  const overviewCards = [
-    {
-      label: "Total Users",
-      value: overview.totals.totalUsers,
-      detail: "All registered Gocara accounts",
-    },
-    {
-      label: "New Users",
-      value: overview.totals.newUsersLast30Days,
-      detail: "Registered in the last 30 days",
-    },
-    {
-      label: "Feedback",
-      value: overview.totals.feedback,
-      detail: "Bug reports, UX notes & general feedback",
-    },
-    {
-      label: "Suggestions",
-      value: overview.totals.suggestions,
-      detail: "Feature requests submitted by users",
-    },
+  function handleExportCsv() {
+    const csv = buildUserActivityCsv(filteredUsers);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gocara-user-activity-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  const split = overview.inputTypeSplit;
+  const splitSegments = [
+    { key: "website", label: split.websiteUrl.label, count: split.websiteUrl.count, pct: split.websiteUrl.percentage, color: "#111827" },
+    { key: "figma", label: split.figma.label, count: split.figma.count, pct: split.figma.percentage, color: "#4B5563" },
+    { key: "image", label: split.imageUpload.label, count: split.imageUpload.count, pct: split.imageUpload.percentage, color: "#9CA3AF" },
   ];
 
   return (
-    <AppShell currentPage="Admin" requireAuth>
-      <main className="workspace-content" data-testid="admin-dashboard-main">
-        <header className="page-header" style={{ gap: "16px", flexWrap: "wrap" }}>
+    <div
+      style={{
+        minHeight: "100vh",
+        background: "#FFFFFF",
+        color: "#111827",
+        fontFamily: "var(--font-sans, Inter, system-ui, -apple-system, sans-serif)",
+      }}
+    >
+      <main
+        data-testid="admin-dashboard-main"
+        style={{
+          maxWidth: "1180px",
+          margin: "0 auto",
+          padding: "32px 24px 48px",
+        }}
+      >
+        {/* Header */}
+        <header
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            gap: "16px",
+            flexWrap: "wrap",
+            paddingBottom: "24px",
+            borderBottom: "1px solid #E5E7EB",
+            marginBottom: "24px",
+          }}
+        >
           <div>
-            <p className="eyebrow">Owner Console</p>
-            <h1>Admin Dashboard</h1>
-            <p className="page-description">
-              User growth, product feedback, suggestions, and recent activity · Signed in as{" "}
-              <span
-                style={{
-                  fontFamily: "var(--font-mono, monospace)",
-                  color: "#111622",
-                  fontSize: "13.5px",
-                }}
-              >
+            <h1
+              style={{
+                margin: "0 0 4px",
+                fontSize: "24px",
+                fontWeight: 600,
+                letterSpacing: "-0.02em",
+                color: "#111827",
+              }}
+            >
+              Gocara Admin
+            </h1>
+            <p style={{ margin: 0, fontSize: "13.5px", color: "#6B7280" }}>
+              Product overview &amp; user activity ·{" "}
+              <span style={{ fontFamily: "var(--font-mono, monospace)", color: "#111827" }}>
                 {adminEmail}
               </span>
             </p>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             <button
               type="button"
-              className="button button-secondary"
+              onClick={handleExportCsv}
+              disabled={filteredUsers.length === 0}
+              style={{
+                padding: "8px 14px",
+                borderRadius: "8px",
+                border: "1px solid #E5E7EB",
+                background: "#FFFFFF",
+                color: filteredUsers.length === 0 ? "#9CA3AF" : "#111827",
+                fontSize: "13px",
+                fontWeight: 500,
+                cursor: filteredUsers.length === 0 ? "not-allowed" : "pointer",
+              }}
+            >
+              Export CSV
+            </button>
+            <button
+              type="button"
               onClick={() => void handleRefresh()}
               disabled={isRefreshing}
+              style={{
+                padding: "8px 14px",
+                borderRadius: "8px",
+                border: "1px solid #111827",
+                background: "#111827",
+                color: "#FFFFFF",
+                fontSize: "13px",
+                fontWeight: 500,
+                cursor: isRefreshing ? "wait" : "pointer",
+              }}
             >
               {isRefreshing ? "Refreshing…" : "Refresh"}
             </button>
-            <Link href="/home" className="button button-primary">
-              Back to workspace
-            </Link>
           </div>
         </header>
-
-        {overview.persistenceMode === "vercel-tmp" && (
-          <div
-            role="note"
-            style={{
-              background: "#f7f5ed",
-              border: "1px solid #e6e3da",
-              borderRadius: "12px",
-              padding: "12px 16px",
-              marginBottom: "20px",
-              fontSize: "13px",
-              color: "#3c4453",
-              lineHeight: 1.5,
-            }}
-          >
-            Runtime persistence is currently scoped to isolated per-instance{" "}
-            <code style={{ fontFamily: "var(--font-mono, monospace)" }}>/tmp</code> storage on
-            Vercel; counts and submissions reflect records saved on the active server instance.
-          </div>
-        )}
 
         {refreshError && (
           <div
             role="alert"
             style={{
-              background: "#fef2f2",
-              border: "1px solid #fecaca",
-              borderRadius: "12px",
-              padding: "12px 16px",
               marginBottom: "20px",
-              fontSize: "13.5px",
-              color: "#991b1b",
+              padding: "12px 14px",
+              borderRadius: "8px",
+              border: "1px solid #FECACA",
+              background: "#FEF2F2",
+              color: "#991B1B",
+              fontSize: "13px",
             }}
           >
             {refreshError}
           </div>
         )}
 
-        {/* Owner KPI Cards */}
+        {/* Block 1 — Top KPI Row */}
         <section
-          aria-label="Admin overview statistics"
+          aria-label="Key metrics"
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
             gap: "16px",
-            marginBottom: "28px",
+            marginBottom: "24px",
           }}
         >
-          {overviewCards.map((card) => (
-            <div
-              key={card.label}
-              className="luxury-card"
+          {/* 1. Audits Run */}
+          <div
+            style={{
+              border: "1px solid #E5E7EB",
+              borderRadius: "10px",
+              padding: "18px 20px",
+              background: "#FFFFFF",
+              display: "flex",
+              flexDirection: "column",
+              gap: "10px",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+              <span style={{ fontSize: "12.5px", fontWeight: 500, color: "#6B7280" }}>
+                Audits Run
+              </span>
+              <div
+                role="group"
+                aria-label="Audits Run period"
+                style={{
+                  display: "inline-flex",
+                  border: "1px solid #E5E7EB",
+                  borderRadius: "6px",
+                  overflow: "hidden",
+                }}
+              >
+                {PERIOD_OPTIONS.map((opt) => {
+                  const active = auditPeriod === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setAuditPeriod(opt.value)}
+                      aria-pressed={active}
+                      style={{
+                        padding: "3px 7px",
+                        border: "none",
+                        borderRight: opt.value !== "all" ? "1px solid #E5E7EB" : "none",
+                        background: active ? "#111827" : "#FFFFFF",
+                        color: active ? "#FFFFFF" : "#6B7280",
+                        fontSize: "11px",
+                        fontWeight: 500,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <strong
+              data-testid="kpi-audits-run"
               style={{
-                background: "#ffffff",
-                border: "1px solid #e6e3da",
-                borderRadius: "14px",
-                padding: "20px 22px",
-                display: "flex",
-                flexDirection: "column",
+                fontSize: "30px",
+                fontWeight: 600,
+                lineHeight: 1.1,
+                color: "#111827",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {overview.auditsRun[auditPeriod]}
+            </strong>
+          </div>
+
+          {/* 2. Total Visits */}
+          <div
+            style={{
+              border: "1px solid #E5E7EB",
+              borderRadius: "10px",
+              padding: "18px 20px",
+              background: "#FFFFFF",
+              display: "flex",
+              flexDirection: "column",
+              gap: "10px",
+            }}
+          >
+            <span style={{ fontSize: "12.5px", fontWeight: 500, color: "#6B7280" }}>
+              Total Visits
+            </span>
+            <strong
+              data-testid="kpi-total-visits"
+              style={{
+                fontSize: "30px",
+                fontWeight: 600,
+                lineHeight: 1.1,
+                color: "#111827",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {overview.totalVisits}
+            </strong>
+          </div>
+
+          {/* 3. Active Now */}
+          <div
+            style={{
+              border: "1px solid #E5E7EB",
+              borderRadius: "10px",
+              padding: "18px 20px",
+              background: "#FFFFFF",
+              display: "flex",
+              flexDirection: "column",
+              gap: "10px",
+            }}
+          >
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
                 gap: "6px",
+                fontSize: "12.5px",
+                fontWeight: 500,
+                color: "#6B7280",
               }}
             >
               <span
+                aria-hidden="true"
                 style={{
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  textTransform: "uppercase",
-                  letterSpacing: "0.05em",
-                  color: "#657082",
+                  width: "8px",
+                  height: "8px",
+                  borderRadius: "50%",
+                  background: "#10B981",
+                  display: "inline-block",
                 }}
-              >
-                {card.label}
-              </span>
-              <strong
-                style={{
-                  fontSize: "32px",
-                  lineHeight: 1.15,
-                  fontWeight: 600,
-                  color: "#111622",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {card.value}
-              </strong>
-              <small style={{ fontSize: "12.5px", color: "#657082", lineHeight: 1.4 }}>
-                {card.detail}
-              </small>
-            </div>
-          ))}
+              />
+              Active Now
+            </span>
+            <strong
+              data-testid="kpi-active-now"
+              style={{
+                fontSize: "30px",
+                fontWeight: 600,
+                lineHeight: 1.1,
+                color: "#111827",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {overview.activeNow}
+            </strong>
+          </div>
+
+          {/* 4. Total Signups */}
+          <div
+            style={{
+              border: "1px solid #E5E7EB",
+              borderRadius: "10px",
+              padding: "18px 20px",
+              background: "#FFFFFF",
+              display: "flex",
+              flexDirection: "column",
+              gap: "10px",
+            }}
+          >
+            <span style={{ fontSize: "12.5px", fontWeight: 500, color: "#6B7280" }}>
+              Total Signups
+            </span>
+            <strong
+              data-testid="kpi-total-signups"
+              style={{
+                fontSize: "30px",
+                fontWeight: 600,
+                lineHeight: 1.1,
+                color: "#111827",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {overview.totalSignups}
+            </strong>
+          </div>
         </section>
 
-        {/* Recent Activity */}
+        {/* Block 2 — Input Type Split */}
         <section
-          aria-labelledby="admin-recent-activity"
-          className="luxury-card"
+          aria-labelledby="input-type-split-heading"
           style={{
-            background: "#ffffff",
-            border: "1px solid #e6e3da",
-            borderRadius: "14px",
-            padding: "20px 24px",
-            marginBottom: "20px",
+            border: "1px solid #E5E7EB",
+            borderRadius: "10px",
+            padding: "18px 20px",
+            background: "#FFFFFF",
+            marginBottom: "24px",
           }}
         >
           <div
@@ -453,204 +418,283 @@ export function AdminDashboard({
               display: "flex",
               justifyContent: "space-between",
               alignItems: "baseline",
-              marginBottom: "14px",
               gap: "12px",
+              marginBottom: "12px",
               flexWrap: "wrap",
             }}
           >
             <h2
-              id="admin-recent-activity"
-              style={{ margin: 0, fontSize: "17px", fontWeight: 600, color: "#111622" }}
+              id="input-type-split-heading"
+              style={{ margin: 0, fontSize: "14px", fontWeight: 600, color: "#111827" }}
             >
-              Recent Activity
+              Input Type Split
             </h2>
             <span
               style={{
-                fontSize: "12.5px",
-                color: "#657082",
+                fontSize: "12px",
+                color: "#6B7280",
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              Latest {recentActivity.length} events
+              {split.total} total inputs
             </span>
           </div>
 
-          {recentActivity.length === 0 ? (
-            <p style={{ margin: 0, fontSize: "14px", color: "#657082" }}>No recent activity</p>
+          {split.total === 0 ? (
+            <p style={{ margin: 0, fontSize: "13.5px", color: "#6B7280" }}>No input activity yet</p>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-              {recentActivity.map((event) => {
-                const pill = getKindPillStyle(event.kind);
-                return (
+            <>
+              <div
+                aria-label="Input distribution bar"
+                style={{
+                  display: "flex",
+                  width: "100%",
+                  height: "10px",
+                  borderRadius: "999px",
+                  overflow: "hidden",
+                  background: "#F3F4F6",
+                  marginBottom: "12px",
+                }}
+              >
+                {splitSegments.map((seg) =>
+                  seg.count > 0 ? (
+                    <div
+                      key={seg.key}
+                      title={`${seg.label}: ${seg.pct}% (${seg.count})`}
+                      style={{
+                        width: `${(seg.count / split.total) * 100}%`,
+                        background: seg.color,
+                      }}
+                    />
+                  ) : null,
+                )}
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "18px",
+                  fontSize: "13px",
+                  color: "#111827",
+                }}
+              >
+                {splitSegments.map((seg) => (
                   <div
-                    key={event.id}
+                    key={seg.key}
                     style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "flex-start",
-                      gap: "14px",
-                      padding: "12px 14px",
-                      borderRadius: "10px",
-                      background: "#fcfbf7",
-                      border: "1px solid #f0ede3",
-                      flexWrap: "wrap",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      fontVariantNumeric: "tabular-nums",
                     }}
                   >
-                    <div style={{ display: "flex", flexDirection: "column", gap: "4px", flex: "1 1 320px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        <span
-                          style={{
-                            display: "inline-block",
-                            padding: "2px 8px",
-                            borderRadius: "6px",
-                            border: `1px solid ${pill.borderColor}`,
-                            background: pill.background,
-                            color: pill.color,
-                            fontSize: "11.5px",
-                            fontWeight: 600,
-                            textTransform: "capitalize",
-                          }}
-                        >
-                          {event.kind}
-                        </span>
-                        <strong style={{ fontSize: "13.5px", fontWeight: 600, color: "#111622" }}>
-                          {event.title}
-                        </strong>
-                        {(event.actorEmail || event.actorName) && (
-                          <span style={{ fontSize: "12.5px", color: "#657082" }}>
-                            · {event.actorName ? `${event.actorName} ` : ""}
-                            {event.actorEmail ? `(${event.actorEmail})` : ""}
-                          </span>
-                        )}
-                      </div>
-                      <p style={{ margin: 0, fontSize: "13.5px", color: "#3c4453", lineHeight: 1.45 }}>
-                        {event.detail}
-                      </p>
-                    </div>
-                    <div style={{ textAlign: "right", fontSize: "12px", color: "#657082", whiteSpace: "nowrap" }}>
-                      <div>{formatAdminDate(event.createdAt)}</div>
-                      <div>{formatStatusLabel(event.status)}</div>
-                    </div>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: "9px",
+                        height: "9px",
+                        borderRadius: "2px",
+                        background: seg.color,
+                        display: "inline-block",
+                      }}
+                    />
+                    <span style={{ fontWeight: 500 }}>{seg.label}</span>
+                    <span style={{ color: "#6B7280" }}>
+                      {seg.pct}% ({seg.count})
+                    </span>
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            </>
           )}
         </section>
 
-        {/* Recent Feedback */}
-        <SubmissionSection
-          id="admin-recent-feedback"
-          title="Recent Feedback"
-          items={recentFeedback}
-          totalCount={overview.totals.feedback}
-          emptyLabel="No feedback yet"
-        />
-
-        {/* Recent Suggestions */}
-        <SubmissionSection
-          id="admin-recent-suggestions"
-          title="Recent Suggestions"
-          items={recentSuggestions}
-          totalCount={overview.totals.suggestions}
-          emptyLabel="No suggestions yet"
-        />
-
-        {/* Registered Users */}
+        {/* Block 3 — Recent User Activity & Sessions */}
         <section
-          aria-labelledby="admin-recent-users"
-          className="luxury-card"
+          aria-labelledby="user-activity-heading"
           style={{
-            background: "#ffffff",
-            border: "1px solid #e6e3da",
-            borderRadius: "14px",
-            padding: "20px 24px",
+            border: "1px solid #E5E7EB",
+            borderRadius: "10px",
+            padding: "20px",
+            background: "#FFFFFF",
           }}
         >
           <div
             style={{
               display: "flex",
               justifyContent: "space-between",
-              alignItems: "baseline",
-              marginBottom: "14px",
+              alignItems: "center",
               gap: "12px",
               flexWrap: "wrap",
+              marginBottom: "16px",
             }}
           >
             <h2
-              id="admin-recent-users"
-              style={{ margin: 0, fontSize: "17px", fontWeight: 600, color: "#111622" }}
+              id="user-activity-heading"
+              style={{ margin: 0, fontSize: "15px", fontWeight: 600, color: "#111827" }}
             >
-              Registered Users
+              Recent User Activity &amp; Sessions
             </h2>
-            <span
-              style={{
-                fontSize: "12.5px",
-                color: "#657082",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              Showing {recentUsers.length} of {overview.totals.totalUsers}
-            </span>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <input
+                type="search"
+                aria-label="Search users"
+                placeholder="Search users..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                style={{
+                  padding: "7px 11px",
+                  borderRadius: "8px",
+                  border: "1px solid #E5E7EB",
+                  background: "#FFFFFF",
+                  color: "#111827",
+                  fontSize: "13px",
+                  minWidth: "200px",
+                }}
+              />
+
+              <div
+                role="group"
+                aria-label="Filter users by status"
+                style={{
+                  display: "inline-flex",
+                  border: "1px solid #E5E7EB",
+                  borderRadius: "8px",
+                  overflow: "hidden",
+                }}
+              >
+                {STATUS_FILTERS.map((opt, idx) => {
+                  const active = statusFilter === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setStatusFilter(opt.value)}
+                      aria-pressed={active}
+                      style={{
+                        padding: "7px 11px",
+                        border: "none",
+                        borderRight: idx < STATUS_FILTERS.length - 1 ? "1px solid #E5E7EB" : "none",
+                        background: active ? "#111827" : "#FFFFFF",
+                        color: active ? "#FFFFFF" : "#6B7280",
+                        fontSize: "12.5px",
+                        fontWeight: 500,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
-          {recentUsers.length === 0 ? (
-            <p style={{ margin: 0, fontSize: "14px", color: "#657082" }}>No users registered yet.</p>
+          {userActivity.length === 0 ? (
+            <p style={{ margin: 0, fontSize: "13.5px", color: "#6B7280" }}>
+              No registered users yet
+            </p>
+          ) : filteredUsers.length === 0 ? (
+            <p style={{ margin: 0, fontSize: "13.5px", color: "#6B7280" }}>
+              No users match your filter
+            </p>
           ) : (
             <div style={{ overflowX: "auto" }}>
               <table
                 style={{
                   width: "100%",
                   borderCollapse: "collapse",
-                  fontSize: "13.5px",
+                  fontSize: "13px",
                   textAlign: "left",
                 }}
               >
                 <thead>
-                  <tr style={{ borderBottom: "1px solid #e6e3da", color: "#657082", fontSize: "12px" }}>
-                    <th style={{ padding: "8px 12px 8px 0", fontWeight: 600 }}>Name</th>
-                    <th style={{ padding: "8px 12px", fontWeight: 600 }}>Email</th>
-                    <th style={{ padding: "8px 12px", fontWeight: 600 }}>User ID</th>
-                    <th style={{ padding: "8px 0 8px 12px", fontWeight: 600 }}>Registered</th>
+                  <tr style={{ borderBottom: "1px solid #E5E7EB", color: "#6B7280", fontSize: "12px" }}>
+                    <th style={{ padding: "8px 12px 10px 0", fontWeight: 500 }}>User</th>
+                    <th style={{ padding: "8px 12px 10px", fontWeight: 500 }}>Status</th>
+                    <th style={{ padding: "8px 12px 10px", fontWeight: 500 }}>Login Time</th>
+                    <th style={{ padding: "8px 12px 10px", fontWeight: 500 }}>Logout / Last Active</th>
+                    <th style={{ padding: "8px 12px 10px", fontWeight: 500 }}>Audits Run</th>
+                    <th style={{ padding: "8px 0 10px 12px", fontWeight: 500 }}>Input Used</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {recentUsers.map((u) => (
-                    <tr key={u.id} style={{ borderBottom: "1px solid #f0ede3" }}>
-                      <td style={{ padding: "10px 12px 10px 0", color: "#111622", fontWeight: 500 }}>
-                        {u.name}
-                      </td>
-                      <td
-                        style={{
-                          padding: "10px 12px",
-                          color: "#3c4453",
-                          fontFamily: "var(--font-mono, monospace)",
-                          fontSize: "12.5px",
-                        }}
-                      >
-                        {u.email}
-                      </td>
-                      <td
-                        style={{
-                          padding: "10px 12px",
-                          color: "#657082",
-                          fontFamily: "var(--font-mono, monospace)",
-                          fontSize: "12px",
-                        }}
-                      >
-                        {u.id}
-                      </td>
-                      <td style={{ padding: "10px 0 10px 12px", color: "#657082", whiteSpace: "nowrap" }}>
-                        {formatAdminDate(u.createdAt)}
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredUsers.map((row) => {
+                    const isOnline = row.status === "online";
+                    return (
+                      <tr key={row.id} style={{ borderBottom: "1px solid #F3F4F6" }}>
+                        <td style={{ padding: "12px 12px 12px 0" }}>
+                          <div style={{ fontWeight: 500, color: "#111827" }}>{row.name}</div>
+                          <div
+                            style={{
+                              fontSize: "12px",
+                              color: "#6B7280",
+                              fontFamily: "var(--font-mono, monospace)",
+                            }}
+                          >
+                            {row.email}
+                          </div>
+                        </td>
+                        <td style={{ padding: "12px", whiteSpace: "nowrap" }}>
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "6px",
+                              color: isOnline ? "#111827" : "#6B7280",
+                              fontWeight: 500,
+                            }}
+                          >
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: "8px",
+                                height: "8px",
+                                borderRadius: "50%",
+                                background: isOnline ? "#10B981" : "#9CA3AF",
+                                display: "inline-block",
+                              }}
+                            />
+                            {isOnline ? "Online" : "Offline"}
+                          </span>
+                        </td>
+                        <td style={{ padding: "12px", color: "#374151", whiteSpace: "nowrap" }}>
+                          {formatAdminTimestamp(row.loginTime)}
+                        </td>
+                        <td
+                          style={{
+                            padding: "12px",
+                            color: isOnline ? "#059669" : "#374151",
+                            fontWeight: isOnline ? 500 : 400,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {isOnline ? "Active now" : formatAdminTimestamp(row.lastActiveOrLogoutTime)}
+                        </td>
+                        <td
+                          style={{
+                            padding: "12px",
+                            color: "#111827",
+                            fontWeight: 500,
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          {row.auditsRun}
+                        </td>
+                        <td style={{ padding: "12px 0 12px 12px", color: "#374151" }}>
+                          {row.inputsUsed.length > 0 ? row.inputsUsed.join(", ") : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </section>
       </main>
-    </AppShell>
+    </div>
   );
 }

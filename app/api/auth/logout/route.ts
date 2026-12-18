@@ -1,7 +1,24 @@
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE_NAME } from "@/lib/auth";
+import { getAuthService, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { recordUserLogoutActivity } from "@/lib/analytics/tracking";
 
-export async function POST(): Promise<NextResponse> {
+export async function POST(request: Request): Promise<NextResponse> {
+  const cookieHeader = request.headers.get("cookie") || "";
+  const sessionCookie = cookieHeader
+    .split(";")
+    .map((c) => c.trim())
+    .find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+  const token = sessionCookie ? sessionCookie.slice(SESSION_COOKIE_NAME.length + 1) : "";
+
+  if (token) {
+    const session = await getAuthService()
+      .verifySession(token)
+      .catch(() => null);
+    if (session) {
+      await recordUserLogoutActivity(session);
+    }
+  }
+
   const response = NextResponse.json(
     { success: true },
     { status: 200, headers: { "Cache-Control": "no-store" } },

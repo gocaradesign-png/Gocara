@@ -1,11 +1,15 @@
 import type {
+  AppVisitRecord,
   AuditIssueRecord,
   AuditRecord,
+  BetaFeedbackRecord,
+  BetaUsageEventRecord,
   CertificateRecord,
   DesignInputRecord,
   EditorDocumentRecord,
   ProjectRecord,
   UserRecord,
+  UserSessionActivityRecord,
   VersionRecord,
 } from "./schema.ts";
 
@@ -40,6 +44,7 @@ export interface AuditRepository {
   update(id: string, updates: Partial<AuditRecord>): Promise<AuditRecord | null>;
   saveIssues(issues: AuditIssueRecord[]): Promise<void>;
   findIssuesByAuditId(auditId: string): Promise<AuditIssueRecord[]>;
+  list(): Promise<AuditRecord[]>;
   delete(id: string): Promise<boolean>;
 }
 
@@ -59,6 +64,7 @@ export interface DesignInputRepository {
   findByProjectId(projectId: string): Promise<DesignInputRecord[]>;
   create(input: DesignInputRecord): Promise<DesignInputRecord>;
   update(id: string, updates: Partial<DesignInputRecord>): Promise<DesignInputRecord | null>;
+  list(): Promise<DesignInputRecord[]>;
   delete(id: string): Promise<boolean>;
 }
 
@@ -72,4 +78,43 @@ export interface CertificateRepository {
     originalDesignHash: string,
   ): Promise<CertificateRecord | null>;
   create(certificate: CertificateRecord): Promise<CertificateRecord>;
+}
+
+export interface SessionActivityRepository {
+  recordLogin(entry: {
+    sessionId: string;
+    userId: string;
+    userEmail?: string;
+    userName?: string;
+    loginAt: string;
+  }): Promise<UserSessionActivityRecord>;
+  touchActivity(entry: {
+    sessionId: string;
+    userId: string;
+    userEmail?: string;
+    userName?: string;
+    fallbackLoginAt?: string;
+    activeAt: string;
+  }): Promise<UserSessionActivityRecord | null>;
+  recordLogout(sessionId: string, logoutAt: string): Promise<UserSessionActivityRecord | null>;
+  list(): Promise<UserSessionActivityRecord[]>;
+}
+
+export interface VisitRepository {
+  recordVisit(entry: {
+    id: string;
+    visitorKey: string;
+    path: string;
+    userId?: string;
+    seenAt: string;
+    bucketKey: string;
+  }): Promise<AppVisitRecord>;
+  list(): Promise<AppVisitRecord[]>;
+}
+
+export interface BetaRepository {
+  createFeedback(record: BetaFeedbackRecord): Promise<BetaFeedbackRecord>;
+  listFeedback(): Promise<BetaFeedbackRecord[]>;
+  recordEvent(record: BetaUsageEventRecord): Promise<BetaUsageEventRecord>;
+  listEvents(): Promise<BetaUsageEventRecord[]>;
 }

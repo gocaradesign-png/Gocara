@@ -1,7 +1,9 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from "react";
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import type { User, UserSession } from "./types.ts";
+
+const HEARTBEAT_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes while active in browser
 
 export interface SessionContextValue {
   user: User | null;
@@ -19,6 +21,8 @@ export function AuthClientProvider({ children }: { children: React.ReactNode }) 
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<UserSession | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const lastHeartbeatAtRef = useRef<number>(0);
+  const visitSentRef = useRef<boolean>(false);
 
   const fetchSession = useCallback(async () => {
     try {
@@ -76,6 +80,49 @@ export function AuthClientProvider({ children }: { children: React.ReactNode }) 
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (visitSentRef.current || typeof window === "undefined") return;
+    const pathname = window.location.pathname || "/";
+    if (pathname === "/admin" || pathname.startsWith("/admin/")) return;
+    visitSentRef.current = true;
+
+    void fetch("/api/analytics/visit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: pathname }),
+      keepalive: true,
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!user || user.isGuest || typeof window === "undefined") return;
+
+    function sendHeartbeat() {
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastHeartbeatAtRef.current < 45_000) return;
+      lastHeartbeatAtRef.current = now;
+      void fetch("/api/auth/heartbeat", {
+        method: "POST",
+        keepalive: true,
+      }).catch(() => {});
+    }
+
+    lastHeartbeatAtRef.current = Date.now();
+    const interval = window.setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        sendHeartbeat();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [user]);
 
   const signIn = useCallback(
     async (credentials: { email?: string; password?: string; isGuest?: boolean }) => {

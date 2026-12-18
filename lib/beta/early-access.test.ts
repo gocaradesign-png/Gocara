@@ -266,3 +266,66 @@ test("Regression: Demo bundle Apply -> Validate -> Multi-format Export still ope
   assert.equal(reactTw.allowed, true);
   assert.ok(reactTw.files.length >= 1);
 });
+
+test("BetaService routes all feedback and event operations through db.beta without direct adapter calls", async () => {
+  const realDb = new GocaraDatabase(
+    new MemoryStorageAdapter(seedDemoData(INITIAL_DATABASE_SCHEMA)),
+  );
+  await realDb.init();
+
+  const repoCalls = {
+    createFeedback: 0,
+    listFeedback: 0,
+    recordEvent: 0,
+    listEvents: 0,
+  };
+
+  const guardedDb = {
+    init: () => realDb.init(),
+    get adapter() {
+      throw new Error("Direct adapter access is forbidden in BetaService");
+    },
+    beta: {
+      createFeedback: async (record: Parameters<typeof realDb.beta.createFeedback>[0]) => {
+        repoCalls.createFeedback += 1;
+        return realDb.beta.createFeedback(record);
+      },
+      listFeedback: async () => {
+        repoCalls.listFeedback += 1;
+        return realDb.beta.listFeedback();
+      },
+      recordEvent: async (record: Parameters<typeof realDb.beta.recordEvent>[0]) => {
+        repoCalls.recordEvent += 1;
+        return realDb.beta.recordEvent(record);
+      },
+      listEvents: async () => {
+        repoCalls.listEvents += 1;
+        return realDb.beta.listEvents();
+      },
+    },
+  } as unknown as GocaraDatabase;
+
+  const beta = new BetaService(guardedDb);
+  const saved = await beta.submitFeedback({
+    type: "bug",
+    message: "Repository routing verification",
+    userId: "usr-beta-repo",
+    route: "/home",
+  });
+  await beta.recordUsageEvent("audit_completed", "proj-beta-repo");
+  const feedbackList = await beta.listFeedback("usr-beta-repo");
+  const eventList = await beta.listUsageEvents();
+
+  assert.equal(feedbackList.length, 1);
+  assert.equal(feedbackList[0]?.id, saved.id);
+  assert.equal(eventList.length, 2);
+  assert.deepEqual(repoCalls, {
+    createFeedback: 1,
+    listFeedback: 1,
+    recordEvent: 2,
+    listEvents: 1,
+  });
+
+  const source = await fs.readFile(path.resolve("lib/beta/service.ts"), "utf8");
+  assert.equal(source.includes(".adapter."), false);
+});

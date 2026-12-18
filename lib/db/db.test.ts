@@ -16,6 +16,8 @@ import {
   type AuditIssueRecord,
   type VersionRecord,
   type EditorDocumentRecord,
+  type BetaFeedbackRecord,
+  type BetaUsageEventRecord,
 } from "./index.ts";
 
 function createTestDatabase(): GocaraDatabase {
@@ -335,4 +337,67 @@ test("Database initialization and reset maintain deterministic state", async () 
   await db.reset();
   assert.equal(await db.users.findById("usr-temp"), null);
   assert.ok((await db.users.findById("user-demo-northstar")) !== null);
+});
+
+test("StorageBetaRepository preserves ordering and clones feedback and event records", async () => {
+  const db = createTestDatabase();
+  await db.init();
+
+  const firstFeedback: BetaFeedbackRecord = {
+    id: "fb-order-1",
+    type: "bug",
+    message: "First bug report",
+    route: "/projects/p1",
+    appVersion: "0.1.0",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    status: "recorded-locally",
+  };
+  const secondFeedback: BetaFeedbackRecord = {
+    id: "fb-order-2",
+    type: "feature-request",
+    message: "Second suggestion",
+    route: "/home",
+    appVersion: "0.1.0",
+    createdAt: "2026-12-01T11:00:00.000Z",
+    status: "recorded-locally",
+  };
+
+  const createdFirst = await db.beta.createFeedback(firstFeedback);
+  firstFeedback.message = "Mutated caller object";
+  createdFirst.message = "Mutated return object";
+  await db.beta.createFeedback(secondFeedback);
+
+  const listedFeedback = await db.beta.listFeedback();
+  assert.equal(listedFeedback.length, 2);
+  assert.equal(listedFeedback[0]?.id, "fb-order-2");
+  assert.equal(listedFeedback[1]?.id, "fb-order-1");
+  assert.equal(listedFeedback[1]?.message, "First bug report");
+
+  listedFeedback[0]!.message = "Mutated listed copy";
+  const relistedFeedback = await db.beta.listFeedback();
+  assert.equal(relistedFeedback[0]?.message, "Second suggestion");
+
+  const firstEvent: BetaUsageEventRecord = {
+    id: "evt-order-1",
+    event: "project_created",
+    projectId: "p1",
+    createdAt: "2026-12-01T10:05:00.000Z",
+  };
+  const secondEvent: BetaUsageEventRecord = {
+    id: "evt-order-2",
+    event: "audit_completed",
+    projectId: "p1",
+    createdAt: "2026-12-01T10:10:00.000Z",
+  };
+
+  const createdEvent = await db.beta.recordEvent(firstEvent);
+  firstEvent.projectId = "mutated-input";
+  createdEvent.projectId = "mutated-return";
+  await db.beta.recordEvent(secondEvent);
+
+  const listedEvents = await db.beta.listEvents();
+  assert.equal(listedEvents.length, 2);
+  assert.equal(listedEvents[0]?.id, "evt-order-2");
+  assert.equal(listedEvents[1]?.id, "evt-order-1");
+  assert.equal(listedEvents[1]?.projectId, "p1");
 });

@@ -14,7 +14,30 @@ export class InMemoryUserStore {
 
   constructor(userRepo?: UserRepository) {
     this.userRepo = userRepo;
-    this.seedDemoUser();
+    if (!this.userRepo) {
+      this.seedDemoUser();
+    }
+  }
+
+  usesRepository(repo: UserRepository | undefined): boolean {
+    return this.userRepo === repo;
+  }
+
+  private setCacheEntry(user: StoredUser): void {
+    this.evictCacheEntry(user.id, user.email);
+    this.usersByEmail.set(user.email.trim().toLowerCase(), user);
+    this.usersById.set(user.id, user);
+  }
+
+  private evictCacheEntry(id: string, email?: string): void {
+    const existingById = this.usersById.get(id);
+    if (existingById) {
+      this.usersByEmail.delete(existingById.email.trim().toLowerCase());
+      this.usersById.delete(id);
+    }
+    if (email) {
+      this.usersByEmail.delete(email.trim().toLowerCase());
+    }
   }
 
   private seedDemoUser(): void {
@@ -27,8 +50,7 @@ export class InMemoryUserStore {
       passwordHash: DEMO_USER_PASSWORD_HASH,
       isGuest: false,
     };
-    this.usersByEmail.set(demoUser.email.toLowerCase(), demoUser);
-    this.usersById.set(demoUser.id, demoUser);
+    this.setCacheEntry(demoUser);
   }
 
   async getUserByEmail(email: string): Promise<StoredUser | null> {
@@ -37,10 +59,14 @@ export class InMemoryUserStore {
     if (this.userRepo) {
       const fromDb = await this.userRepo.findByEmail(normalized);
       if (fromDb) {
-        this.usersByEmail.set(normalized, fromDb);
-        this.usersById.set(fromDb.id, fromDb);
+        this.setCacheEntry(fromDb);
         return fromDb;
       }
+      const cached = this.usersByEmail.get(normalized);
+      if (cached) {
+        this.evictCacheEntry(cached.id, normalized);
+      }
+      return null;
     }
     return this.usersByEmail.get(normalized) ?? null;
   }
@@ -50,44 +76,99 @@ export class InMemoryUserStore {
     if (this.userRepo) {
       const fromDb = await this.userRepo.findById(id);
       if (fromDb) {
-        this.usersByEmail.set(fromDb.email.toLowerCase(), fromDb);
-        this.usersById.set(fromDb.id, fromDb);
+        this.setCacheEntry(fromDb);
         return fromDb;
       }
+      this.evictCacheEntry(id);
+      return null;
     }
     return this.usersById.get(id) ?? null;
   }
 
   async createUser(user: StoredUser): Promise<StoredUser> {
     const normalizedEmail = user.email.trim().toLowerCase();
+
+    if (this.userRepo) {
+      const stored = await this.userRepo.create(user);
+      this.setCacheEntry(stored);
+      return stored;
+    }
+
     if (this.usersByEmail.has(normalizedEmail)) {
       throw new Error("Email is already registered");
     }
 
-    let stored: StoredUser;
-    if (this.userRepo) {
-      stored = await this.userRepo.create(user);
-    } else {
-      stored = {
-        ...user,
-        email: normalizedEmail,
-      };
-    }
-
-    this.usersByEmail.set(normalizedEmail, stored);
-    this.usersById.set(stored.id, stored);
+    const stored: StoredUser = {
+      ...user,
+      email: normalizedEmail,
+    };
+    this.setCacheEntry(stored);
     return stored;
   }
 
+  async updateUser(id: string, updates: Partial<StoredUser>): Promise<StoredUser | null> {
+    if (this.userRepo) {
+      const previous = await this.userRepo.findById(id);
+      const updated = await this.userRepo.update(id, updates);
+      if (previous) {
+        this.evictCacheEntry(id, previous.email);
+      } else {
+        this.evictCacheEntry(id);
+      }
+      if (updated) {
+        this.setCacheEntry(updated);
+      }
+      return updated;
+    }
+
+    const existing = this.usersById.get(id);
+    if (!existing) return null;
+
+    let nextEmail = existing.email;
+    if (updates.email !== undefined) {
+      nextEmail = updates.email.trim().toLowerCase();
+      const clash = this.usersByEmail.get(nextEmail);
+      if (clash && clash.id !== id) {
+        throw new Error("Email is already registered");
+      }
+    }
+
+    this.evictCacheEntry(id, existing.email);
+    const updated: StoredUser = {
+      ...existing,
+      ...updates,
+      email: nextEmail,
+      id,
+    };
+    this.setCacheEntry(updated);
+    return updated;
+  }
+
+  async deleteUser(id: string): Promise<boolean> {
+    if (this.userRepo) {
+      const previous = await this.userRepo.findById(id);
+      const deleted = await this.userRepo.delete(id);
+      this.evictCacheEntry(id, previous?.email);
+      return deleted;
+    }
+
+    const existing = this.usersById.get(id);
+    if (!existing) return false;
+    this.evictCacheEntry(id, existing.email);
+    return true;
+  }
+
   /**
-   * Cache a stateless HMAC-verified user inside the current worker instance when a
-   * separate serverless function created the user and issued their session cookie.
+   * Build a stateless HMAC-verified user payload when a separate serverless instance
+   * created the session cookie; in repository-backed mode this never writes into DB lookup caches.
    */
   hydrateVerifiedUser(user: User): StoredUser {
     const normalizedEmail = user.email.trim().toLowerCase();
-    const existing = this.usersById.get(user.id) ?? this.usersByEmail.get(normalizedEmail);
-    if (existing) {
-      return existing;
+    if (!this.userRepo) {
+      const existing = this.usersById.get(user.id) ?? this.usersByEmail.get(normalizedEmail);
+      if (existing) {
+        return existing;
+      }
     }
 
     const hydrated: StoredUser = {
@@ -99,8 +180,9 @@ export class InMemoryUserStore {
       passwordHash: "",
       isGuest: Boolean(user.isGuest),
     };
-    this.usersByEmail.set(normalizedEmail, hydrated);
-    this.usersById.set(hydrated.id, hydrated);
+    if (!this.userRepo) {
+      this.setCacheEntry(hydrated);
+    }
     return hydrated;
   }
 
@@ -122,7 +204,9 @@ export class InMemoryUserStore {
   reset(): void {
     this.usersByEmail.clear();
     this.usersById.clear();
-    this.seedDemoUser();
+    if (!this.userRepo) {
+      this.seedDemoUser();
+    }
   }
 }
 
@@ -132,8 +216,8 @@ declare global {
 }
 
 export function getUserStore(): InMemoryUserStore {
-  if (!globalThis.__gocaraUserStore) {
-    const db = getDatabase();
+  const db = getDatabase();
+  if (!globalThis.__gocaraUserStore || !globalThis.__gocaraUserStore.usesRepository(db.users)) {
     globalThis.__gocaraUserStore = new InMemoryUserStore(db.users);
   }
   return globalThis.__gocaraUserStore;

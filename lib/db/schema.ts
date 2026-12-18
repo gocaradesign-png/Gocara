@@ -54,10 +54,14 @@ export interface DesignInputRecord {
   errorMessage?: string;
 }
 
+export type AuditInputSource = "uploaded-screenshot" | "website-capture" | "figma-capture";
+
 export interface AuditRecord {
   id: string;
   projectId: string;
   inputIds: string[];
+  inputSource?: AuditInputSource;
+  userId?: string;
   status: AuditStatus;
   score?: UxScore;
   issueIds: string[];
@@ -184,6 +188,26 @@ export interface CertificateRecord {
   isDemo?: boolean;
 }
 
+export interface UserSessionActivityRecord {
+  sessionId: string;
+  userId: string;
+  userEmail?: string;
+  userName?: string;
+  loginAt: string;
+  lastActiveAt: string;
+  logoutAt?: string;
+}
+
+export interface AppVisitRecord {
+  id: string;
+  visitorKey: string;
+  path: string;
+  userId?: string;
+  startedAt: string;
+  lastSeenAt: string;
+  bucketKey: string;
+}
+
 export interface DatabaseSchema {
   schemaVersion: number;
   users: UserRecord[];
@@ -196,6 +220,8 @@ export interface DatabaseSchema {
   certificates?: CertificateRecord[];
   betaFeedbacks?: BetaFeedbackRecord[];
   betaEvents?: BetaUsageEventRecord[];
+  userSessions?: UserSessionActivityRecord[];
+  appVisits?: AppVisitRecord[];
 }
 
 export const INITIAL_DATABASE_SCHEMA: DatabaseSchema = {
@@ -210,4 +236,6 @@ export const INITIAL_DATABASE_SCHEMA: DatabaseSchema = {
   certificates: [],
   betaFeedbacks: [],
   betaEvents: [],
+  userSessions: [],
+  appVisits: [],
 };

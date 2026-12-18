@@ -54,6 +54,11 @@ export class StorageDesignInputRepository implements DesignInputRepository {
     return result;
   }
 
+  async list(): Promise<DesignInputRecord[]> {
+    const data = await this.adapter.read();
+    return [...data.designInputs];
+  }
+
   async delete(id: string): Promise<boolean> {
     let deleted = false;
     await this.adapter.update((data) => {

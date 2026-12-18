@@ -8,6 +8,7 @@ import {
   verifyGoogleIdentity,
   verifySignedGoogleOAuthStateCookie,
 } from "@/lib/auth";
+import { recordUserLoginActivity } from "@/lib/analytics/tracking";
 
 function buildLoginErrorResponse(request: NextRequest, errorCode: string): NextResponse {
   const loginUrl = new URL("/login", request.url);
@@ -86,6 +87,11 @@ export async function GET(request: NextRequest) {
       !authResult.expiresAt
     ) {
       return buildLoginErrorResponse(request, "google_auth_failed");
+    }
+
+    const verifiedSession = await authService.verifySession(authResult.sessionToken);
+    if (verifiedSession) {
+      await recordUserLoginActivity(verifiedSession);
     }
 
     const targetUrl = new URL(verifiedState.redirectTo, request.url);

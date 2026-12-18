@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AppShell } from "@/components/app-shell";
-import { ApplicationState } from "@/components/application-state";
 import { AdminDashboard } from "@/components/admin/admin-dashboard";
 import { getAdminDashboardSnapshot } from "@/lib/admin/service";
 import { UnauthorizedError, requireAdmin } from "@/lib/auth/server";
@@ -11,8 +9,8 @@ import type { UserSession } from "@/lib/auth/types";
 export const instant = false;
 
 export const metadata: Metadata = {
-  title: "Admin Dashboard",
-  description: "Private owner operational overview for Gocara.",
+  title: "Gocara Admin",
+  description: "Product overview and user activity console for Gocara.",
   robots: {
     index: false,
     follow: false,
@@ -29,20 +27,52 @@ export default async function AdminPage() {
     }
 
     return (
-      <AppShell currentPage="Admin">
-        <main className="workspace-content">
-          <ApplicationState
-            tone="unavailable"
-            title="Admin access denied"
-            description="This private console is restricted to the verified Gocara owner account."
-            action={
-              <Link className="button button-primary" href="/home">
-                Back to workspace
-              </Link>
-            }
-          />
-        </main>
-      </AppShell>
+      <div
+        style={{
+          minHeight: "100vh",
+          background: "#FFFFFF",
+          color: "#111827",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "24px",
+        }}
+      >
+        <div
+          style={{
+            maxWidth: "420px",
+            width: "100%",
+            border: "1px solid #E5E7EB",
+            borderRadius: "10px",
+            padding: "28px",
+            background: "#FFFFFF",
+          }}
+        >
+          <h1 style={{ margin: "0 0 8px", fontSize: "20px", fontWeight: 600, color: "#111827" }}>
+            Admin access denied
+          </h1>
+          <p style={{ margin: "0 0 20px", fontSize: "14px", color: "#6B7280", lineHeight: 1.5 }}>
+            This private console is restricted to the verified Gocara owner account.
+          </p>
+          <Link
+            href="/home"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "9px 16px",
+              borderRadius: "8px",
+              background: "#111827",
+              color: "#FFFFFF",
+              fontSize: "13.5px",
+              fontWeight: 500,
+              textDecoration: "none",
+            }}
+          >
+            Back to workspace
+          </Link>
+        </div>
+      </div>
     );
   }
 

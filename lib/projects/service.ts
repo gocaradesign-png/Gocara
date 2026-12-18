@@ -27,6 +27,10 @@ export class ProjectService {
     this.db = db ?? getDatabase();
   }
 
+  usesDatabase(db: GocaraDatabase): boolean {
+    return this.db === db;
+  }
+
   async listProjects(options?: ListProjectsOptions): Promise<Project[]> {
     await this.db.init();
     let projects = await this.db.projects.list();
@@ -298,8 +302,9 @@ export class ProjectService {
 let defaultProjectService: ProjectService | null = null;
 
 export function getProjectService(): ProjectService {
-  if (!defaultProjectService) {
-    defaultProjectService = new ProjectService();
+  const db = getDatabase();
+  if (!defaultProjectService || !defaultProjectService.usesDatabase(db)) {
+    defaultProjectService = new ProjectService(db);
   }
   return defaultProjectService;
 }
