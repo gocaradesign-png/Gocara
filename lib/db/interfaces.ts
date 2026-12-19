@@ -12,6 +12,9 @@ import type {
   UserSessionActivityRecord,
   VersionRecord,
 } from "./schema.ts";
+import type { CodeGenerationRecord } from "../domain/code-generation.ts";
+import type { DesignSystemRecord } from "../domain/design-system.ts";
+import type { FigmaSyncRecord } from "../domain/figma.ts";
 
 export interface StorageAdapter<T> {
   read(): Promise<T>;
@@ -117,4 +120,22 @@ export interface BetaRepository {
   listFeedback(): Promise<BetaFeedbackRecord[]>;
   recordEvent(record: BetaUsageEventRecord): Promise<BetaUsageEventRecord>;
   listEvents(): Promise<BetaUsageEventRecord[]>;
+}
+
+export interface FigmaSyncRepository {
+  recordSync(record: FigmaSyncRecord): Promise<FigmaSyncRecord>;
+  listByProject(projectId: string): Promise<FigmaSyncRecord[]>;
+  findByIdempotencyKey(projectId: string, idempotencyKey: string): Promise<FigmaSyncRecord | null>;
+  findBySyncCode(syncCode: string): Promise<FigmaSyncRecord | null>;
+}
+
+export interface CodeGenerationRepository {
+  recordGeneration(record: CodeGenerationRecord): Promise<CodeGenerationRecord>;
+  listByProject(projectId: string): Promise<CodeGenerationRecord[]>;
+}
+
+export interface DesignSystemRepository {
+  saveSnapshot(record: DesignSystemRecord): Promise<DesignSystemRecord>;
+  getLatestByProject(projectId: string): Promise<DesignSystemRecord | null>;
+  listByProject(projectId: string): Promise<DesignSystemRecord[]>;
 }

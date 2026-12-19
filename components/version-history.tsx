@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ProjectVersion, EditorDocument } from "@/lib/domain";
+import { EmptyStateIcon } from "@/components/ui/icons";
 
 type Props = {
   versions: ProjectVersion[];
@@ -100,7 +101,7 @@ export function VersionHistory({ versions, currentVersionId, onSaveVersion, onRe
 
       {sortedVersions.length === 0 ? (
         <div className="version-history-empty">
-          <span aria-hidden="true">✦</span>
+          <span aria-hidden="true" style={{ display: "inline-grid", placeItems: "center" }}><EmptyStateIcon size={18} /></span>
           <h3>No versions saved yet</h3>
           <p>Saved snapshots stay in this browser session. Open the editor to create the first version.</p>
         </div>

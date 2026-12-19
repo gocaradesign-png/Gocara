@@ -38,23 +38,6 @@ export default function LoginPage() {
         overflow: "hidden",
       }}
     >
-      {/* Ambient Warm Tint */}
-      <div
-        aria-hidden="true"
-        style={{
-          position: "absolute",
-          top: "-100px",
-          left: "50%",
-          transform: "translateX(-50%)",
-          width: "600px",
-          height: "320px",
-          background: "rgba(204, 243, 129, 0.18)",
-          filter: "blur(100px)",
-          borderRadius: "50%",
-          pointerEvents: "none",
-        }}
-      />
-
       {/* Top Header */}
       <header
         style={{

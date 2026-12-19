@@ -1,4 +1,4 @@
-export const OFFICIAL_SUPPORT_EMAIL = "srinudhigadhari@gmail.com";
+export const OFFICIAL_SUPPORT_EMAIL = "gocara.design@gmail.com";
 
 export const INQUIRY_TYPES = [
   { id: "technical-support", label: "Technical Support & Troubleshooting" },

@@ -55,6 +55,8 @@ export interface FigmaExtractedNode {
   fontSize?: number;
   fontWeight?: number;
   lineHeight?: number;
+  textAlignHorizontal?: "LEFT" | "CENTER" | "RIGHT";
+  isImageAsset?: boolean;
   x: number;
   y: number;
   width: number;
@@ -73,6 +75,7 @@ export interface FigmaExtractedNode {
 export interface FigmaExtractedFrameData {
   fileKey: string;
   fileName: string;
+  pageName?: string;
   rootNodeId: string;
   rootNodeName: string;
   width: number;
@@ -258,4 +261,50 @@ export function parseFigmaUrl(value: string): FigmaInputValidation {
     fileKey,
     ...(nodeId ? { nodeId } : {}),
   };
+}
+
+export type FigmaSyncStatus =
+  | "not-connected"
+  | "ready"
+  | "syncing"
+  | "synced"
+  | "failed"
+  | "stale"
+  | "authorization-required";
+
+export interface FigmaSyncRecord {
+  id: string;
+  projectId: string;
+  userId: string;
+  versionNumber: number;
+  versionLabel: string;
+  approvedSnapshotId: string;
+  approvedRevision: number;
+  approvedDesignHash: string;
+  fileKey: string;
+  nodeId?: string;
+  frameName?: string;
+  syncCode: string;
+  deepLinkUrl: string | null;
+  webUrl: string | null;
+  mutationCount: number;
+  status: "synced" | "failed";
+  errorMessage?: string;
+  idempotencyKey: string;
+  syncedAt: string;
+  expiresAt: string;
+}
+
+export interface FigmaSyncStatusSnapshot {
+  status: FigmaSyncStatus;
+  eligible: boolean;
+  reason?: string;
+  fileKey?: string;
+  nodeId?: string;
+  lastSyncedVersion?: number;
+  lastSyncedLabel?: string;
+  currentApprovedRevision?: number;
+  lastSyncedAt?: string;
+  latestRecord?: FigmaSyncRecord;
+  history: FigmaSyncRecord[];
 }

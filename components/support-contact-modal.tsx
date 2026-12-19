@@ -9,6 +9,7 @@ import {
   buildMailtoUrl,
 } from "@/lib/support/contact-helpers";
 import { GocaraLogo } from "./brand/gocara-logo";
+import { CloseIcon, MailOpenIcon } from "./ui/icons";
 
 interface Props {
   isOpen: boolean;
@@ -79,9 +80,9 @@ export function SupportContactModal({ isOpen, onClose }: Props) {
             className="button button-secondary"
             onClick={onClose}
             aria-label="Close dialog"
-            style={{ padding: "4px 8px", fontSize: "14px" }}
+            style={{ padding: "6px", minHeight: "32px", width: "32px" }}
           >
-            ✕
+            <CloseIcon size={16} />
           </button>
         </div>
 
@@ -90,19 +91,19 @@ export function SupportContactModal({ isOpen, onClose }: Props) {
           style={{
             background: "#f7f5ed",
             border: "1px solid #e6e3da",
-            borderRadius: "10px",
-            padding: "12px 14px",
-            marginBottom: "18px",
+            borderRadius: "8px",
+            padding: "12px 16px",
+            marginBottom: "16px",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
           }}
         >
           <div>
-            <span style={{ fontSize: "12px", color: "#657082", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-              Direct Inbox:
+            <span style={{ fontSize: "12px", color: "#657082", fontWeight: 500 }}>
+              Direct inbox
             </span>
-            <div style={{ fontSize: "15px", fontWeight: 600, color: "#111622" }}>
+            <div style={{ fontSize: "14px", fontWeight: 500, color: "#111622" }}>
               {OFFICIAL_SUPPORT_EMAIL}
             </div>
           </div>
@@ -112,15 +113,17 @@ export function SupportContactModal({ isOpen, onClose }: Props) {
             onClick={handleCopyEmail}
             style={{ fontSize: "13px", padding: "6px 12px" }}
           >
-            {copied ? "Copied!" : "Copy Email"}
+            {copied ? "Copied" : "Copy email"}
           </button>
         </div>
 
         {sentSuccess ? (
           <div style={{ padding: "24px 16px", textAlign: "center" }}>
-            <div style={{ fontSize: "32px", marginBottom: "8px" }}>📬</div>
-            <h3 style={{ fontSize: "18px", fontWeight: 700, color: "#111622", margin: "0 0 8px" }}>
-              Email Client Launched
+            <div style={{ width: "40px", height: "40px", margin: "0 auto 12px", borderRadius: "10px", background: "#f7f5ed", border: "1px solid #e6e3da", display: "grid", placeItems: "center", color: "#111622" }}>
+              <MailOpenIcon size={20} />
+            </div>
+            <h3 style={{ fontSize: "18px", fontWeight: 500, color: "#111622", margin: "0 0 8px" }}>
+              Email client opened
             </h3>
             <p style={{ fontSize: "15px", color: "#3c4453", lineHeight: "1.6", margin: "0 0 16px" }}>
               Your default email client has been opened with your pre-formatted inquiry addressed to <strong>{OFFICIAL_SUPPORT_EMAIL}</strong>.

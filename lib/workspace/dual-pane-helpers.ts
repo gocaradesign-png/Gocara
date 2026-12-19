@@ -1,6 +1,23 @@
-import type { AuditAxis, AuditCategory, AuditIssue, DualAxisScoreSummary, IssueSeverity } from "../domain/audit.ts";
+import type {
+  AuditAxis,
+  AuditCategory,
+  AuditIssue,
+  DualAxisScoreSummary,
+  IssueResolutionProvenance,
+  IssueSeverity,
+  ScoreExplanation,
+} from "../domain/audit.ts";
 import type { EditableElement, EditorDocument } from "../domain/editor.ts";
-import { computeDualAxisScoresFromIssues } from "../audit/dual-axis-engine.ts";
+import {
+  computeDualAxisScoresFromIssues,
+  computeWcagContrastRatio,
+  normalizeHexUpper,
+} from "../audit/dual-axis-engine.ts";
+import { buildScoreExplanation } from "../audit/score-explanation.ts";
+import {
+  evaluateApprovedDesignReaudit,
+  validateApprovedRecommendationChanges,
+} from "../audit/visual-system-validation.ts";
 
 export type IssueWorkflowStatus = "detected" | "fixing" | "fixed" | "validated";
 export type SandboxViewportMode = "desktop" | "tablet" | "mobile";
@@ -18,6 +35,24 @@ export interface DesignArtifactSnapshot {
   updatedAt: string;
 }
 
+export interface RejectedRecommendationChange {
+  change: StructuredDesignChange;
+  reason: string;
+}
+
+export interface ReauditEvidenceSummary {
+  executed: boolean;
+  baselineMeasuredIssuesCount: number;
+  afterMeasuredIssuesCount: number;
+  acceptedRecommendationCount: number;
+  rejectedRecommendationCount: number;
+  resolvedByMeasurementCount: number;
+  beforeMeasuredScore?: number;
+  beforeMeasuredDualAxis?: DualAxisScoreSummary;
+  afterMeasuredScore: number;
+  afterMeasuredDualAxis: DualAxisScoreSummary;
+}
+
 export interface DesignValidationReport {
   approvedSnapshotId: string;
   approvedRevision: number;
@@ -26,6 +61,12 @@ export interface DesignValidationReport {
   validatedScore: number;
   validatedDualAxis?: DualAxisScoreSummary;
   summary: DesignValidationSummary;
+  validationFailed?: boolean;
+  failureMessage?: string;
+  acceptedRecommendationChanges?: StructuredDesignChange[];
+  rejectedRecommendationChanges?: RejectedRecommendationChange[];
+  reauditSummary?: ReauditEvidenceSummary;
+  scoreExplanation?: ScoreExplanation;
   validatedAt: string;
 }
 
@@ -58,6 +99,12 @@ export interface StructuredDesignChange {
   figmaProperty: string;
   resolutionMethod?: TargetResolutionMethod;
   usedFallback?: boolean;
+  source?: "ai-fix" | "manual-edit" | "manual-fix" | "design-recommendation" | "design-system-fix";
+  originMethod?: IssueResolutionProvenance;
+  issueId?: string;
+  recommendationCategory?: "color" | "typography" | "components";
+  recommendationId?: string;
+  reason?: string;
 }
 
 export interface VisualRemediationPatch {
@@ -156,6 +203,7 @@ export interface DualPaneFixItem {
   evidenceSummary?: string;
   evidenceConfidence?: number;
   applyStatus?: "pending" | "applied" | "failed" | "conflict";
+  fixOrigin?: "ai-fix" | "manual-fix";
   applyError?: string;
   conflicts?: FixConflictInfo[];
 }
@@ -2185,6 +2233,7 @@ export interface DocumentElementDiff {
   };
   resolvedBackdropColor: string;
   borderColor?: string;
+  baselineBorderColor?: string;
 }
 
 const TRACKED_ELEMENT_DIFF_KEYS: ReadonlyArray<keyof EditableElement> = [
@@ -2256,6 +2305,7 @@ export function computeDocumentElementDiffs(
   const docW = modifiedDocument.width > 0 ? modifiedDocument.width : 1440;
   const docH = modifiedDocument.height > 0 ? modifiedDocument.height : 900;
   const baselineById = new Map(baselineDocument.elements.map((el) => [el.id, el]));
+  const baselineBorderColors = baselineDocument.reconstruction?.borderColors ?? {};
   const borderColors = modifiedDocument.reconstruction?.borderColors ?? {};
   const diffs: DocumentElementDiff[] = [];
 
@@ -2266,7 +2316,10 @@ export function computeDocumentElementDiffs(
     const changedProperties = TRACKED_ELEMENT_DIFF_KEYS.filter(
       (key) => !Object.is(beforeEl[key], afterEl[key]),
     );
-    if (changedProperties.length === 0) continue;
+    const borderChanged =
+      Boolean(borderColors[afterEl.id]) &&
+      borderColors[afterEl.id] !== baselineBorderColors[afterEl.id];
+    if (changedProperties.length === 0 && !borderChanged) continue;
 
     const boxY =
       afterEl.type === "button" && afterEl.height > beforeEl.height
@@ -2295,6 +2348,9 @@ export function computeDocumentElementDiffs(
       },
       resolvedBackdropColor: resolveElementBackdropColor(beforeEl, baselineDocument),
       ...(borderColors[afterEl.id] ? { borderColor: borderColors[afterEl.id] } : {}),
+      ...(baselineBorderColors[afterEl.id]
+        ? { baselineBorderColor: baselineBorderColors[afterEl.id] }
+        : {}),
     });
   }
 
@@ -2303,8 +2359,15 @@ export function computeDocumentElementDiffs(
 
 export function buildWebsiteCssOverridesFromDiffs(
   diffs: DocumentElementDiff[],
+  options?: { baselineBg?: string; nextBg?: string },
 ): string {
   const rules: string[] = [];
+
+  const nextRootBg = safeCssColor(options?.nextBg, "");
+  const baseRootBg = safeCssColor(options?.baselineBg, "");
+  if (nextRootBg && baseRootBg && nextRootBg !== baseRootBg && nextRootBg !== "transparent") {
+    rules.push(`html, body { background-color: ${nextRootBg} !important; }`);
+  }
 
   for (const diff of diffs) {
     const safeId = diff.elementId.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -2320,6 +2383,10 @@ export function buildWebsiteCssOverridesFromDiffs(
     if (changedProperties.includes("backgroundColor") && after.backgroundColor) {
       const bgVal = safeCssColor(after.backgroundColor, "");
       if (bgVal) decls.push(`background-color: ${bgVal} !important;`);
+    }
+    if (diff.borderColor && diff.borderColor !== diff.baselineBorderColor) {
+      const borderVal = safeCssColor(diff.borderColor, "");
+      if (borderVal && borderVal !== "transparent") decls.push(`border-color: ${borderVal} !important;`);
     }
     if (changedProperties.includes("fontSize") && typeof after.fontSize === "number") {
       const fs = Math.max(11, Math.min(72, Math.round(after.fontSize)));
@@ -2373,7 +2440,10 @@ function renderWebsiteDomToHtml(
 
   if (capturedSnapshot && capturedSnapshot.bodyHtml) {
     const diffs = baselineDoc ? computeDocumentElementDiffs(baselineDoc, document) : [];
-    const overrideCss = buildWebsiteCssOverridesFromDiffs(diffs);
+    const overrideCss = buildWebsiteCssOverridesFromDiffs(diffs, {
+      baselineBg: baselineDoc?.backgroundColor,
+      nextBg: document.backgroundColor,
+    });
     const htmlClassAttr = capturedSnapshot.htmlClass
       ? ` class="${escapeHtmlText(capturedSnapshot.htmlClass)}"`
       : "";
@@ -2883,7 +2953,59 @@ function didElementChangeForFix(
   beforeEl: EditableElement,
   afterEl: EditableElement,
   fix: DualPaneFixItem,
+  afterDocument?: EditorDocument,
 ): boolean {
+  if (fix.fixOrigin === "manual-fix") {
+    const cat = fix.category ?? "consistency";
+    if (cat === "color-contrast") {
+      const changed =
+        !Object.is(beforeEl.color, afterEl.color) ||
+        !Object.is(beforeEl.backgroundColor, afterEl.backgroundColor);
+      if (!changed) return false;
+      const fg = normalizeHexUpper(afterEl.color);
+      const bg =
+        afterEl.type === "button" || afterEl.type === "input"
+          ? normalizeHexUpper(afterEl.backgroundColor) ??
+            (afterDocument ? normalizeHexUpper(resolveElementBackdropColor(afterEl, afterDocument)) : undefined)
+          : afterDocument
+            ? normalizeHexUpper(resolveElementBackdropColor(afterEl, afterDocument))
+            : normalizeHexUpper(afterEl.backgroundColor);
+      if (!fg || !bg) return false;
+      return computeWcagContrastRatio(fg, bg) >= 4.5;
+    }
+    if (cat === "accessibility") {
+      const changed =
+        !Object.is(beforeEl.height, afterEl.height) ||
+        !Object.is(beforeEl.width, afterEl.width);
+      if (!changed) return false;
+      if (afterEl.type === "button" || afterEl.type === "input") {
+        return afterEl.height >= 44 && afterEl.width >= 44;
+      }
+      return true;
+    }
+    if (cat === "typography") {
+      const changed =
+        !Object.is(beforeEl.fontSize, afterEl.fontSize) ||
+        !Object.is(beforeEl.fontWeight, afterEl.fontWeight) ||
+        !Object.is(beforeEl.alignment, afterEl.alignment);
+      return changed && (afterEl.fontSize ?? 14) >= 14;
+    }
+    const manualKeys: Array<keyof EditableElement> = [
+      "text",
+      "color",
+      "backgroundColor",
+      "fontSize",
+      "fontWeight",
+      "padding",
+      "margin",
+      "borderRadius",
+      "width",
+      "height",
+      "alignment",
+    ];
+    return manualKeys.some((k) => !Object.is(beforeEl[k], afterEl[k]));
+  }
+
   const keys = fix.patch ? (Object.keys(fix.patch) as Array<keyof EditableElement>) : [];
   if (keys.length === 0) return false;
   return keys.some((key) => !Object.is(beforeEl[key], afterEl[key]));
@@ -3126,6 +3248,16 @@ export function applyFixesToDesignSnapshot(
           elementId: resolvedTargetId,
           ...(resolvedMethod ? { resolutionMethod: resolvedMethod } : {}),
           usedFallback,
+          source: fix.structuredChange.source ?? "ai-fix",
+          originMethod:
+            fix.structuredChange.originMethod ??
+            (fix.fixOrigin === "manual-fix" ? "manual-fix" : "ai-fix"),
+          issueId: fix.structuredChange.issueId ?? fix.id,
+          reason:
+            fix.structuredChange.reason ??
+            fix.changes?.[0]?.reason ??
+            fix.recommendation ??
+            fix.whatIsWrong,
         }
       : undefined;
     if (
@@ -3133,7 +3265,8 @@ export function applyFixesToDesignSnapshot(
       !nextSummaries.some(
         (s) =>
           s.elementId === updatedStructuredChange.elementId &&
-          s.propertyPath === updatedStructuredChange.propertyPath,
+          s.propertyPath === updatedStructuredChange.propertyPath &&
+          s.issueId === updatedStructuredChange.issueId,
       )
     ) {
       nextSummaries.push(updatedStructuredChange);
@@ -3151,6 +3284,7 @@ export function applyFixesToDesignSnapshot(
       patch: effectivePatch,
       applied: true,
       status: "fixed",
+      fixOrigin: fix.fixOrigin ?? "ai-fix",
       applyStatus: localConflicts.length > 0 ? "conflict" : "applied",
       applyError: undefined,
       conflicts: localConflicts.length > 0 ? localConflicts : fix.conflicts,
@@ -3244,8 +3378,12 @@ export function validateApprovedDesign(
     const beforeEl = originalDocument.elements.find((el) => el.id === fix.targetElementId);
     const afterEl = approvedDesign.document.elements.find((el) => el.id === fix.targetElementId);
 
-    const hasRealDomChange =
-      Boolean(wasApplied && beforeEl && afterEl && didElementChangeForFix(beforeEl, afterEl, fix));
+    const hasRealDomChange = Boolean(
+      wasApplied &&
+        beforeEl &&
+        afterEl &&
+        didElementChangeForFix(beforeEl, afterEl, fix, approvedDesign.document),
+    );
 
     if (hasRealDomChange) {
       resolvedIssueIds.push(fix.id);
@@ -3279,58 +3417,239 @@ export function validateApprovedDesign(
     approvedDesign.document.elements.length,
   );
 
-  // Score integrity:
-  // - With Dual-Axis telemetry: UI/UX sub-scores update strictly from their respective resolved issues.
-  // - If UX issues were untouched while only UI issues resolved, uxScore cannot rise above baselineDualAxis.uxScore!
-  const validatedDualAxis: DualAxisScoreSummary | undefined = baselineDualAxis
-    ? (() => {
-        const uiResolved = verifiedFixes.some(
-          (f) => resolvedIssueIds.includes(f.id) && f.axis === "UI",
-        );
-        const uxResolved = verifiedFixes.some(
-          (f) => resolvedIssueIds.includes(f.id) && f.axis !== "UI",
-        );
-        const uiScore = uiResolved
-          ? Math.max(baselineDualAxis.uiScore, recomputed.dualAxis.uiScore)
-          : baselineDualAxis.uiScore;
-        const uxScore = uxResolved
-          ? Math.max(baselineDualAxis.uxScore, recomputed.dualAxis.uxScore)
-          : baselineDualAxis.uxScore;
-        const overall = Math.round((uiScore + uxScore) / 2);
-        return {
-          overall,
-          uiScore,
-          uxScore,
-          uiSubcategories: uiResolved ? recomputed.dualAxis.uiSubcategories : baselineDualAxis.uiSubcategories,
-          uxSubcategories: uxResolved ? recomputed.dualAxis.uxSubcategories : baselineDualAxis.uxSubcategories,
-        };
-      })()
-    : undefined;
+  const recChanges = approvedDesign.appliedChangesSummary.filter(
+    (s) => s.source === "design-recommendation",
+  );
 
-  const validatedBoost = verifiedFixes
-    .filter((f) => resolvedIssueIds.includes(f.id))
-    .reduce((sum, f) => sum + f.scoreBoost, 0);
-  const validatedScore = validatedDualAxis
-    ? validatedDualAxis.overall
-    : Math.min(98, Math.max(baselineScore, baselineScore + validatedBoost));
-  const summary = validateDesignImprovements(approvedDesign.document, verifiedFixes, baselineScore);
+  if (recChanges.length > 0) {
+    const decision = validateApprovedRecommendationChanges(
+      approvedDesign,
+      originalDocument,
+      fixes,
+    );
+
+    if (!decision.valid) {
+      const preservedFixes = fixes.map((fix) => {
+        const wasApplied = approvedDesign.appliedChangeIds.includes(fix.id);
+        return {
+          ...fix,
+          applied: wasApplied,
+          status: (wasApplied ? "fixed" : "detected") as IssueWorkflowStatus,
+        };
+      });
+
+      const validatedAt = new Date().toISOString();
+      const failureMsg =
+        decision.failureMessage ??
+        "Validation rejected invalid or conflicting visual recommendation changes.";
+      const failureExplanation = buildScoreExplanation({
+        reAuditId: `reaudit-${approvedDesign.id}-rev${approvedDesign.revision}`,
+        baselineAuditId: originalDocument.id,
+        reAuditedAt: validatedAt,
+        baselineScore,
+        baselineDualAxis,
+        afterScore: baselineScore,
+        afterDualAxis: baselineDualAxis,
+        originalDocument,
+        approvedDocument: approvedDesign.document,
+        fixes: preservedFixes,
+        resolvedIssueIds: [],
+        unresolvedIssueIds: fixes.map((f) => f.id),
+        appliedChangesSummary: approvedDesign.appliedChangesSummary,
+        validationPassed: false,
+        validationFailureMessage: failureMsg,
+      });
+
+      return {
+        report: {
+          approvedSnapshotId: approvedDesign.id,
+          approvedRevision: approvedDesign.revision,
+          resolvedIssueIds: [],
+          unresolvedIssueIds: fixes.map((f) => f.id),
+          validatedScore: baselineScore,
+          ...(baselineDualAxis ? { validatedDualAxis: baselineDualAxis } : {}),
+          summary: {
+            passed: false,
+            baselineScore,
+            validatedScore: baselineScore,
+            scoreDelta: 0,
+            resolvedIssuesCount: 0,
+            totalIssuesCount: fixes.length,
+            wcagContrastPass: decision.wcagContrastPass,
+            touchTargetPass: decision.touchTargetPass,
+            visualHierarchyPass: decision.visualHierarchyPass,
+            checks: decision.checks,
+          },
+          validationFailed: true,
+          failureMessage: failureMsg,
+          acceptedRecommendationChanges: decision.acceptedChanges,
+          rejectedRecommendationChanges: decision.rejectedChanges,
+          reauditSummary: {
+            executed: false,
+            baselineMeasuredIssuesCount: fixes.length,
+            afterMeasuredIssuesCount: fixes.length,
+            acceptedRecommendationCount: decision.acceptedChanges.length,
+            rejectedRecommendationCount: decision.rejectedChanges.length,
+            resolvedByMeasurementCount: 0,
+            afterMeasuredScore: baselineScore,
+            afterMeasuredDualAxis: baselineDualAxis ?? recomputed.dualAxis,
+          },
+          scoreExplanation: failureExplanation,
+          validatedAt,
+        },
+        verifiedFixes: preservedFixes,
+      };
+    }
+
+    const reaudit = evaluateApprovedDesignReaudit({
+      approvedDesign,
+      originalDocument,
+      fixes,
+      baselineScore,
+      baselineDualAxis,
+      acceptedChanges: decision.acceptedChanges,
+      rejectedChanges: decision.rejectedChanges,
+      explicitFixResolvedIds: resolvedIssueIds,
+    });
+
+    const allResolvedSet = new Set([
+      ...resolvedIssueIds,
+      ...reaudit.resolvedByMeasurementIds,
+    ]);
+
+    const finalVerifiedFixes = verifiedFixes.map((fix) => {
+      if (allResolvedSet.has(fix.id)) {
+        return {
+          ...fix,
+          applied: true,
+          status: "validated" as IssueWorkflowStatus,
+        };
+      }
+      return fix;
+    });
+
+    const finalResolvedIds = Array.from(allResolvedSet);
+    const finalUnresolvedIds = reaudit.unresolvedIds;
+    const validatedAt = new Date().toISOString();
+    const scoreExplanation = buildScoreExplanation({
+      reAuditId: `reaudit-${approvedDesign.id}-rev${approvedDesign.revision}`,
+      baselineAuditId: originalDocument.id,
+      reAuditedAt: validatedAt,
+      baselineScore,
+      baselineDualAxis,
+      afterScore: reaudit.validatedScore,
+      afterDualAxis: reaudit.validatedDualAxis,
+      originalDocument,
+      approvedDocument: approvedDesign.document,
+      fixes: finalVerifiedFixes,
+      resolvedIssueIds: finalResolvedIds,
+      unresolvedIssueIds: finalUnresolvedIds,
+      resolvedByMeasurementIds: reaudit.resolvedByMeasurementIds,
+      appliedChangesSummary: approvedDesign.appliedChangesSummary,
+      beforeAuditIssues: reaudit.beforeAuditIssues,
+      afterAuditIssues: reaudit.afterAuditIssues,
+      validationPassed: true,
+    });
+
+    return {
+      report: {
+        approvedSnapshotId: approvedDesign.id,
+        approvedRevision: approvedDesign.revision,
+        resolvedIssueIds: finalResolvedIds,
+        unresolvedIssueIds: finalUnresolvedIds,
+        validatedScore: reaudit.validatedScore,
+        ...(reaudit.validatedDualAxis
+          ? { validatedDualAxis: reaudit.validatedDualAxis }
+          : {}),
+        summary: {
+          passed: decision.checks.filter((c) => c.status === "pass").length >= 3,
+          baselineScore,
+          validatedScore: reaudit.validatedScore,
+          scoreDelta: reaudit.validatedScore - baselineScore,
+          resolvedIssuesCount: finalResolvedIds.length,
+          totalIssuesCount: fixes.length,
+          wcagContrastPass: decision.wcagContrastPass,
+          touchTargetPass: decision.touchTargetPass,
+          visualHierarchyPass: decision.visualHierarchyPass,
+          checks: decision.checks,
+        },
+        validationFailed: false,
+        acceptedRecommendationChanges: decision.acceptedChanges,
+        rejectedRecommendationChanges: [],
+        reauditSummary: reaudit.reauditSummary,
+        scoreExplanation,
+        validatedAt,
+      },
+      verifiedFixes: finalVerifiedFixes,
+    };
+  }
+
+  // Standard AI/Manual Fix path — still execute objective Before/After re-audit & Score Explanation
+  const reaudit = evaluateApprovedDesignReaudit({
+    approvedDesign,
+    originalDocument,
+    fixes,
+    baselineScore,
+    baselineDualAxis,
+    acceptedChanges: [],
+    rejectedChanges: [],
+    explicitFixResolvedIds: resolvedIssueIds,
+  });
+
+  const allResolvedSet = new Set([
+    ...resolvedIssueIds,
+    ...reaudit.resolvedByMeasurementIds,
+  ]);
+  const finalVerifiedFixes = verifiedFixes.map((fix) =>
+    allResolvedSet.has(fix.id)
+      ? { ...fix, applied: true, status: "validated" as IssueWorkflowStatus }
+      : fix,
+  );
+  const finalResolvedIds = Array.from(allResolvedSet);
+  const finalUnresolvedIds = reaudit.unresolvedIds;
+
+  const validatedScore = reaudit.validatedScore;
+  const validatedDualAxis = reaudit.validatedDualAxis;
+  const summary = validateDesignImprovements(approvedDesign.document, finalVerifiedFixes, baselineScore);
+  const validatedAt = new Date().toISOString();
+  const scoreExplanation = buildScoreExplanation({
+    reAuditId: `reaudit-${approvedDesign.id}-rev${approvedDesign.revision}`,
+    baselineAuditId: originalDocument.id,
+    reAuditedAt: validatedAt,
+    baselineScore,
+    baselineDualAxis,
+    afterScore: validatedScore,
+    afterDualAxis: validatedDualAxis,
+    originalDocument,
+    approvedDocument: approvedDesign.document,
+    fixes: finalVerifiedFixes,
+    resolvedIssueIds: finalResolvedIds,
+    unresolvedIssueIds: finalUnresolvedIds,
+    resolvedByMeasurementIds: reaudit.resolvedByMeasurementIds,
+    appliedChangesSummary: approvedDesign.appliedChangesSummary,
+    beforeAuditIssues: reaudit.beforeAuditIssues,
+    afterAuditIssues: reaudit.afterAuditIssues,
+    validationPassed: true,
+  });
 
   return {
     report: {
       approvedSnapshotId: approvedDesign.id,
       approvedRevision: approvedDesign.revision,
-      resolvedIssueIds,
-      unresolvedIssueIds,
+      resolvedIssueIds: finalResolvedIds,
+      unresolvedIssueIds: finalUnresolvedIds,
       validatedScore,
       ...(validatedDualAxis ? { validatedDualAxis } : {}),
       summary: {
         ...summary,
         validatedScore,
         scoreDelta: validatedScore - baselineScore,
-        resolvedIssuesCount: resolvedIssueIds.length,
+        resolvedIssuesCount: finalResolvedIds.length,
       },
-      validatedAt: new Date().toISOString(),
+      reauditSummary: reaudit.reauditSummary,
+      scoreExplanation,
+      validatedAt,
     },
-    verifiedFixes,
+    verifiedFixes: finalVerifiedFixes,
   };
 }

@@ -7,6 +7,7 @@ import { CreateProjectDialog } from "@/components/create-project-dialog";
 import { ProjectCard } from "@/components/project-card";
 import type { Project } from "@/lib/domain";
 import { ApplicationState } from "@/components/application-state";
+import { PlusIcon, SearchIcon } from "@/components/ui/icons";
 
 type Filter = "All" | Project["status"];
 type SortBy = "updated" | "created" | "name";
@@ -119,22 +120,23 @@ export function ProjectsWorkspace() {
       <main className="workspace-content projects-page">
         <header className="page-header">
           <div>
-            <p className="eyebrow">PROJECTS</p>
+            <p className="eyebrow">Projects</p>
             <h1>All projects</h1>
-            <p className="page-description">Your local workspace is ready for whatever you want to improve next.</p>
+            <p className="page-description">Your local workspace is ready for your next UI and UX audit</p>
           </div>
           <button className="button button-primary" type="button" onClick={() => setIsCreating(true)}>
-            <span aria-hidden="true">+</span> New project
+            <PlusIcon size={16} />
+            <span>New project</span>
           </button>
         </header>
 
         <section className="project-toolbar" aria-label="Project filters" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <label className="search-field" style={{ flex: 1, minWidth: 200 }}>
-            <span aria-hidden="true">⌕</span>
+            <SearchIcon size={16} />
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search projects by name or description..."
+              placeholder="Search"
               aria-label="Search projects"
             />
           </label>

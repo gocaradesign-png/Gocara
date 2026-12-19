@@ -3,6 +3,7 @@
 import { type FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Project } from "@/lib/domain";
+import { CloseIcon } from "@/components/ui/icons";
 
 interface Props {
   isOpen: boolean;
@@ -57,21 +58,8 @@ export function CreateProjectDialog({ isOpen, onClose, onCreate }: Props) {
       onCreate(project);
       dismiss();
       router.push(`/projects/${project.id}`);
-    } catch {
-      // If API fails, fallback to optimistic local creation
-      const fallbackProject: Project = {
-        id: `${trimmedName.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")}-${Date.now()}`,
-        name: trimmedName,
-        initial: trimmedName[0]?.toUpperCase() || "P",
-        type,
-        status: "Draft",
-        updated: "Created just now",
-        tone: "mint",
-        description: description.trim() || "A new local workspace project.",
-      };
-      onCreate(fallbackProject);
-      dismiss();
-      router.push(`/projects/${fallbackProject.id}`);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to create project. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -90,12 +78,13 @@ export function CreateProjectDialog({ isOpen, onClose, onCreate }: Props) {
           type="button"
           onClick={dismiss}
           aria-label="Close create project dialog"
+          style={{ display: "grid", placeItems: "center" }}
         >
-          ×
+          <CloseIcon size={16} />
         </button>
-        <p className="eyebrow eyebrow-green">NEW PROJECT</p>
-        <h2 id="create-project-title">Create a space for your next improvement.</h2>
-        <p>Projects are persisted in your local workspace database.</p>
+        <p className="eyebrow eyebrow-green">New project</p>
+        <h2 id="create-project-title">Create a project workspace</h2>
+        <p>Projects are saved to your local workspace database.</p>
 
         {error && (
           <div

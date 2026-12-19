@@ -2,7 +2,10 @@ import type {
   AuditRepository,
   BetaRepository,
   CertificateRepository,
+  CodeGenerationRepository,
   DesignInputRepository,
+  DesignSystemRepository,
+  FigmaSyncRepository,
   ProjectRepository,
   SessionActivityRepository,
   UserRepository,
@@ -16,8 +19,11 @@ import {
   mapBetaEventRow,
   mapBetaFeedbackRow,
   mapCertificateRow,
+  mapCodeGenerationRow,
   mapDesignInputRow,
+  mapDesignSystemRow,
   mapEditorDocumentRow,
+  mapFigmaSyncRow,
   mapIssueRow,
   mapProjectRow,
   mapUserRow,
@@ -26,6 +32,9 @@ import {
   PostgresStorageAdapter,
   wrapSafeDatabaseError,
 } from "../postgres-storage.ts";
+import type { CodeGenerationRecord } from "../../domain/code-generation.ts";
+import type { DesignSystemRecord } from "../../domain/design-system.ts";
+import type { FigmaSyncRecord } from "../../domain/figma.ts";
 import type {
   AppVisitRecord,
   AuditIssueRecord,
@@ -1212,6 +1221,213 @@ export class PostgresVisitRepository implements VisitRepository {
   }
 }
 
+export class PostgresFigmaSyncRepository implements FigmaSyncRepository {
+  private adapter: PostgresStorageAdapter;
+
+  constructor(adapter: PostgresStorageAdapter) {
+    this.adapter = adapter;
+  }
+
+  async recordSync(record: FigmaSyncRecord): Promise<FigmaSyncRecord> {
+    await this.adapter.ensureInitialized();
+    try {
+      const rows = await this.adapter.executor.query(
+        `INSERT INTO figma_syncs (id, project_id, user_id, version_number, version_label, approved_snapshot_id, approved_revision, approved_design_hash, file_key, node_id, frame_name, sync_code, deep_link_url, web_url, mutation_count, status, error_message, idempotency_key, synced_at, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+         ON CONFLICT (project_id, idempotency_key) DO UPDATE SET
+           status = EXCLUDED.status,
+           error_message = EXCLUDED.error_message,
+           mutation_count = EXCLUDED.mutation_count,
+           sync_code = EXCLUDED.sync_code,
+           deep_link_url = EXCLUDED.deep_link_url,
+           web_url = EXCLUDED.web_url,
+           synced_at = EXCLUDED.synced_at,
+           expires_at = EXCLUDED.expires_at
+         RETURNING *`,
+        [
+          record.id,
+          record.projectId,
+          record.userId,
+          record.versionNumber,
+          record.versionLabel,
+          record.approvedSnapshotId,
+          record.approvedRevision,
+          record.approvedDesignHash,
+          record.fileKey,
+          record.nodeId ?? null,
+          record.frameName ?? null,
+          record.syncCode,
+          record.deepLinkUrl ?? null,
+          record.webUrl ?? null,
+          record.mutationCount,
+          record.status,
+          record.errorMessage ?? null,
+          record.idempotencyKey,
+          record.syncedAt,
+          record.expiresAt,
+        ],
+      );
+      return mapFigmaSyncRow(rows[0]!);
+    } catch (err) {
+      throw wrapSafeDatabaseError(err, "Failed to record Figma sync");
+    }
+  }
+
+  async listByProject(projectId: string): Promise<FigmaSyncRecord[]> {
+    await this.adapter.ensureInitialized();
+    try {
+      const rows = await this.adapter.executor.query(
+        `SELECT * FROM figma_syncs WHERE project_id = $1 ORDER BY synced_at DESC LIMIT 100`,
+        [projectId],
+      );
+      return rows.map(mapFigmaSyncRow);
+    } catch (err) {
+      throw wrapSafeDatabaseError(err, "Failed to list Figma sync history");
+    }
+  }
+
+  async findByIdempotencyKey(
+    projectId: string,
+    idempotencyKey: string,
+  ): Promise<FigmaSyncRecord | null> {
+    await this.adapter.ensureInitialized();
+    try {
+      const rows = await this.adapter.executor.query(
+        `SELECT * FROM figma_syncs WHERE project_id = $1 AND idempotency_key = $2 LIMIT 1`,
+        [projectId, idempotencyKey],
+      );
+      return rows[0] ? mapFigmaSyncRow(rows[0]) : null;
+    } catch (err) {
+      throw wrapSafeDatabaseError(err, "Failed to find Figma sync record");
+    }
+  }
+
+  async findBySyncCode(syncCode: string): Promise<FigmaSyncRecord | null> {
+    await this.adapter.ensureInitialized();
+    try {
+      const rows = await this.adapter.executor.query(
+        `SELECT * FROM figma_syncs WHERE UPPER(sync_code) = UPPER($1) ORDER BY synced_at DESC LIMIT 1`,
+        [syncCode.trim()],
+      );
+      return rows[0] ? mapFigmaSyncRow(rows[0]) : null;
+    } catch (err) {
+      throw wrapSafeDatabaseError(err, "Failed to look up Figma sync code");
+    }
+  }
+}
+
+export class PostgresCodeGenerationRepository implements CodeGenerationRepository {
+  private adapter: PostgresStorageAdapter;
+
+  constructor(adapter: PostgresStorageAdapter) {
+    this.adapter = adapter;
+  }
+
+  async recordGeneration(record: CodeGenerationRecord): Promise<CodeGenerationRecord> {
+    await this.adapter.ensureInitialized();
+    try {
+      const rows = await this.adapter.executor.query(
+        `INSERT INTO code_generations (id, project_id, user_id, target, approved_snapshot_id, approved_revision, approved_design_hash, generated_code_version, file_count, status, error_message, generated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         ON CONFLICT (id) DO UPDATE SET
+           status = EXCLUDED.status,
+           error_message = EXCLUDED.error_message,
+           file_count = EXCLUDED.file_count,
+           generated_at = EXCLUDED.generated_at
+         RETURNING *`,
+        [
+          record.id,
+          record.projectId,
+          record.userId,
+          record.target,
+          record.approvedSnapshotId,
+          record.approvedRevision,
+          record.approvedDesignHash,
+          record.generatedCodeVersion,
+          record.fileCount,
+          record.status,
+          record.errorMessage ?? null,
+          record.generatedAt,
+        ],
+      );
+      return mapCodeGenerationRow(rows[0]!);
+    } catch (err) {
+      throw wrapSafeDatabaseError(err, "Failed to record code generation");
+    }
+  }
+
+  async listByProject(projectId: string): Promise<CodeGenerationRecord[]> {
+    await this.adapter.ensureInitialized();
+    try {
+      const rows = await this.adapter.executor.query(
+        `SELECT * FROM code_generations WHERE project_id = $1 ORDER BY generated_at DESC LIMIT 100`,
+        [projectId],
+      );
+      return rows.map(mapCodeGenerationRow);
+    } catch (err) {
+      throw wrapSafeDatabaseError(err, "Failed to list code generations");
+    }
+  }
+}
+
+export class PostgresDesignSystemRepository implements DesignSystemRepository {
+  private readonly adapter: PostgresStorageAdapter;
+
+  constructor(adapter: PostgresStorageAdapter) {
+    this.adapter = adapter;
+  }
+
+  async saveSnapshot(record: DesignSystemRecord): Promise<DesignSystemRecord> {
+    await this.adapter.ensureInitialized();
+    try {
+      const rows = await this.adapter.executor.query(
+        `INSERT INTO design_systems (id, project_id, user_id, design_version_hash, pages_analyzed, consistency_score, issue_count, snapshot_json, analyzed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+         ON CONFLICT (id) DO UPDATE SET
+           design_version_hash = EXCLUDED.design_version_hash,
+           pages_analyzed = EXCLUDED.pages_analyzed,
+           consistency_score = EXCLUDED.consistency_score,
+           issue_count = EXCLUDED.issue_count,
+           snapshot_json = EXCLUDED.snapshot_json,
+           analyzed_at = EXCLUDED.analyzed_at
+         RETURNING *`,
+        [
+          record.id,
+          record.projectId,
+          record.userId,
+          record.designVersionHash,
+          record.pagesAnalyzed,
+          record.consistencyScore,
+          record.issueCount,
+          JSON.stringify(record.snapshot),
+          record.analyzedAt,
+        ],
+      );
+      return mapDesignSystemRow(rows[0]!);
+    } catch (err) {
+      throw wrapSafeDatabaseError(err, "Failed to save design system snapshot");
+    }
+  }
+
+  async getLatestByProject(projectId: string): Promise<DesignSystemRecord | null> {
+    const list = await this.listByProject(projectId);
+    return list[0] ?? null;
+  }
+
+  async listByProject(projectId: string): Promise<DesignSystemRecord[]> {
+    await this.adapter.ensureInitialized();
+    try {
+      const rows = await this.adapter.executor.query(
+        `SELECT * FROM design_systems WHERE project_id = $1 ORDER BY analyzed_at DESC LIMIT 50`,
+        [projectId],
+      );
+      return rows.map(mapDesignSystemRow);
+    } catch (err) {
+      throw wrapSafeDatabaseError(err, "Failed to list design system snapshots");
+    }
+  }
+}
+
 export function createPostgresRepositories(adapter: PostgresStorageAdapter) {
   return {
     users: new PostgresUserRepository(adapter),
@@ -1223,5 +1439,8 @@ export function createPostgresRepositories(adapter: PostgresStorageAdapter) {
     userSessions: new PostgresSessionActivityRepository(adapter),
     appVisits: new PostgresVisitRepository(adapter),
     beta: new PostgresBetaRepository(adapter),
+    figmaSyncs: new PostgresFigmaSyncRepository(adapter),
+    codeGenerations: new PostgresCodeGenerationRepository(adapter),
+    designSystems: new PostgresDesignSystemRepository(adapter),
   };
 }

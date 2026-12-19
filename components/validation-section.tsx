@@ -7,6 +7,7 @@ import type { AuditComparison, AuditIssue, EditorDocument, ImprovementHistoryEnt
 import { renderAuditImage } from "@/lib/editor/render-audit-image";
 import { ApplicationState } from "@/components/application-state";
 import { ComparisonView } from "@/components/comparison-view";
+import { EmptyStateIcon } from "@/components/ui/icons";
 import { auditErrorMessage } from "@/lib/client/api-error-messages";
 
 type ValidationUiState = "ready" | "analyzing" | "completed" | "failed";
@@ -135,8 +136,8 @@ export function ValidationSection({
   if (!originalAudit || !screenshotFile || !improvedEditorDocument) {
     return (
       <section className="validation-empty-state">
-        <span aria-hidden="true">✦</span>
-        <h2>Complete an audit and open the editor to validate a design.</h2>
+        <span aria-hidden="true" style={{ display: "inline-grid", placeItems: "center" }}><EmptyStateIcon size={18} /></span>
+        <h2>Complete an audit and open the editor to validate a design</h2>
         <p>Validation sends a temporary image of the current editor design through the existing audit service. It does not change the original screenshot or run automatically after applying an edit.</p>
       </section>
     );

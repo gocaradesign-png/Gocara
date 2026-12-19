@@ -10,6 +10,7 @@ import {
 } from "@/lib/beta/early-access";
 import type { BetaFeedbackType } from "@/lib/db/schema";
 import { GocaraLogo } from "../brand/gocara-logo";
+import { CloseIcon } from "../ui/icons";
 
 export interface BetaFeedbackModalProps {
   isOpen: boolean;
@@ -139,9 +140,9 @@ function BetaFeedbackDialogInner({
             className="button button-secondary"
             onClick={onClose}
             aria-label="Close feedback modal"
-            style={{ padding: "4px 9px", fontSize: "14px", flexShrink: 0 }}
+            style={{ padding: "6px", minHeight: "32px", width: "32px", flexShrink: 0 }}
           >
-            ✕
+            <CloseIcon size={16} />
           </button>
         </div>
 

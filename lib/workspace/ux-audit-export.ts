@@ -1146,7 +1146,12 @@ export function generateUxAuditExportBundle(params: {
     };
   }
 
-  if (validationReport.approvedSnapshotId !== approvedDesign.id) {
+  if (
+    validationReport.validationFailed ||
+    !validationReport.summary.passed ||
+    validationReport.approvedSnapshotId !== approvedDesign.id ||
+    validationReport.approvedRevision !== approvedDesign.revision
+  ) {
     return {
       allowed: false,
       reason: "Export unavailable until the latest approved design is re-validated.",

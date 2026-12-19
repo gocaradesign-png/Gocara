@@ -159,6 +159,16 @@ export function ProjectWorkspace({
   const [figmaErrorDismissed, setFigmaErrorDismissed] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [figmaConnected, setFigmaConnected] = useState<boolean | null>(null);
+  const [figmaAccountLabel, setFigmaAccountLabel] = useState<string | null>(null);
+  const [figmaAuthState, setFigmaAuthState] = useState<"connected" | "not-connected" | "authorization-required">("not-connected");
+  const [figmaInspectInfo, setFigmaInspectInfo] = useState<{
+    fileName: string;
+    fileKey: string;
+    nodeName?: string;
+    nodeType?: string;
+    dimensions?: string;
+  } | null>(null);
+  const [isInspectingFigma, setIsInspectingFigma] = useState(false);
   const [figmaDisconnecting, setFigmaDisconnecting] = useState(false);
   const [crawlProgress, setCrawlProgress] = useState<WebsiteCrawlProgressItem[]>([]);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
@@ -195,9 +205,22 @@ export function ProjectWorkspace({
           if (!cancelled) setFigmaConnected(false);
           return;
         }
-        const data = (await res.json()) as { connected?: boolean };
+        const data = (await res.json()) as {
+          connected?: boolean;
+          accountLabel?: string;
+          authorizationState?: "connected" | "not-connected" | "authorization-required";
+          errorMessage?: string;
+        };
         if (!cancelled) {
-          setFigmaConnected(Boolean(data.connected));
+          const connected = Boolean(data.connected);
+          setFigmaConnected(connected);
+          setFigmaAccountLabel(connected ? (data.accountLabel ?? "Connected Figma Account") : null);
+          setFigmaAuthState(
+            data.authorizationState ?? (connected ? "connected" : "not-connected"),
+          );
+          if (!connected && data.authorizationState === "authorization-required" && data.errorMessage) {
+            setErrorMessage(data.errorMessage);
+          }
         }
       } catch {
         if (!cancelled) setFigmaConnected(false);
@@ -331,6 +354,116 @@ export function ProjectWorkspace({
       });
     },
     [executeAuditRequest, isDemo, project.id, project.name],
+  );
+
+  const runUploadCollectionPipeline = useCallback(
+    async (files: File[]) => {
+      if (isProcessing || files.length === 0) return;
+      const slice = files.slice(0, 8);
+      for (const file of slice) {
+        if (!SUPPORTED_SCREENSHOT_MIME_TYPES.includes(file.type as ScreenshotMimeType)) {
+          setErrorMessage(`Unsupported file "${file.name}". Choose PNG, JPG, or WEBP screenshots.`);
+          return;
+        }
+        if (file.size === 0 || file.size > MAX_SCREENSHOT_BYTES) {
+          setErrorMessage(`"${file.name}" must be under 8 MB.`);
+          return;
+        }
+      }
+
+      setIsProcessing(true);
+      setErrorMessage(null);
+      trackBetaEvent("screenshot_audit_started", { projectId: project.id, isDemo });
+      setCrawlProgress(
+        slice.map((f, idx) => ({
+          id: `shot-${idx}-${f.name}`,
+          url: `screenshot://${idx + 1}`,
+          route: `/${f.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+          title: f.name.replace(/\.[^.]+$/, ""),
+          status: idx === 0 ? "capturing" : "pending",
+          stageLabel: idx === 0 ? "Reconstructing & auditing screen..." : "Queued screen",
+        })),
+      );
+
+      try {
+        const auditedEntries: WebsitePageAuditEntry[] = [];
+        for (let i = 0; i < slice.length; i += 1) {
+          const file = slice[i]!;
+          const itemId = `shot-${i}-${file.name}`;
+          const route = `/${file.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-") || `screen-${i + 1}`}`;
+          const title = file.name.replace(/\.[^.]+$/, "");
+          setCrawlProgress((prev) =>
+            prev.map((item) =>
+              item.id === itemId
+                ? { ...item, status: "capturing", stageLabel: "Reconstructing layout & running audit..." }
+                : item,
+            ),
+          );
+          setStatusMessage(`Analyzing screen ${i + 1} of ${slice.length} (${file.name})...`);
+          const recon = await reconstructScreenshotFile(file, {
+            projectId: project.id,
+            sourceLabel: file.name,
+          });
+          const previewUrl = URL.createObjectURL(file);
+          const result = await executeAuditRequest({
+            file,
+            source: "uploaded-screenshot",
+            previewUrl,
+            sourceLabel: file.name,
+            ...(recon.supported && recon.document ? { editorDocument: recon.document } : {}),
+            canLiveRedesign: Boolean(recon.supported && recon.document),
+          });
+          auditedEntries.push(
+            createAuditedWebsitePageEntry({
+              url: `screenshot://${i + 1}/${encodeURIComponent(file.name)}`,
+              route,
+              title,
+              projectName: project.name,
+              screenshotUrl: previewUrl,
+              sourceLabel: file.name,
+              baselineScore: result.baseline,
+              baselineDualAxis: result.baselineDualAxis,
+              initialDocument: result.doc,
+              fixes: result.fixes,
+              auditIssues: result.auditIssues,
+              canLiveRedesign: result.canLiveRedesign,
+            }),
+          );
+          setCrawlProgress((prev) =>
+            prev.map((item) =>
+              item.id === itemId
+                ? { ...item, status: "audited", score: result.baseline, stageLabel: "Audited" }
+                : item,
+            ),
+          );
+        }
+
+        const primary = auditedEntries[0]!;
+        trackBetaEvent("audit_completed", { projectId: project.id, isDemo });
+        setActiveWorkspace({
+          projectId: project.id,
+          projectName: project.name,
+          initialDocument: primary.initialDocument,
+          initialFixes: primary.fixes,
+          baselineScore: primary.baselineScore,
+          baselineDualAxis: primary.baselineDualAxis,
+          screenshotUrl: primary.screenshotUrl,
+          sourceLabel: `${auditedEntries.length} Screenshots Collection`,
+          inputSource: "uploaded-screenshot",
+          canLiveRedesign: primary.canLiveRedesign,
+          auditIssues: primary.auditIssues,
+          websitePages: auditedEntries,
+          activeWebsitePageId: primary.id,
+          isDemoMode: isDemo,
+        });
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Screenshot collection audit failed.");
+      } finally {
+        setIsProcessing(false);
+        setStatusMessage(null);
+      }
+    },
+    [executeAuditRequest, isDemo, isProcessing, project.id, project.name],
   );
 
   const runUploadPipeline = useCallback(
@@ -667,6 +800,9 @@ export function ProjectWorkspace({
       const res = await fetch("/api/auth/figma/disconnect", { method: "POST" });
       if (res.ok) {
         setFigmaConnected(false);
+        setFigmaAccountLabel(null);
+        setFigmaAuthState("not-connected");
+        setFigmaInspectInfo(null);
         setStatusMessage(null);
       }
     } catch {
@@ -675,6 +811,57 @@ export function ProjectWorkspace({
       setFigmaDisconnecting(false);
     }
   }, []);
+
+  const handleInspectFigmaTarget = useCallback(async () => {
+    if (isInspectingFigma || isProcessing || figmaConnected !== true) return;
+    const parsed = parseFigmaUrl(figmaInputValue);
+    if (parsed.status !== "valid") {
+      setErrorMessage(parsed.errorMessage);
+      return;
+    }
+
+    setIsInspectingFigma(true);
+    setErrorMessage(null);
+    setFigmaInspectInfo(null);
+    try {
+      const res = await fetch("/api/figma/inspect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: parsed.originalUrl }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | {
+            file?: { name: string; fileKey: string };
+            node?: { name: string; type: string; width?: number; height?: number };
+            error?: string;
+          }
+        | null;
+      if (!res.ok || !data?.file) {
+        if (res.status === 401) {
+          setFigmaConnected(false);
+          setFigmaAuthState("authorization-required");
+        }
+        throw new Error(data?.error || "Could not inspect this Figma file or frame.");
+      }
+      setFigmaInspectInfo({
+        fileName: data.file.name,
+        fileKey: data.file.fileKey,
+        ...(data.node
+          ? {
+              nodeName: data.node.name,
+              nodeType: data.node.type,
+              ...(data.node.width && data.node.height
+                ? { dimensions: `${Math.round(data.node.width)}×${Math.round(data.node.height)}px` }
+                : {}),
+            }
+          : {}),
+      });
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Could not inspect Figma link.");
+    } finally {
+      setIsInspectingFigma(false);
+    }
+  }, [figmaConnected, figmaInputValue, isInspectingFigma, isProcessing]);
 
   const runFigmaPipeline = useCallback(
     async (rawFigmaUrl: string) => {
@@ -882,10 +1069,14 @@ export function ProjectWorkspace({
       <DualPaneWorkspace
         {...activeWorkspace}
         onResetInput={() => {
+          const wasFigma = activeWorkspace.inputSource === "figma-capture" || activeWorkspace.initialDocument.source === "figma";
           setActiveWorkspace(null);
           setErrorMessage(null);
           setStatusMessage(null);
           setCrawlProgress([]);
+          if (wasFigma) {
+            setActiveMethod("figma");
+          }
         }}
       />
     );
@@ -1229,8 +1420,12 @@ export function ProjectWorkspace({
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
-                const dropped = e.dataTransfer.files?.[0];
-                if (dropped) void runUploadPipeline(dropped);
+                const fileList = Array.from(e.dataTransfer.files ?? []);
+                if (fileList.length > 1) {
+                  void runUploadCollectionPipeline(fileList);
+                } else if (fileList[0]) {
+                  void runUploadPipeline(fileList[0]);
+                }
               }}
               style={{
                 border: "2px dashed #d5d1c5",
@@ -1241,18 +1436,23 @@ export function ProjectWorkspace({
               }}
             >
               <p style={{ margin: "0 0 10px 0", fontSize: "18px", fontWeight: 600, color: "#111622" }}>
-                Drop a UI Screenshot (PNG, JPG, WEBP)
+                Drop One or More UI Screenshots (PNG, JPG, WEBP)
               </p>
               <p style={{ margin: "0 0 24px 0", fontSize: "14px", color: "#657082" }}>
-                Maximum file size: 8 MB. Instant UX friction pins and React TSX output.
+                Maximum file size: 8 MB each. Select 2+ screens to unlock multi-page Design System Intelligence.
               </p>
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 accept="image/png,image/jpeg,image/webp"
                 onChange={(e) => {
-                  const chosen = e.target.files?.[0];
-                  if (chosen) void runUploadPipeline(chosen);
+                  const fileList = Array.from(e.target.files ?? []);
+                  if (fileList.length > 1) {
+                    void runUploadCollectionPipeline(fileList);
+                  } else if (fileList[0]) {
+                    void runUploadPipeline(fileList[0]);
+                  }
                   e.currentTarget.value = "";
                 }}
                 style={{ display: "none" }}
@@ -1398,7 +1598,9 @@ export function ProjectWorkspace({
                     />
                     <span style={{ fontWeight: 600 }}>
                       {figmaConnected === true
-                        ? "Figma Connected"
+                        ? `Figma Connected${figmaAccountLabel ? ` · ${figmaAccountLabel}` : ""}`
+                        : figmaAuthState === "authorization-required"
+                        ? "Figma authorization required"
                         : figmaConnected === false
                         ? "Figma not connected"
                         : "Checking Figma connection..."}
@@ -1406,7 +1608,9 @@ export function ProjectWorkspace({
                   </div>
                   {figmaConnected === false && (
                     <span style={{ fontSize: "12.5px", color: "#657082" }}>
-                      Connect your Figma account before importing a frame.
+                      {figmaAuthState === "authorization-required"
+                        ? "Your Figma authorization expired or was revoked. Reconnect Figma to continue."
+                        : "Connect your Figma account before importing a frame."}
                     </span>
                   )}
                 </div>
@@ -1447,7 +1651,7 @@ export function ProjectWorkspace({
                       cursor: "pointer",
                     }}
                   >
-                    Connect Figma
+                    {figmaAuthState === "authorization-required" ? "Reconnect Figma" : "Connect Figma"}
                   </button>
                 ) : null}
               </div>
@@ -1482,32 +1686,76 @@ export function ProjectWorkspace({
                     ? "Your connected Figma account will read and import the linked frame."
                     : "Connect your Figma account first to enable Figma frame import."}
                 </p>
+                {figmaInspectInfo && (
+                  <div
+                    data-testid="figma-inspect-preview"
+                    style={{
+                      marginTop: "10px",
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      background: "#f0fdf4",
+                      border: "1px solid #bbf7d0",
+                      fontSize: "12.5px",
+                      color: "#166534",
+                    }}
+                  >
+                    <strong>Target Verified:</strong> {figmaInspectInfo.fileName}
+                    {figmaInspectInfo.nodeName ? ` → ${figmaInspectInfo.nodeName}` : ""}
+                    {figmaInspectInfo.nodeType ? ` (${figmaInspectInfo.nodeType})` : ""}
+                    {figmaInspectInfo.dimensions ? ` · ${figmaInspectInfo.dimensions}` : ""}
+                  </div>
+                )}
               </div>
 
-              <button
-                type="submit"
-                data-testid="import-figma-btn"
-                disabled={isProcessing || figmaConnected !== true}
-                style={{
-                  minHeight: "48px",
-                  padding: "12px 24px",
-                  borderRadius: "10px",
-                  border: "none",
-                  background: "#111622",
-                  color: "#ffffff",
-                  fontSize: "15px",
-                  fontWeight: 600,
-                  opacity: figmaConnected !== true && !isProcessing ? 0.5 : 1,
-                  cursor: isProcessing
-                    ? "wait"
-                    : figmaConnected !== true
-                    ? "not-allowed"
-                    : "pointer",
-                  boxShadow: "0 4px 12px rgba(17, 22, 34, 0.14)",
-                }}
-              >
-                {isProcessing ? "Importing & Auditing..." : "Import Frame & Audit"}
-              </button>
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                {figmaConnected === true && figmaInputValue.trim() && (
+                  <button
+                    type="button"
+                    data-testid="inspect-figma-btn"
+                    disabled={isInspectingFigma || isProcessing}
+                    onClick={() => void handleInspectFigmaTarget()}
+                    style={{
+                      minHeight: "48px",
+                      padding: "12px 16px",
+                      borderRadius: "10px",
+                      border: "1px solid #d5d1c5",
+                      background: "#ffffff",
+                      color: "#111622",
+                      fontSize: "14px",
+                      fontWeight: 600,
+                      cursor: isInspectingFigma ? "wait" : "pointer",
+                    }}
+                  >
+                    {isInspectingFigma ? "Checking Frame..." : "Inspect File / Frame"}
+                  </button>
+                )}
+
+                <button
+                  type="submit"
+                  data-testid="import-figma-btn"
+                  disabled={isProcessing || figmaConnected !== true}
+                  style={{
+                    flex: "1 1 220px",
+                    minHeight: "48px",
+                    padding: "12px 24px",
+                    borderRadius: "10px",
+                    border: "none",
+                    background: "#111622",
+                    color: "#ffffff",
+                    fontSize: "15px",
+                    fontWeight: 600,
+                    opacity: figmaConnected !== true && !isProcessing ? 0.5 : 1,
+                    cursor: isProcessing
+                      ? "wait"
+                      : figmaConnected !== true
+                      ? "not-allowed"
+                      : "pointer",
+                    boxShadow: "0 4px 12px rgba(17, 22, 34, 0.14)",
+                  }}
+                >
+                  {isProcessing ? "Importing & Auditing..." : "Import Frame & Audit"}
+                </button>
+              </div>
             </form>
           )}
         </div>

@@ -23,16 +23,13 @@ export function DesigningInProgressAnimation() {
     <div
       className="luxury-card overflow-hidden"
       style={{
-        background: "linear-gradient(135deg, #ffffff 0%, #f7fbf8 100%)",
+        background: "#ffffff",
         padding: "24px",
-        boxShadow: "0 10px 30px -5px rgba(35, 98, 73, 0.08)",
         position: "relative",
       }}
-      aria-label="Designing in progress animated simulation"
+      aria-label="Designing in progress simulation"
     >
-      <div className="ambient-radial-glow" style={{ top: "-40px", right: "-40px", width: "160px", height: "160px" }} />
-
-      {/* Header with live AI telemetry */}
+      {/* Header with audit state */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           <span
@@ -40,26 +37,26 @@ export function DesigningInProgressAnimation() {
               width: "8px",
               height: "8px",
               borderRadius: "50%",
-              background: "#22c55e",
-              boxShadow: "0 0 8px #22c55e",
+              background: "#166534",
             }}
           />
-          <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.06em", color: "#236249", textTransform: "uppercase" }}>
-            AI Live Audit &amp; Mutation Engine
+          <span style={{ fontSize: "12px", fontWeight: 500, color: "#166534" }}>
+            Live audit &amp; token update
           </span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-          <span style={{ fontSize: "11px", color: "var(--muted)" }}>Live UX Score:</span>
+          <span style={{ fontSize: "12px", color: "var(--muted)" }}>UX score</span>
           <span
             className="metric-mono"
             style={{
-              fontSize: "14px",
-              fontWeight: 800,
+              fontSize: "13px",
+              fontWeight: 600,
               color: score >= 85 ? "#166534" : "#b45309",
-              background: score >= 85 ? "#dcfce7" : "#fef3c7",
+              background: score >= 85 ? "#edf5ef" : "#fef3c7",
+              border: score >= 85 ? "1px solid #c5decb" : "1px solid #fde68a",
               padding: "2px 8px",
-              borderRadius: "4px",
-              transition: "all 0.4s ease",
+              borderRadius: "6px",
+              transition: "background-color 250ms ease, color 250ms ease",
             }}
           >
             {score}/100
@@ -71,7 +68,7 @@ export function DesigningInProgressAnimation() {
       <div
         style={{
           position: "relative",
-          background: "#ffffff",
+          background: "#fcfbf7",
           border: "1px solid var(--line)",
           borderRadius: "8px",
           padding: "20px",
@@ -79,15 +76,14 @@ export function DesigningInProgressAnimation() {
           minHeight: "220px",
         }}
       >
-        {/* Animated Scanner Beam */}
+        {/* Subtle Scanner Line */}
         <div
           style={{
             position: "absolute",
             left: 0,
             right: 0,
-            height: "2px",
-            background: "linear-gradient(90deg, transparent, #22c55e, transparent)",
-            boxShadow: "0 0 12px #22c55e",
+            height: "1px",
+            background: "rgba(22, 101, 52, 0.35)",
             animation: "scanBeam 3.6s infinite ease-in-out",
             zIndex: 10,
             pointerEvents: "none",
@@ -129,7 +125,7 @@ export function DesigningInProgressAnimation() {
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              transition: "all 0.5s cubic-bezier(0.16, 1, 0.3, 1)",
+              transition: "background-color 300ms cubic-bezier(0.22, 1, 0.36, 1), border-color 300ms cubic-bezier(0.22, 1, 0.36, 1)",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -137,15 +133,14 @@ export function DesigningInProgressAnimation() {
                 type="button"
                 tabIndex={-1}
                 style={{
-                  background: activeStep === 0 ? "#789184" : "#236249",
+                  background: activeStep === 0 ? "#789184" : "#111622",
                   color: "#ffffff",
                   fontSize: "12px",
-                  fontWeight: 600,
-                  padding: activeStep === 0 ? "6px 12px" : "10px 18px",
+                  fontWeight: 500,
+                  padding: activeStep === 0 ? "6px 12px" : "8px 16px",
                   borderRadius: "6px",
                   border: "none",
-                  boxShadow: activeStep > 0 ? "0 4px 12px rgba(35, 98, 73, 0.2)" : "none",
-                  transition: "all 0.4s ease",
+                  transition: "background-color 300ms ease",
                   cursor: "default",
                 }}
               >

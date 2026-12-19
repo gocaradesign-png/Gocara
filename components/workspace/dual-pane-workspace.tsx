@@ -8,6 +8,24 @@ import { AuditCertificateCard } from "@/components/audit-certificate-card";
 import type { IssuedCertificateResponse } from "@/lib/certificates/types";
 import { FigmaBridgeModal, type FigmaBridgeSyncData } from "@/components/figma-bridge-modal";
 import { UxAuditExportPanel } from "@/components/workspace/ux-audit-export-panel";
+import { DesignDirectionSection } from "@/components/workspace/design-direction-section";
+import { ScoreExplanationPanel } from "@/components/workspace/score-explanation-panel";
+import { FigmaSyncPanel } from "@/components/workspace/figma-sync-panel";
+import { DesignSystemPanel } from "@/components/workspace/design-system-panel";
+import {
+  analyzeProjectDesignSystem,
+  buildPageSnapshotsFromWorkspace,
+} from "@/lib/design-system/analyzer";
+import {
+  applyGlobalDesignSystemFixToPages,
+  type GlobalFixPreviewResult,
+} from "@/lib/design-system/global-fixes";
+import type { FigmaSyncRecord } from "@/lib/domain/figma";
+import type { FigmaConnectionStatusPayload } from "@/lib/figma/figma-oauth";
+import {
+  evaluateFigmaSyncState,
+  extractFigmaTargetFromDocument,
+} from "@/lib/figma/sync-status";
 import { BetaFeedbackModal } from "@/components/beta/beta-feedback-modal";
 import { CheckIcon, ThumbsDownIcon, ThumbsUpIcon } from "@/components/ui/icons";
 import {
@@ -34,6 +52,13 @@ import {
   type UxSubcategory,
 } from "@/lib/domain";
 import { computeDualAxisScoresFromIssues } from "@/lib/audit/dual-axis-engine";
+import {
+  applyVisualSystemToDesignSnapshot,
+  type VisualSystemCompileResult,
+} from "@/lib/audit/visual-system-compiler";
+import { validateApprovedRecommendationChanges } from "@/lib/audit/visual-system-validation";
+import { applyAiRedesignChangesToSnapshot } from "@/lib/ai/ai-visual-redesign-planner";
+import type { PlannedAiRedesignChange } from "@/lib/domain/ai-visual-redesign";
 import { simulateAttentionHeatmap } from "@/lib/ai/attention-simulation";
 import {
   applyFixesToDesignSnapshot,
@@ -46,6 +71,14 @@ import {
   type DesignValidationSummary,
   type SandboxViewportMode,
 } from "@/lib/workspace/dual-pane-helpers";
+import {
+  applyManualIssueFixToSnapshot,
+  computeIssueSummaryCounts,
+  getRelevantManualPropertiesForIssue,
+  proposeSingleIssueAiFix,
+  type ManualEditablePropertyKey,
+  type SingleIssueAiProposal,
+} from "@/lib/workspace/per-issue-fix-helpers";
 
 export type CanvasViewMode = "original" | "heatmap" | "fixed" | "compare";
 export type InspectorTab = "ai-fixes" | "manual-editor" | "code";
@@ -478,6 +511,20 @@ export function DualPaneWorkspace({
       initialDocument.source === "website-dom" ||
       !screenshotUrl);
 
+  const isFigmaWorkflow =
+    inputSource === "figma-capture" || initialDocument.source === "figma";
+
+  const visibleWorkflowSteps = useMemo(
+    () =>
+      isFigmaWorkflow
+        ? WORKFLOW_STEPS
+        : WORKFLOW_STEPS.filter((step) => step.id !== "figma").map((step, idx) => ({
+            ...step,
+            number: `0${idx + 1}`,
+          })),
+    [isFigmaWorkflow],
+  );
+
   const isWebsiteCapturedHtml =
     initialDocument.source === "website-dom" &&
     Boolean(initialDocument.reconstruction?.capturedWebsiteSnapshot);
@@ -515,6 +562,9 @@ export function DualPaneWorkspace({
   );
   const [approvedDesign, setApprovedDesign] = useState<DesignArtifactSnapshot | null>(null);
   const [validationReport, setValidationReport] = useState<DesignValidationReport | null>(null);
+  const [validationFailureReport, setValidationFailureReport] = useState<DesignValidationReport | null>(null);
+  const [isReauditing, setIsReauditing] = useState(false);
+  const [reauditError, setReauditError] = useState<string | null>(null);
   const [serverCertificateState, setServerCertificateState] = useState<{
     snapshotKey: string;
     issued: IssuedCertificateResponse;
@@ -563,7 +613,10 @@ export function DualPaneWorkspace({
   const [approvedAt, setApprovedAt] = useState<string | null>(null);
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showDesignSystemModal, setShowDesignSystemModal] = useState(false);
   const [showFigmaModal, setShowFigmaModal] = useState(false);
+  const [isSyncingDesignSystem, setIsSyncingDesignSystem] = useState(false);
+  const syncedDesignSystemHashRef = useRef<string | null>(null);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [feedbackModalPrefill, setFeedbackModalPrefill] = useState<{
     type?: BetaFeedbackType;
@@ -597,15 +650,39 @@ export function DualPaneWorkspace({
   const [figmaSyncData, setFigmaSyncData] = useState<FigmaBridgeSyncData | null>(null);
   const [isFigmaLoading, setIsFigmaLoading] = useState(false);
   const [figmaError, setFigmaError] = useState<string | null>(null);
+  const [figmaConnection, setFigmaConnection] = useState<FigmaConnectionStatusPayload>({
+    connected: false,
+    authorizationState: "not-connected",
+  });
+  const [figmaHistory, setFigmaHistory] = useState<FigmaSyncRecord[]>([]);
   const [copiedCode, setCopiedCode] = useState(false);
   const [fixApplicationFeedback, setFixApplicationFeedback] = useState<{
     tone: "info" | "warning" | "error";
     message: string;
   } | null>(null);
+  const [proposedIssueFix, setProposedIssueFix] = useState<SingleIssueAiProposal | null>(null);
+  const [editingIssueId, setEditingIssueId] = useState<string | null>(null);
+  const [showAllManualProps, setShowAllManualProps] = useState(false);
+  const [manualEditError, setManualEditError] = useState<string | null>(null);
+  const [colorDrafts, setColorDrafts] = useState<{
+    elementId: string;
+    color?: string;
+    backgroundColor?: string;
+    borderColor?: string;
+  }>({ elementId: "" });
 
   // Canonical active snapshot & computed scores (score ONLY updates from validated results)
   const activeCanonicalDesign = approvedDesign ?? updatedDesign;
   const workingDoc = activeCanonicalDesign.document;
+  const effectiveAfterHtml =
+    proposedIssueFix?.valid && proposedIssueFix.previewHtml
+      ? proposedIssueFix.previewHtml
+      : activeCanonicalDesign.html;
+  const issueSummary = useMemo(() => computeIssueSummaryCounts(fixes), [fixes]);
+  const editingFix = useMemo(
+    () => (editingIssueId ? fixes.find((f) => f.id === editingIssueId) ?? null : null),
+    [editingIssueId, fixes],
+  );
 
   useEffect(() => {
     const afterHost = afterHostRef.current;
@@ -670,10 +747,18 @@ export function DualPaneWorkspace({
     [validationReport, baselineScore],
   );
 
-  const currentDualAxis = useMemo<DualAxisScoreSummary>(
-    () => validationReport?.validatedDualAxis ?? computedBaselineDualAxis,
-    [validationReport, computedBaselineDualAxis],
-  );
+  const currentDualAxis = useMemo<DualAxisScoreSummary>(() => {
+    if (validationReport?.validatedDualAxis) return validationReport.validatedDualAxis;
+    if (validationReport?.scoreExplanation) {
+      return {
+        ...computedBaselineDualAxis,
+        overall: validationReport.validatedScore,
+        uiScore: validationReport.scoreExplanation.ui.after,
+        uxScore: validationReport.scoreExplanation.ux.after,
+      };
+    }
+    return computedBaselineDualAxis;
+  }, [validationReport, computedBaselineDualAxis]);
 
   const appliedCount = useMemo(
     () => (isLiveRedesignSupported ? updatedDesign.appliedChangeIds.length : 0),
@@ -700,13 +785,44 @@ export function DualPaneWorkspace({
   const auditedCertificateUrl =
     activePageRecord?.url ?? initialDocument.reconstruction?.pageUrl ?? sourceLabel ?? projectName;
 
-  const validationSummary = useMemo<DesignValidationSummary>(
-    () =>
-      validationReport
-        ? validationReport.summary
-        : validateDesignImprovements(activeCanonicalDesign.document, fixes, baselineScore),
-    [validationReport, activeCanonicalDesign.document, fixes, baselineScore],
-  );
+  const validationSummary = useMemo<DesignValidationSummary>(() => {
+    if (validationReport) {
+      return validationReport.summary;
+    }
+    if (validationFailureReport) {
+      return validationFailureReport.summary;
+    }
+    const recChanges = activeCanonicalDesign.appliedChangesSummary.filter(
+      (s) => s.source === "design-recommendation",
+    );
+    if (recChanges.length > 0) {
+      const decision = validateApprovedRecommendationChanges(
+        activeCanonicalDesign,
+        originalDesign.document,
+        fixes,
+      );
+      return {
+        passed: decision.valid,
+        baselineScore,
+        validatedScore: baselineScore,
+        scoreDelta: 0,
+        resolvedIssuesCount: fixes.filter((f) => f.applied).length,
+        totalIssuesCount: fixes.length,
+        wcagContrastPass: decision.wcagContrastPass,
+        touchTargetPass: decision.touchTargetPass,
+        visualHierarchyPass: decision.visualHierarchyPass,
+        checks: decision.checks,
+      };
+    }
+    return validateDesignImprovements(activeCanonicalDesign.document, fixes, baselineScore);
+  }, [
+    validationReport,
+    validationFailureReport,
+    activeCanonicalDesign,
+    originalDesign.document,
+    fixes,
+    baselineScore,
+  ]);
 
   const displayDoc = canvasMode === "original" ? originalDesign.document : workingDoc;
 
@@ -811,8 +927,48 @@ export function DualPaneWorkspace({
   }
 
   // Handlers
+  function handleProposeAiFix(fixId: string) {
+    setActiveIssueId(fixId);
+    if (!isLiveRedesignSupported) {
+      setHonestFallbackNotice(true);
+      setWorkflowStep("review");
+      setCanvasMode("compare");
+      return;
+    }
+
+    const targetFix = fixes.find((f) => f.id === fixId);
+    if (!targetFix) return;
+
+    const proposal = proposeSingleIssueAiFix({
+      fix: targetFix,
+      currentSnapshot: updatedDesign,
+      allFixes: fixes,
+    });
+    setProposedIssueFix(proposal);
+    if (targetFix.targetElementId) {
+      setSelectedElementId(targetFix.targetElementId);
+    }
+
+    if (!proposal.valid) {
+      setFixApplicationFeedback({
+        tone: "error",
+        message: proposal.rejectionReason ?? "AI fix proposal was rejected by safety validation.",
+      });
+      return;
+    }
+
+    setFixApplicationFeedback(null);
+    setCanvasMode("compare");
+  }
+
+  function handleRejectProposedAiFix() {
+    setProposedIssueFix(null);
+    setFixApplicationFeedback(null);
+  }
+
   function handleApplyFix(fixId: string) {
     setActiveIssueId(fixId);
+    setProposedIssueFix((prev) => (prev?.issueId === fixId ? null : prev));
     if (!isLiveRedesignSupported) {
       setHonestFallbackNotice(true);
       setWorkflowStep("review");
@@ -839,12 +995,14 @@ export function DualPaneWorkspace({
     );
     setApprovedDesign(null);
     setValidationReport(null);
+    setValidationFailureReport(null);
     setIsApproved(false);
     setWorkflowStep("review");
     setCanvasMode("compare");
   }
 
   function handleApplyAllFixes() {
+    setProposedIssueFix(null);
     if (!isLiveRedesignSupported) {
       setHonestFallbackNotice(true);
       setWorkflowStep("review");
@@ -875,59 +1033,241 @@ export function DualPaneWorkspace({
       trackBetaEvent("ai_fix_applied", { projectId, isDemo: isDemoMode });
       setApprovedDesign(null);
       setValidationReport(null);
+      setValidationFailureReport(null);
       setIsApproved(false);
       setWorkflowStep("review");
       setCanvasMode("compare");
     }
   }
 
-  function handleManualElementChange(patch: Partial<EditableElement>) {
+  function handleStartManualFix(fixId: string) {
+    setProposedIssueFix(null);
+    setFixApplicationFeedback(null);
+    setManualEditError(null);
+    setActiveIssueId(fixId);
+    setEditingIssueId(fixId);
+    setShowAllManualProps(false);
+    const matchingFix = fixes.find((f) => f.id === fixId);
+    if (matchingFix?.targetElementId && workingDoc.elements.some((el) => el.id === matchingFix.targetElementId)) {
+      setSelectedElementId(matchingFix.targetElementId);
+    }
+    setInspectorTab("manual-editor");
+  }
+
+  function handleManualElementChange(
+    patch: Partial<EditableElement>,
+    options?: { borderColor?: string; reason?: string },
+  ) {
     if (!isLiveRedesignSupported) {
       setHonestFallbackNotice(true);
       return;
     }
 
-    const nextElements = updatedDesign.document.elements.map((el) => {
-      if (el.id === selectedElementId) {
-        return { ...el, ...patch };
-      }
-      return el;
+    const result = applyManualIssueFixToSnapshot({
+      currentSnapshot: updatedDesign,
+      fixes,
+      issueId: editingIssueId ?? undefined,
+      elementId: selectedElementId,
+      patch,
+      borderColor: options?.borderColor,
+      reason: options?.reason,
     });
-    const nextDoc: EditorDocument = {
-      ...updatedDesign.document,
-      elements: nextElements,
-    };
 
-    const relevantFix = fixes.find((f) => f.targetElementId === selectedElementId);
-    const nextAppliedIds = new Set(updatedDesign.appliedChangeIds);
-    const nextSummaries = [...updatedDesign.appliedChangesSummary];
-    if (relevantFix) {
-      nextAppliedIds.add(relevantFix.id);
-      if (
-        relevantFix.structuredChange &&
-        !nextSummaries.some((s) => s.elementId === relevantFix.structuredChange!.elementId)
-      ) {
-        nextSummaries.push(relevantFix.structuredChange);
-      }
-      setFixes((prev) =>
-        prev.map((f) => (f.id === relevantFix.id ? { ...f, applied: true, status: "fixed" } : f)),
-      );
+    if (!result.accepted) {
+      setManualEditError(result.error ?? "Manual change did not pass safety checks.");
+      return;
     }
 
-    setUpdatedDesign(
-      createDesignSnapshot(
-        nextDoc,
-        projectName,
-        Array.from(nextAppliedIds),
-        nextSummaries,
-        updatedDesign.revision + 1,
-        originalDesign.document,
-      ),
-    );
+    setManualEditError(null);
+    setUpdatedDesign(result.snapshot);
+    setFixes(result.fixes);
     setApprovedDesign(null);
     setValidationReport(null);
+    setValidationFailureReport(null);
     setIsApproved(false);
+    setWorkflowStep("review");
+    setCanvasMode("compare");
   }
+
+  function handleApplyRecommendedVisualSystem(compileResult: VisualSystemCompileResult) {
+    if (!isLiveRedesignSupported) {
+      setHonestFallbackNotice(true);
+      setWorkflowStep("review");
+      setCanvasMode("compare");
+      return;
+    }
+
+    const applied = applyVisualSystemToDesignSnapshot(updatedDesign, compileResult);
+    if (applied.changedPropertyCount === 0) {
+      setFixApplicationFeedback({
+        tone: "warning",
+        message: applied.summaryMessage,
+      });
+      return;
+    }
+
+    setUpdatedDesign(applied.snapshot);
+    setApprovedDesign(null);
+    setValidationReport(null);
+    setValidationFailureReport(null);
+    setIsApproved(false);
+    setFixApplicationFeedback({
+      tone: "info",
+      message: applied.summaryMessage,
+    });
+    setWorkflowStep("review");
+    setCanvasMode("compare");
+  }
+
+  function handleApplyAiRedesignChanges(
+    selectedChanges: PlannedAiRedesignChange[],
+    directionLabel: string,
+  ) {
+    if (!isLiveRedesignSupported) {
+      setHonestFallbackNotice(true);
+      setWorkflowStep("review");
+      setCanvasMode("compare");
+      return;
+    }
+
+    const applied = applyAiRedesignChangesToSnapshot(
+      updatedDesign,
+      selectedChanges,
+      directionLabel,
+    );
+    if (applied.appliedCount === 0) {
+      setFixApplicationFeedback({
+        tone: "warning",
+        message: applied.summaryMessage,
+      });
+      return;
+    }
+
+    setUpdatedDesign(applied.snapshot);
+    setApprovedDesign(null);
+    setValidationReport(null);
+    setValidationFailureReport(null);
+    setIsApproved(false);
+    setFixApplicationFeedback({
+      tone: "info",
+      message: applied.summaryMessage,
+    });
+    setWorkflowStep("review");
+    setCanvasMode("compare");
+  }
+
+  function handleApplyGlobalDesignSystemFix(preview: GlobalFixPreviewResult) {
+    const outcome = applyGlobalDesignSystemFixToPages({
+      preview,
+      websitePages: websitePagesState,
+      activePageId: selectedWebsitePageId,
+      activeUpdatedDesign: updatedDesign,
+    });
+
+    if (outcome.appliedCount === 0) {
+      setFixApplicationFeedback({
+        tone: "warning",
+        message: outcome.summaryMessage,
+      });
+      return;
+    }
+
+    if (websitePagesState.length > 0) {
+      setWebsitePagesState(outcome.updatedPages);
+    }
+    if (outcome.updatedActiveSnapshot) {
+      setUpdatedDesign(outcome.updatedActiveSnapshot);
+      setApprovedDesign(null);
+      setValidationReport(null);
+      setValidationFailureReport(null);
+      setIsApproved(false);
+    } else if (
+      selectedWebsitePageId &&
+      !outcome.affectedPageIds.includes(selectedWebsitePageId) &&
+      outcome.affectedPageIds.length > 0
+    ) {
+      // Jump to the first affected page so user reviews the staged global fix immediately
+      const firstAffected = outcome.updatedPages.find((p) => p.id === outcome.affectedPageIds[0]);
+      if (firstAffected) {
+        setSelectedWebsitePageId(firstAffected.id);
+        setUpdatedDesign(firstAffected.updatedDesign);
+        setApprovedDesign(null);
+        setValidationReport(null);
+        setValidationFailureReport(null);
+        setFixes(firstAffected.fixes);
+        setIsApproved(false);
+      }
+    }
+
+    setShowDesignSystemModal(false);
+    setFixApplicationFeedback({
+      tone: "info",
+      message: outcome.summaryMessage,
+    });
+    setWorkflowStep("review");
+    setCanvasMode("compare");
+  }
+
+  const designSystemSnapshot = useMemo(() => {
+    const pageSnapshots = buildPageSnapshotsFromWorkspace({
+      websitePages: websitePagesState,
+      activePageId: selectedWebsitePageId,
+      activeUpdatedDesign: updatedDesign,
+      activeApprovedDesign: approvedDesign,
+      activeValidationReport: validationReport,
+      activeBaselineScore: baselineScore,
+      activeAuditIssuesCount: auditIssues.length,
+      activeSourceLabel: sourceLabel,
+    });
+    return analyzeProjectDesignSystem({
+      projectId,
+      projectName,
+      pages: pageSnapshots,
+    });
+  }, [
+    websitePagesState,
+    selectedWebsitePageId,
+    updatedDesign,
+    approvedDesign,
+    validationReport,
+    baselineScore,
+    auditIssues.length,
+    sourceLabel,
+    projectId,
+    projectName,
+  ]);
+
+  useEffect(() => {
+    if (
+      !showDesignSystemModal ||
+      isDemoMode ||
+      designSystemSnapshot.pagesAnalyzed < 2 ||
+      syncedDesignSystemHashRef.current === designSystemSnapshot.designVersionHash
+    ) {
+      return;
+    }
+    syncedDesignSystemHashRef.current = designSystemSnapshot.designVersionHash;
+    let cancelled = false;
+    setIsSyncingDesignSystem(true);
+    void fetch("/api/design-system", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId,
+        projectName,
+        pages: designSystemSnapshot.pages,
+      }),
+    })
+      .catch(() => {
+        // Non-blocking persistence cache
+      })
+      .finally(() => {
+        if (!cancelled) setIsSyncingDesignSystem(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showDesignSystemModal, isDemoMode, designSystemSnapshot, projectId, projectName]);
 
   function handleApproveChanges() {
     if (!isLiveRedesignSupported) {
@@ -940,25 +1280,88 @@ export function DualPaneWorkspace({
     setIsApproved(true);
     setApprovedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     setValidationReport(null);
+    setValidationFailureReport(null);
+    setReauditError(null);
+    setIsReauditing(false);
     setWorkflowStep("validate");
     setShowReviewModal(false);
   }
 
-  function handleRunValidation() {
+  async function handleRunValidation() {
     const targetApproved = approvedDesign;
     if (!targetApproved || !isLiveRedesignSupported) return;
     setCertificateIssueError(null);
-    const { report, verifiedFixes } = validateApprovedDesign(
+    setReauditError(null);
+
+    const localResult = validateApprovedDesign(
       targetApproved,
       baselineScore,
       fixes,
       originalDesign.document,
       baselineDualAxis,
     );
-    setValidationReport(report);
-    setFixes(verifiedFixes);
-    trackBetaEvent("validation_completed", { projectId, isDemo: isDemoMode });
-    maybeTriggerSessionFeedbackPrompt();
+
+    if (localResult.report.validationFailed || !localResult.report.summary.passed) {
+      // Keep design unapproved and surface clear failure details without inflating score
+      setValidationFailureReport(localResult.report);
+      setValidationReport(null);
+      setApprovedDesign(null);
+      setIsApproved(false);
+      setFixes(localResult.verifiedFixes);
+      setFixApplicationFeedback({
+        tone: "error",
+        message:
+          localResult.report.failureMessage ??
+          "Validation rejected invalid or conflicting changes. Design remains unapproved.",
+      });
+      return;
+    }
+
+    setIsReauditing(true);
+    try {
+      const response = await fetch("/api/re-audit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId,
+          baselineAuditId: originalDesign.document.id,
+          baselineScore,
+          ...(baselineDualAxis ? { baselineDualAxis } : {}),
+          originalDocument: originalDesign.document,
+          approvedDesign: targetApproved,
+          fixes,
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { report?: DesignValidationReport; verifiedFixes?: DualPaneFixItem[]; error?: string }
+        | null;
+
+      if (!response.ok || !data?.report || !Array.isArray(data.verifiedFixes)) {
+        setReauditError(data?.error || "Server re-audit failed to verify updated design evidence.");
+        return;
+      }
+
+      if (data.report.validationFailed || !data.report.summary.passed) {
+        setValidationFailureReport(data.report);
+        setValidationReport(null);
+        setApprovedDesign(null);
+        setIsApproved(false);
+        setFixes(data.verifiedFixes);
+        return;
+      }
+
+      setValidationFailureReport(null);
+      setValidationReport(data.report);
+      setFixes(data.verifiedFixes);
+      trackBetaEvent("validation_completed", { projectId, isDemo: isDemoMode });
+      maybeTriggerSessionFeedbackPrompt();
+    } catch (error) {
+      setReauditError(
+        error instanceof Error ? error.message : "Network error while executing re-audit.",
+      );
+    } finally {
+      setIsReauditing(false);
+    }
   }
 
   const validatedSnapshotKey =
@@ -1049,35 +1452,154 @@ export function DualPaneWorkspace({
     isDemoMode,
   ]);
 
-  async function handleInitiateFigmaSync() {
-    setIsFigmaLoading(true);
-    setFigmaError(null);
-    setShowFigmaModal(true);
+  const figmaTargetMeta = useMemo(
+    () => extractFigmaTargetFromDocument(approvedDesign?.document ?? originalDesign.document, originalDesign.document),
+    [approvedDesign?.document, originalDesign.document],
+  );
 
+  const figmaSyncSnapshot = useMemo(
+    () =>
+      evaluateFigmaSyncState({
+        figmaConnected: figmaConnection.connected,
+        authorizationExpired: figmaConnection.authorizationState === "authorization-required",
+        approvedDesign,
+        updatedDesign,
+        validationReport,
+        history: figmaHistory,
+        fileKey: figmaTargetMeta.fileKey,
+        nodeId: figmaTargetMeta.nodeId,
+      }),
+    [
+      figmaConnection.connected,
+      figmaConnection.authorizationState,
+      approvedDesign,
+      updatedDesign,
+      validationReport,
+      figmaHistory,
+      figmaTargetMeta.fileKey,
+      figmaTargetMeta.nodeId,
+    ],
+  );
+
+  useEffect(() => {
+    if (!isFigmaWorkflow || isDemoMode) return;
+    let cancelled = false;
+
+    async function loadPersistedFigmaSync() {
+      try {
+        const res = await fetch(
+          `/api/figma/sync?projectId=${encodeURIComponent(projectId)}`,
+          { cache: "no-store" },
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          connection?: FigmaConnectionStatusPayload;
+          history?: FigmaSyncRecord[];
+        };
+        if (cancelled) return;
+        if (data.connection) {
+          setFigmaConnection(data.connection);
+        }
+        if (Array.isArray(data.history)) {
+          setFigmaHistory(data.history);
+        }
+      } catch {
+        // Non-blocking background sync status check
+      }
+    }
+
+    void loadPersistedFigmaSync();
+    return () => {
+      cancelled = true;
+    };
+  }, [isFigmaWorkflow, isDemoMode, projectId]);
+
+  async function handleConnectFigmaFromWorkspace() {
+    if (typeof window === "undefined") return;
+    const authUrl = new URL("/api/auth/figma", window.location.origin);
+    authUrl.searchParams.set("redirect", `/projects/${projectId}?source=figma`);
+    window.location.assign(authUrl.toString());
+  }
+
+  async function handleDisconnectFigmaFromWorkspace() {
     try {
-      const res = await fetch("/api/figma/sync-payload", {
+      const res = await fetch("/api/auth/figma/disconnect", { method: "POST" });
+      if (res.ok) {
+        setFigmaConnection({ connected: false, authorizationState: "not-connected" });
+        setFigmaError(null);
+      }
+    } catch {
+      setFigmaError("Could not disconnect Figma right now.");
+    }
+  }
+
+  async function handleInitiateFigmaSync(forceRetry = false) {
+    setWorkflowStep("figma");
+    setFigmaError(null);
+
+    if (!figmaSyncSnapshot.eligible) {
+      setFigmaError(
+        figmaSyncSnapshot.reason ?? "Validate and approve this design before syncing to Figma.",
+      );
+      return;
+    }
+
+    setIsFigmaLoading(true);
+    try {
+      const res = await fetch("/api/figma/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          initialDocument: originalDesign.document,
-          modifiedDocument: activeCanonicalDesign.document,
           projectId,
+          originalDocument: originalDesign.document,
+          approvedDesign,
+          updatedDesign,
+          validationReport,
+          fileKey: figmaTargetMeta.fileKey,
+          nodeId: figmaTargetMeta.nodeId,
+          frameName: figmaTargetMeta.frameName,
+          forceRetry,
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || "Failed to establish Figma sync session.");
+      const data = (await res.json().catch(() => null)) as
+        | {
+            ok?: boolean;
+            error?: string;
+            syncState?: string;
+            syncSnapshot?: { history?: FigmaSyncRecord[] };
+            syncCode?: string;
+            deepLinkUrl?: string | null;
+            webUrl?: string | null;
+            expiresAt?: string;
+            manifest?: FigmaBridgeSyncData["manifest"];
+          }
+        | null;
+
+      if (data?.syncSnapshot?.history) {
+        setFigmaHistory(data.syncSnapshot.history);
+      }
+
+      if (!res.ok || !data?.ok || !data.syncCode || !data.manifest) {
+        if (data?.syncState === "authorization-required" || res.status === 401) {
+          setFigmaConnection((prev) => ({
+            ...prev,
+            connected: false,
+            authorizationState: data?.syncState === "authorization-required" ? "authorization-required" : "not-connected",
+          }));
+        }
+        throw new Error(data?.error || "Failed to synchronize approved design to Figma.");
       }
 
       setFigmaSyncData({
         syncCode: data.syncCode,
-        deepLinkUrl: data.deepLinkUrl,
-        webUrl: data.webUrl,
-        expiresAt: data.expiresAt,
+        deepLinkUrl: data.deepLinkUrl ?? null,
+        webUrl: data.webUrl ?? null,
+        expiresAt: data.expiresAt ?? new Date(Date.now() + 30 * 60 * 1000).toISOString(),
         manifest: data.manifest,
       });
-      setWorkflowStep("figma");
+      setShowFigmaModal(true);
     } catch (err) {
       setFigmaError(err instanceof Error ? err.message : "Figma sync session error.");
     } finally {
@@ -1215,12 +1737,12 @@ export function DualPaneWorkspace({
             )}
           </div>
 
-          {/* Center: 6-Step Workflow Progress Indicator */}
+          {/* Center: Conditional Workflow Progress Indicator */}
           <nav aria-label="Workflow progress" style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", maxWidth: "100%" }}>
-            {WORKFLOW_STEPS.map((step, idx) => {
+            {visibleWorkflowSteps.map((step, idx) => {
               const isCurrent = workflowStep === step.id;
               const isPast =
-                WORKFLOW_STEPS.findIndex((s) => s.id === workflowStep) > idx ||
+                visibleWorkflowSteps.findIndex((s) => s.id === workflowStep) > idx ||
                 (step.id === "audit" && appliedCount > 0) ||
                 (step.id === "improve" && appliedCount > 0) ||
                 (step.id === "validate" && Boolean(validationReport)) ||
@@ -1238,7 +1760,7 @@ export function DualPaneWorkspace({
                       } else if (step.id === "validate") {
                         setWorkflowStep("validate");
                       } else if (step.id === "figma") {
-                        void handleInitiateFigmaSync();
+                        setWorkflowStep("figma");
                       } else if (step.id === "export") {
                         handleOpenExportModal();
                       } else {
@@ -1426,6 +1948,43 @@ export function DualPaneWorkspace({
                 </div>
               );
             })()}
+
+            <button
+              type="button"
+              data-testid="open-design-system-btn"
+              onClick={() => setShowDesignSystemModal(true)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "6px 12px",
+                borderRadius: "8px",
+                background: designSystemSnapshot.pagesAnalyzed >= 2 ? "#f7f5ed" : "#ffffff",
+                border: "1px solid #d5d1c5",
+                color: "#111622",
+                fontSize: "12.5px",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              <span>Design System</span>
+              {designSystemSnapshot.pagesAnalyzed >= 2 && (
+                <span
+                  data-testid="header-consistency-pill"
+                  style={{
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    padding: "1px 6px",
+                    borderRadius: "5px",
+                    background: "#edf5ef",
+                    color: "#166534",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {designSystemSnapshot.consistency.overall}/100
+                </span>
+              )}
+            </button>
 
             <div
               style={{
@@ -1979,11 +2538,32 @@ export function DualPaneWorkspace({
                   }
                 >
                   {isLiveRedesignSupported
-                    ? `Review Before & After · rev #${updatedDesign.revision} · ${appliedCount} staged · ${baselineScore}/100 until validated`
+                    ? `Review Before & After · rev #${updatedDesign.revision} · ${Math.max(appliedCount, updatedDesign.appliedChangesSummary.length)} staged · ${baselineScore}/100 until validated`
                     : "Review Original · Editable reconstruction unavailable"}
                 </span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                {updatedDesign.appliedChangesSummary.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="open-review-details-btn"
+                    onClick={() => setShowReviewModal(true)}
+                    className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: "6px",
+                      background: "#ffffff",
+                      border: "1px solid #d5d1c5",
+                      color: "#111622",
+                      fontSize: "11.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Review Changes ({Math.max(appliedCount, updatedDesign.appliedChangesSummary.length)})
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setWorkflowStep("improve")}
@@ -2320,7 +2900,9 @@ export function DualPaneWorkspace({
                         }}
                       >
                         {isLiveRedesignSupported
-                          ? validationReport
+                          ? proposedIssueFix?.valid
+                            ? `AFTER PREVIEW · Proposed AI Fix #${proposedIssueFix.issueNumber}`
+                            : validationReport
                             ? `AFTER · ${currentScore}/100 · ${currentScore >= baselineScore ? `+${currentScore - baselineScore}` : `${currentScore - baselineScore}`}`
                             : `AFTER · rev #${activeCanonicalDesign.revision} (${appliedCount} staged)`
                           : "AFTER · Unavailable"}
@@ -2380,7 +2962,7 @@ export function DualPaneWorkspace({
                       >
                         <SandboxedAfterIframe
                           hostRef={afterHostRef}
-                          html={activeCanonicalDesign.html}
+                          html={effectiveAfterHtml}
                           title={`Live redesigned UI for ${projectName}`}
                           afterViewport={afterViewport}
                           isWebsiteCapturedHtml={isWebsiteCapturedHtml}
@@ -2508,7 +3090,7 @@ export function DualPaneWorkspace({
                     )}
                   </div>
                 </div>
-            ) : isLiveRedesignSupported && canvasMode === "fixed" && activeCanonicalDesign.revision > 0 ? (
+            ) : isLiveRedesignSupported && canvasMode === "fixed" && (activeCanonicalDesign.revision > 0 || proposedIssueFix?.valid) ? (
               /* LIVE SANDBOXED AFTER PREVIEW (When editable fixes exist in Updated Preview) */
               <div
                 data-testid="canvas-design-stage"
@@ -2554,7 +3136,7 @@ export function DualPaneWorkspace({
                 </div>
                 <SandboxedAfterIframe
                   hostRef={afterHostRef}
-                  html={activeCanonicalDesign.html}
+                  html={effectiveAfterHtml}
                   title={`Live redesigned preview for ${projectName}`}
                   afterViewport={afterViewport}
                   isWebsiteCapturedHtml={isWebsiteCapturedHtml}
@@ -3065,6 +3647,22 @@ export function DualPaneWorkspace({
             gap: "20px",
           }}
         >
+          {/* Step 05 · Controlled Figma Sync Panel (Figma workflow only) */}
+          {isFigmaWorkflow && workflowStep === "figma" && (
+            <FigmaSyncPanel
+              connection={figmaConnection}
+              syncSnapshot={figmaSyncSnapshot}
+              isSyncing={isFigmaLoading}
+              syncError={figmaError}
+              onConnectFigma={() => void handleConnectFigmaFromWorkspace()}
+              onDisconnectFigma={() => void handleDisconnectFigmaFromWorkspace()}
+              onSyncToFigma={(retry) => void handleInitiateFigmaSync(Boolean(retry))}
+              onOpenBridgeModal={() => setShowFigmaModal(true)}
+              onReimportFromFigma={onResetInput}
+              onGoToValidate={() => setWorkflowStep("validate")}
+            />
+          )}
+
           {/* Step 04 · Validate Approved Design Panel */}
           {workflowStep === "validate" && (
             <div
@@ -3108,6 +3706,67 @@ export function DualPaneWorkspace({
                 <div style={{ fontSize: "13px", color: "#9a3412", background: "#fff7ed", border: "1px solid #fed7aa", borderRadius: "8px", padding: "10px 12px" }}>
                   Editable reconstruction is not available for this input yet. Validation keeps UX Score at {baselineScore}/100 with 0 issues resolved.
                 </div>
+              ) : !approvedDesign && validationFailureReport ? (
+                <div
+                  data-testid="validation-failure-panel"
+                  role="alert"
+                  style={{
+                    background: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    borderRadius: "10px",
+                    padding: "12px 14px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                    color: "#991b1b",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: "13px" }}>
+                      Validation Failed · Design Kept Unapproved (Score stays {baselineScore}/100)
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWorkflowStep("review");
+                        setCanvasMode("compare");
+                      }}
+                      style={{
+                        padding: "5px 11px",
+                        borderRadius: "7px",
+                        background: "#111622",
+                        border: "none",
+                        color: "#ffffff",
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Return to 03 Review →
+                    </button>
+                  </div>
+                  <p style={{ margin: 0, fontSize: "12.5px", lineHeight: 1.45 }}>
+                    {validationFailureReport.failureMessage}
+                  </p>
+                  {(validationFailureReport.rejectedRecommendationChanges?.length ?? 0) > 0 && (
+                    <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "12px", lineHeight: 1.5 }}>
+                      {validationFailureReport.rejectedRecommendationChanges!.slice(0, 5).map((rej, idx) => (
+                        <li key={`rej-${rej.change.elementId}-${idx}`}>
+                          <strong>{rej.change.elementLabel}:</strong> {rej.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <ScoreExplanationPanel explanation={validationFailureReport.scoreExplanation} />
+                </div>
+              ) : isReauditing || reauditError ? (
+                <ScoreExplanationPanel
+                  isLoading={isReauditing}
+                  errorMessage={reauditError}
+                  onRetryReaudit={() => {
+                    void handleRunValidation();
+                  }}
+                />
               ) : !approvedDesign ? (
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
                   <span style={{ fontSize: "13px", color: "#657082" }}>
@@ -3141,7 +3800,9 @@ export function DualPaneWorkspace({
                   <button
                     type="button"
                     data-testid="run-validation-btn"
-                    onClick={handleRunValidation}
+                    onClick={() => {
+                      void handleRunValidation();
+                    }}
                     style={{
                       padding: "8px 16px",
                       borderRadius: "8px",
@@ -3179,6 +3840,27 @@ export function DualPaneWorkspace({
                       <strong style={{ fontSize: "16px", color: "#9a3412" }}>{validationReport.unresolvedIssueIds.length}</strong>
                     </div>
                   </div>
+                  {validationReport.reauditSummary?.executed && (
+                    <div
+                      data-testid="validation-reaudit-summary"
+                      style={{
+                        background: "#f7f5ed",
+                        border: "1px solid #e6e3da",
+                        borderRadius: "8px",
+                        padding: "8px 10px",
+                        fontSize: "12px",
+                        color: "#3c4453",
+                      }}
+                    >
+                      <strong style={{ color: "#111622" }}>Re-audit Telemetry:</strong>{" "}
+                      {validationReport.reauditSummary.acceptedRecommendationCount} recommendation change
+                      {validationReport.reauditSummary.acceptedRecommendationCount === 1 ? "" : "s"} accepted ·{" "}
+                      {validationReport.reauditSummary.resolvedByMeasurementCount} issue
+                      {validationReport.reauditSummary.resolvedByMeasurementCount === 1 ? "" : "s"} measurably resolved ·{" "}
+                      {validationReport.reauditSummary.afterMeasuredIssuesCount} remaining measured finding
+                      {validationReport.reauditSummary.afterMeasuredIssuesCount === 1 ? "" : "s"}
+                    </div>
+                  )}
                   <div
                     data-testid="dual-axis-breakdown"
                     style={{
@@ -3212,24 +3894,32 @@ export function DualPaneWorkspace({
                       </div>
                     </div>
                   </div>
+                  <ScoreExplanationPanel explanation={validationReport.scoreExplanation} />
                   <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
-                    <button
-                      type="button"
-                      disabled={isFigmaLoading}
-                      onClick={() => void handleInitiateFigmaSync()}
-                      style={{
-                        padding: "7px 14px",
-                        borderRadius: "8px",
-                        background: "#ffffff",
-                        border: "1px solid #d5d1c5",
-                        color: "#111622",
-                        fontSize: "12px",
-                        fontWeight: 600,
-                        cursor: isFigmaLoading ? "wait" : "pointer",
-                      }}
-                    >
-                      {isFigmaLoading ? "Connecting to Figma..." : "Continue to Figma →"}
-                    </button>
+                    {isFigmaWorkflow && (
+                      <button
+                        type="button"
+                        data-testid="continue-to-figma-btn"
+                        disabled={isFigmaLoading}
+                        onClick={() => setWorkflowStep("figma")}
+                        style={{
+                          padding: "7px 14px",
+                          borderRadius: "8px",
+                          background: "#ffffff",
+                          border: "1px solid #d5d1c5",
+                          color: "#111622",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          cursor: isFigmaLoading ? "wait" : "pointer",
+                        }}
+                      >
+                        {figmaSyncSnapshot.status === "synced"
+                          ? "Figma Synced ✓"
+                          : figmaSyncSnapshot.status === "stale"
+                            ? "Update Figma Sync →"
+                            : "Continue to Figma →"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleOpenExportModal}
@@ -3337,6 +4027,51 @@ export function DualPaneWorkspace({
           {/* TAB 1: PATH A — AI FIXES LIST */}
           {inspectorTab === "ai-fixes" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "14px", maxHeight: "640px", overflowY: "auto", paddingRight: "4px" }}>
+              {/* Real Dynamic Issue Summary Counters */}
+              <div
+                data-testid="issue-summary-strip"
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
+                  gap: "6px",
+                  padding: "10px",
+                  borderRadius: "10px",
+                  background: "#fcfbf7",
+                  border: "1px solid #e6e3da",
+                }}
+              >
+                <div style={{ textAlign: "center" }}>
+                  <div data-testid="summary-issues-found" style={{ fontSize: "15px", fontWeight: 700, color: "#111622" }}>
+                    {issueSummary.found}
+                  </div>
+                  <div style={{ fontSize: "10.5px", color: "#657082", fontWeight: 600 }}>Found</div>
+                </div>
+                <div style={{ textAlign: "center" }}>
+                  <div data-testid="summary-issues-resolved" style={{ fontSize: "15px", fontWeight: 700, color: "#166534" }}>
+                    {issueSummary.resolved}
+                  </div>
+                  <div style={{ fontSize: "10.5px", color: "#657082", fontWeight: 600 }}>Resolved</div>
+                </div>
+                <div style={{ textAlign: "center" }}>
+                  <div data-testid="summary-ai-fixed" style={{ fontSize: "15px", fontWeight: 700, color: "#3730a3" }}>
+                    {issueSummary.aiFixed}
+                  </div>
+                  <div style={{ fontSize: "10.5px", color: "#657082", fontWeight: 600 }}>AI Fixed</div>
+                </div>
+                <div style={{ textAlign: "center" }}>
+                  <div data-testid="summary-manually-fixed" style={{ fontSize: "15px", fontWeight: 700, color: "#0f766e" }}>
+                    {issueSummary.manuallyFixed}
+                  </div>
+                  <div style={{ fontSize: "10.5px", color: "#657082", fontWeight: 600 }}>Manual</div>
+                </div>
+                <div style={{ textAlign: "center" }}>
+                  <div data-testid="summary-issues-remaining" style={{ fontSize: "15px", fontWeight: 700, color: "#c2410c" }}>
+                    {issueSummary.remaining}
+                  </div>
+                  <div style={{ fontSize: "10.5px", color: "#657082", fontWeight: 600 }}>Remaining</div>
+                </div>
+              </div>
+
               {fixApplicationFeedback && (
                 <div
                   data-testid="fix-engine-feedback"
@@ -3479,42 +4214,56 @@ export function DualPaneWorkspace({
                             fontSize: "11px",
                             fontWeight: 700,
                             padding: "3px 8px",
-                            borderRadius: "6px",
+                            borderRadius: "999px",
                             background:
-                              fix.status === "validated"
+                              proposedIssueFix?.issueId === fix.id && proposedIssueFix.valid
+                                ? "#eef2ff"
+                                : fix.status === "validated"
                                 ? "#f0fdf4"
                                 : fix.status === "fixed"
-                                ? "#eef2ff"
+                                ? fix.fixOrigin === "manual-fix"
+                                  ? "#f0fdfa"
+                                  : "#eef2ff"
                                 : fix.applyStatus === "failed"
                                 ? "#fef2f2"
                                 : "#fff7ed",
                             color:
-                              fix.status === "validated"
+                              proposedIssueFix?.issueId === fix.id && proposedIssueFix.valid
+                                ? "#4338ca"
+                                : fix.status === "validated"
                                 ? "#166534"
                                 : fix.status === "fixed"
-                                ? "#3730a3"
+                                ? fix.fixOrigin === "manual-fix"
+                                  ? "#0f766e"
+                                  : "#3730a3"
                                 : fix.applyStatus === "failed"
                                 ? "#b91c1c"
                                 : "#c2410c",
                             border:
-                              fix.status === "validated"
+                              proposedIssueFix?.issueId === fix.id && proposedIssueFix.valid
+                                ? "1px solid #c7d2fe"
+                                : fix.status === "validated"
                                 ? "1px solid #bbf7d0"
                                 : fix.status === "fixed"
-                                ? "1px solid #c7d2fe"
+                                ? fix.fixOrigin === "manual-fix"
+                                  ? "1px solid #99f6e4"
+                                  : "1px solid #c7d2fe"
                                 : fix.applyStatus === "failed"
                                 ? "1px solid #fecaca"
                                 : "1px solid #fed7aa",
                           }}
                         >
-                          {fix.status === "validated"
-                            ? "Resolved"
+                          {proposedIssueFix?.issueId === fix.id && proposedIssueFix.valid
+                            ? "Proposed"
+                            : fix.status === "validated"
+                            ? fix.fixOrigin === "manual-fix"
+                              ? "Resolved by Manual Fix"
+                              : "Resolved by AI Fix"
                             : fix.status === "fixed"
-                            ? "Applied ✓"
+                            ? `Applied · Needs Validation (${fix.fixOrigin === "manual-fix" ? "Manual" : "AI"})`
                             : fix.applyStatus === "failed"
                             ? "Not Applied"
-                            : validationReport
-                            ? "Unresolved"
-                            : "Detected"}
+                            : "Unresolved"}
                         </span>
                       </div>
                     </div>
@@ -3577,11 +4326,11 @@ export function DualPaneWorkspace({
                       </p>
                     </div>
 
-                    {/* Recommended Fix */}
+                    {/* How to Fix */}
                     {fix.recommendation && (
                       <div style={{ marginBottom: "10px" }}>
                         <span style={{ fontSize: "11px", fontWeight: 700, color: "#166534", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                          Recommended Fix:
+                          How to Fix:
                         </span>
                         <p style={{ margin: "2px 0 0 0", fontSize: "13px", color: "#111622", lineHeight: 1.5 }}>
                           {fix.recommendation}
@@ -3712,47 +4461,214 @@ export function DualPaneWorkspace({
                       </div>
                     )}
 
-                    {/* Action Button */}
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    {/* Inline Proposed AI Fix Preview Panel (Non-destructive Before -> After) */}
+                    {proposedIssueFix?.issueId === fix.id && (
+                      <div
+                        data-testid={`proposed-ai-fix-${fix.number}`}
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                          marginBottom: "12px",
+                          padding: "10px 12px",
+                          borderRadius: "10px",
+                          background: proposedIssueFix.valid ? "#eef2ff" : "#fef2f2",
+                          border: proposedIssueFix.valid ? "1px solid #c7d2fe" : "1px solid #fecaca",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "8px",
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                          <span style={{ fontSize: "11.5px", fontWeight: 700, color: proposedIssueFix.valid ? "#3730a3" : "#b91c1c", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                            {proposedIssueFix.valid ? "Proposed AI Fix Preview" : "AI Fix Safety Check Blocked"}
+                          </span>
+                          <span style={{ fontSize: "11px", color: "#475569", fontWeight: 600 }}>
+                            Target: {proposedIssueFix.targetElementLabel}
+                          </span>
+                        </div>
+
+                        {proposedIssueFix.valid ? (
+                          <>
+                            <div style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", background: "#ffffff", border: "1px solid #e0e7ff", borderRadius: "8px", padding: "8px 10px" }}>
+                              {proposedIssueFix.changes.map((pc, pcIdx) => (
+                                <div key={`proposal-chg-${pcIdx}`} style={{ display: "flex", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                                  <span style={{ fontWeight: 600, color: "#334155" }}>{pc.label}:</span>
+                                  <span>
+                                    <span style={{ color: "#b91c1c" }}>{pc.from}</span>
+                                    {" → "}
+                                    <span style={{ color: "#166534", fontWeight: 700 }}>{pc.to}</span>
+                                  </span>
+                                </div>
+                              ))}
+                              {proposedIssueFix.structuredChange?.reason && (
+                                <div style={{ fontSize: "11.5px", color: "#475569", marginTop: "2px" }}>
+                                  {proposedIssueFix.structuredChange.reason}
+                                </div>
+                              )}
+                            </div>
+                            <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                data-testid={`reject-proposed-ai-fix-${fix.number}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRejectProposedAiFix();
+                                }}
+                                style={{
+                                  padding: "7px 12px",
+                                  borderRadius: "8px",
+                                  background: "#ffffff",
+                                  border: "1px solid #cbd5e1",
+                                  color: "#334155",
+                                  fontSize: "12.5px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Reject
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`apply-proposed-ai-fix-${fix.number}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleApplyFix(fix.id);
+                                }}
+                                style={{
+                                  padding: "7px 14px",
+                                  borderRadius: "8px",
+                                  background: "#111622",
+                                  border: "none",
+                                  color: "#ffffff",
+                                  fontSize: "12.5px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Apply AI Fix
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <div style={{ fontSize: "12px", color: "#b91c1c" }}>
+                            <div>{proposedIssueFix.rejectionReason}</div>
+                            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "6px" }}>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRejectProposedAiFix();
+                                }}
+                                style={{
+                                  padding: "5px 10px",
+                                  borderRadius: "6px",
+                                  background: "#ffffff",
+                                  border: "1px solid #fecaca",
+                                  color: "#b91c1c",
+                                  fontSize: "12px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Action Buttons */}
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                       <span style={{ fontSize: "13px", color: "#166534", fontWeight: 600 }}>
                         +{fix.scoreBoost} pts potential
                       </span>
 
                       {!fix.applied ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleApplyFix(fix.id);
-                          }}
-                          style={{
-                            padding: "8px 16px",
-                            borderRadius: "8px",
-                            background: "#111622",
-                            border: "none",
-                            color: "#ffffff",
-                            fontSize: "13px",
-                            fontWeight: 600,
-                            cursor: "pointer",
-                            boxShadow: "0 2px 8px rgba(17, 22, 34, 0.14)",
-                          }}
-                        >
-                          Apply AI Fix
-                        </button>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            data-testid={`fix-manually-${fix.number}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleStartManualFix(fix.id);
+                            }}
+                            style={{
+                              padding: "7px 12px",
+                              borderRadius: "8px",
+                              background: "#ffffff",
+                              border: "1px solid #d5d1c5",
+                              color: "#111622",
+                              fontSize: "12.5px",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                            }}
+                          >
+                            ✏️ Fix Manually
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`fix-with-ai-${fix.number}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleProposeAiFix(fix.id);
+                            }}
+                            style={{
+                              padding: "8px 14px",
+                              borderRadius: "8px",
+                              background: "#111622",
+                              border: "none",
+                              color: "#ffffff",
+                              fontSize: "12.5px",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              boxShadow: "0 2px 8px rgba(17, 22, 34, 0.14)",
+                            }}
+                          >
+                            ✨ Fix with AI
+                          </button>
+                        </div>
                       ) : (
-                        <span
-                          style={{
-                            fontSize: "13px",
-                            fontWeight: 600,
-                            color: fix.status === "validated" ? "#166534" : "#3730a3",
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "4px",
-                          }}
-                        >
-                          <span>✓</span>
-                          <span>{fix.status === "validated" ? "Validated Resolved" : "Applied"}</span>
-                        </span>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            data-testid={`fix-manually-${fix.number}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleStartManualFix(fix.id);
+                            }}
+                            style={{
+                              padding: "6px 10px",
+                              borderRadius: "8px",
+                              background: "#ffffff",
+                              border: "1px solid #d5d1c5",
+                              color: "#334155",
+                              fontSize: "12px",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                            }}
+                          >
+                            ✏️ Edit Manually
+                          </button>
+                          <span
+                            style={{
+                              fontSize: "12.5px",
+                              fontWeight: 600,
+                              color: fix.status === "validated" ? "#166534" : fix.fixOrigin === "manual-fix" ? "#0f766e" : "#3730a3",
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "4px",
+                            }}
+                          >
+                            <span>✓</span>
+                            <span>
+                              {fix.status === "validated"
+                                ? fix.fixOrigin === "manual-fix"
+                                  ? "Resolved by Manual Fix"
+                                  : "Resolved by AI Fix"
+                                : "Applied · Needs Validation"}
+                            </span>
+                          </span>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -3762,162 +4678,584 @@ export function DualPaneWorkspace({
           )}
 
           {/* TAB 2: PATH B — MANUAL EDITOR */}
-          {inspectorTab === "manual-editor" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-              <div>
-                <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
-                  Selected Canvas Element
-                </label>
-                <select
-                  value={selectedElementId}
-                  onChange={(e) => setSelectedElementId(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "10px 12px",
-                    borderRadius: "8px",
-                    background: "#fcfbf7",
-                    border: "1px solid #d5d1c5",
-                    color: "#111622",
-                    fontSize: "14px",
-                  }}
-                >
-                  {workingDoc.elements.map((el) => (
-                    <option key={el.id} value={el.id}>
-                      {el.type.toUpperCase()}: {el.text ? el.text.slice(0, 30) : el.id}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          {inspectorTab === "manual-editor" && (() => {
+            const allManualProps: ManualEditablePropertyKey[] = [
+              "text",
+              "color",
+              "backgroundColor",
+              "borderColor",
+              "fontSize",
+              "fontWeight",
+              "padding",
+              "margin",
+              "borderRadius",
+              "width",
+              "height",
+              "alignment",
+            ];
+            const relevantManualProps = editingFix
+              ? getRelevantManualPropertiesForIssue(editingFix, selectedElement)
+              : allManualProps;
+            const visibleManualProps = new Set<ManualEditablePropertyKey>(
+              editingFix && !showAllManualProps ? relevantManualProps : allManualProps,
+            );
 
-              {selectedElement && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-                  {selectedElement.text !== undefined && (
-                    <div>
-                      <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
-                        Text Content
-                      </label>
-                      <input
-                        type="text"
-                        value={selectedElement.text}
-                        onChange={(e) => handleManualElementChange({ text: e.target.value })}
-                        style={{
-                          width: "100%",
-                          padding: "10px 12px",
-                          borderRadius: "8px",
-                          background: "#fcfbf7",
-                          border: "1px solid #d5d1c5",
-                          color: "#111622",
-                          fontSize: "14px",
-                        }}
-                      />
-                    </div>
-                  )}
+            const activeDraftColor =
+              colorDrafts.elementId === selectedElementId && colorDrafts.color !== undefined
+                ? colorDrafts.color
+                : (selectedElement?.color ?? "#111622");
+            const activeDraftBg =
+              colorDrafts.elementId === selectedElementId && colorDrafts.backgroundColor !== undefined
+                ? colorDrafts.backgroundColor
+                : (selectedElement?.backgroundColor ?? "#FFFFFF");
+            const activeBorderColor =
+              workingDoc.reconstruction?.borderColors?.[selectedElementId] ?? "#CBD5E1";
+            const activeDraftBorder =
+              colorDrafts.elementId === selectedElementId && colorDrafts.borderColor !== undefined
+                ? colorDrafts.borderColor
+                : activeBorderColor;
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
-                    {selectedElement.fontSize !== undefined && (
-                      <div>
-                        <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
-                          Font Size (px)
-                        </label>
-                        <input
-                          type="number"
-                          value={selectedElement.fontSize}
-                          onChange={(e) => handleManualElementChange({ fontSize: Number(e.target.value) })}
-                          style={{
-                            width: "100%",
-                            padding: "10px 12px",
-                            borderRadius: "8px",
-                            background: "#fcfbf7",
-                            border: "1px solid #d5d1c5",
-                            color: "#111622",
-                            fontSize: "14px",
-                          }}
-                        />
-                      </div>
-                    )}
-
-                    {selectedElement.height !== undefined && (
-                      <div>
-                        <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
-                          Height / Target (px)
-                        </label>
-                        <input
-                          type="number"
-                          value={selectedElement.height}
-                          onChange={(e) => handleManualElementChange({ height: Number(e.target.value) })}
-                          style={{
-                            width: "100%",
-                            padding: "10px 12px",
-                            borderRadius: "8px",
-                            background: "#fcfbf7",
-                            border: "1px solid #d5d1c5",
-                            color: "#111622",
-                            fontSize: "14px",
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
-                        Text Color Hex
-                      </label>
-                      <input
-                        type="text"
-                        value={selectedElement.color ?? "#111622"}
-                        onChange={(e) => handleManualElementChange({ color: e.target.value })}
-                        style={{
-                          width: "100%",
-                          padding: "10px 12px",
-                          borderRadius: "8px",
-                          background: "#fcfbf7",
-                          border: "1px solid #d5d1c5",
-                          color: "#111622",
-                          fontSize: "14px",
-                        }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
-                        Background Fill Hex
-                      </label>
-                      <input
-                        type="text"
-                        value={selectedElement.backgroundColor ?? "#111622"}
-                        onChange={(e) => handleManualElementChange({ backgroundColor: e.target.value })}
-                        style={{
-                          width: "100%",
-                          padding: "10px 12px",
-                          borderRadius: "8px",
-                          background: "#fcfbf7",
-                          border: "1px solid #d5d1c5",
-                          color: "#111622",
-                          fontSize: "14px",
-                        }}
-                      />
-                    </div>
-                  </div>
-
+            return (
+              <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+                {editingFix && (
                   <div
+                    data-testid="manual-editor-issue-context"
                     style={{
-                      padding: "12px",
-                      borderRadius: "8px",
-                      background: "#f7f5ed",
-                      border: "1px solid #e6e3da",
-                      color: "#166534",
-                      fontSize: "13px",
-                      fontWeight: 500,
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      background: "#f0fdfa",
+                      border: "1px solid #99f6e4",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "6px",
                     }}
                   >
-                    ✓ Manual adjustments instantly update the shared design state, TSX code, and Figma mutation manifest.
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                      <span style={{ fontSize: "12px", fontWeight: 700, color: "#0f766e" }}>
+                        Manual Fix for Issue #{editingFix.number}: {editingFix.title}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingIssueId(null);
+                          setShowAllManualProps(false);
+                          setManualEditError(null);
+                        }}
+                        style={{
+                          padding: "2px 8px",
+                          borderRadius: "6px",
+                          border: "1px solid #99f6e4",
+                          background: "#ffffff",
+                          color: "#0f766e",
+                          fontSize: "11px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Clear Issue Scope
+                      </button>
+                    </div>
+                    {editingFix.recommendation && (
+                      <div style={{ fontSize: "12px", color: "#134e4a", lineHeight: 1.4 }}>
+                        <strong>How to Fix: </strong>
+                        {editingFix.recommendation}
+                      </div>
+                    )}
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                      <span style={{ fontSize: "11px", color: "#0f766e" }}>
+                        Showing {showAllManualProps ? "all editable properties" : `${relevantManualProps.length} relevant property field${relevantManualProps.length === 1 ? "" : "s"}`}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="toggle-all-manual-props"
+                        onClick={() => setShowAllManualProps((prev) => !prev)}
+                        style={{
+                          padding: "2px 8px",
+                          borderRadius: "6px",
+                          border: "1px solid #99f6e4",
+                          background: "#ffffff",
+                          color: "#0f766e",
+                          fontSize: "11px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {showAllManualProps ? "Focus Issue Fields" : "Show All Properties"}
+                      </button>
+                    </div>
                   </div>
+                )}
+
+                {manualEditError && (
+                  <div
+                    data-testid="manual-editor-error"
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      background: "#fef2f2",
+                      border: "1px solid #fecaca",
+                      color: "#b91c1c",
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {manualEditError}
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                    Selected Canvas Element
+                  </label>
+                  <select
+                    value={selectedElementId}
+                    onChange={(e) => {
+                      setSelectedElementId(e.target.value);
+                      setColorDrafts({ elementId: e.target.value });
+                      setManualEditError(null);
+                    }}
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      background: "#fcfbf7",
+                      border: "1px solid #d5d1c5",
+                      color: "#111622",
+                      fontSize: "14px",
+                    }}
+                  >
+                    {workingDoc.elements.map((el) => (
+                      <option key={el.id} value={el.id}>
+                        {el.type.toUpperCase()}: {el.text ? el.text.slice(0, 30) : el.id}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              )}
-            </div>
-          )}
+
+                {selectedElement && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+                    {visibleManualProps.has("text") && selectedElement.text !== undefined && (
+                      <div>
+                        <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                          Text Content
+                        </label>
+                        <input
+                          type="text"
+                          data-testid="manual-input-text"
+                          value={selectedElement.text}
+                          onChange={(e) => handleManualElementChange({ text: e.target.value })}
+                          style={{
+                            width: "100%",
+                            padding: "10px 12px",
+                            borderRadius: "8px",
+                            background: "#fcfbf7",
+                            border: "1px solid #d5d1c5",
+                            color: "#111622",
+                            fontSize: "14px",
+                          }}
+                        />
+                      </div>
+                    )}
+
+                    {(visibleManualProps.has("color") || visibleManualProps.has("backgroundColor")) && (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                        {visibleManualProps.has("color") && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                              Text Color Hex
+                            </label>
+                            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                              <input
+                                type="color"
+                                aria-label="Text Color Picker"
+                                value={/^#[0-9a-fA-F]{6}$/.test(activeDraftColor) ? activeDraftColor : "#111622"}
+                                onChange={(e) => {
+                                  const nextHex = e.target.value.toUpperCase();
+                                  setColorDrafts((prev) => ({ ...prev, elementId: selectedElementId, color: nextHex }));
+                                  handleManualElementChange({ color: nextHex });
+                                }}
+                                style={{ width: "36px", height: "38px", padding: "2px", borderRadius: "6px", border: "1px solid #d5d1c5", background: "#ffffff", cursor: "pointer" }}
+                              />
+                              <input
+                                type="text"
+                                data-testid="manual-input-color"
+                                value={activeDraftColor}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setColorDrafts((prev) => ({ ...prev, elementId: selectedElementId, color: val }));
+                                  if (/^#[0-9a-fA-F]{6}$/.test(val.trim())) {
+                                    handleManualElementChange({ color: val.trim() });
+                                  }
+                                }}
+                                onBlur={(e) => {
+                                  const val = e.target.value.trim();
+                                  if (val !== (selectedElement.color ?? "")) {
+                                    handleManualElementChange({ color: val });
+                                  }
+                                }}
+                                style={{
+                                  width: "100%",
+                                  padding: "9px 10px",
+                                  borderRadius: "8px",
+                                  background: "#fcfbf7",
+                                  border: "1px solid #d5d1c5",
+                                  color: "#111622",
+                                  fontSize: "13.5px",
+                                  fontFamily: "var(--gc-font-mono, monospace)",
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {visibleManualProps.has("backgroundColor") && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                              Background Fill Hex
+                            </label>
+                            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                              <input
+                                type="color"
+                                aria-label="Background Color Picker"
+                                value={/^#[0-9a-fA-F]{6}$/.test(activeDraftBg) ? activeDraftBg : "#FFFFFF"}
+                                onChange={(e) => {
+                                  const nextHex = e.target.value.toUpperCase();
+                                  setColorDrafts((prev) => ({ ...prev, elementId: selectedElementId, backgroundColor: nextHex }));
+                                  handleManualElementChange({ backgroundColor: nextHex });
+                                }}
+                                style={{ width: "36px", height: "38px", padding: "2px", borderRadius: "6px", border: "1px solid #d5d1c5", background: "#ffffff", cursor: "pointer" }}
+                              />
+                              <input
+                                type="text"
+                                data-testid="manual-input-backgroundColor"
+                                value={activeDraftBg}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setColorDrafts((prev) => ({ ...prev, elementId: selectedElementId, backgroundColor: val }));
+                                  if (/^#[0-9a-fA-F]{6}$/.test(val.trim())) {
+                                    handleManualElementChange({ backgroundColor: val.trim() });
+                                  }
+                                }}
+                                onBlur={(e) => {
+                                  const val = e.target.value.trim();
+                                  if (val !== (selectedElement.backgroundColor ?? "")) {
+                                    handleManualElementChange({ backgroundColor: val });
+                                  }
+                                }}
+                                style={{
+                                  width: "100%",
+                                  padding: "9px 10px",
+                                  borderRadius: "8px",
+                                  background: "#fcfbf7",
+                                  border: "1px solid #d5d1c5",
+                                  color: "#111622",
+                                  fontSize: "13.5px",
+                                  fontFamily: "var(--gc-font-mono, monospace)",
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(visibleManualProps.has("borderColor") || visibleManualProps.has("borderRadius")) && (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                        {visibleManualProps.has("borderColor") && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                              Border Color Hex
+                            </label>
+                            <input
+                              type="text"
+                              data-testid="manual-input-borderColor"
+                              value={activeDraftBorder}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setColorDrafts((prev) => ({ ...prev, elementId: selectedElementId, borderColor: val }));
+                                if (/^#[0-9a-fA-F]{6}$/.test(val.trim())) {
+                                  handleManualElementChange({}, { borderColor: val.trim() });
+                                }
+                              }}
+                              onBlur={(e) => {
+                                const val = e.target.value.trim();
+                                if (val !== activeBorderColor) {
+                                  handleManualElementChange({}, { borderColor: val });
+                                }
+                              }}
+                              style={{
+                                width: "100%",
+                                padding: "9px 10px",
+                                borderRadius: "8px",
+                                background: "#fcfbf7",
+                                border: "1px solid #d5d1c5",
+                                color: "#111622",
+                                fontSize: "13.5px",
+                                fontFamily: "var(--gc-font-mono, monospace)",
+                              }}
+                            />
+                          </div>
+                        )}
+
+                        {visibleManualProps.has("borderRadius") && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                              Border Radius (px)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={64}
+                              data-testid="manual-input-borderRadius"
+                              value={selectedElement.borderRadius ?? 8}
+                              onChange={(e) => handleManualElementChange({ borderRadius: Number(e.target.value) })}
+                              style={{
+                                width: "100%",
+                                padding: "9px 10px",
+                                borderRadius: "8px",
+                                background: "#fcfbf7",
+                                border: "1px solid #d5d1c5",
+                                color: "#111622",
+                                fontSize: "14px",
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(visibleManualProps.has("fontSize") || visibleManualProps.has("fontWeight")) && (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                        {visibleManualProps.has("fontSize") && selectedElement.fontSize !== undefined && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                              Font Size (px)
+                            </label>
+                            <input
+                              type="number"
+                              min={12}
+                              max={72}
+                              data-testid="manual-input-fontSize"
+                              value={selectedElement.fontSize}
+                              onChange={(e) => handleManualElementChange({ fontSize: Number(e.target.value) })}
+                              style={{
+                                width: "100%",
+                                padding: "9px 10px",
+                                borderRadius: "8px",
+                                background: "#fcfbf7",
+                                border: "1px solid #d5d1c5",
+                                color: "#111622",
+                                fontSize: "14px",
+                              }}
+                            />
+                          </div>
+                        )}
+
+                        {visibleManualProps.has("fontWeight") && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                              Font Weight
+                            </label>
+                            <select
+                              data-testid="manual-input-fontWeight"
+                              value={selectedElement.fontWeight ?? 500}
+                              onChange={(e) => handleManualElementChange({ fontWeight: Number(e.target.value) })}
+                              style={{
+                                width: "100%",
+                                padding: "9px 10px",
+                                borderRadius: "8px",
+                                background: "#fcfbf7",
+                                border: "1px solid #d5d1c5",
+                                color: "#111622",
+                                fontSize: "14px",
+                              }}
+                            >
+                              <option value={400}>400 (Regular)</option>
+                              <option value={500}>500 (Medium)</option>
+                              <option value={600}>600 (Semibold)</option>
+                              <option value={700}>700 (Bold)</option>
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(visibleManualProps.has("height") || visibleManualProps.has("width")) && (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                        {visibleManualProps.has("height") && selectedElement.height !== undefined && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                              Height / Target (px)
+                            </label>
+                            <input
+                              type="number"
+                              min={12}
+                              data-testid="manual-input-height"
+                              value={selectedElement.height}
+                              onChange={(e) => handleManualElementChange({ height: Number(e.target.value) })}
+                              style={{
+                                width: "100%",
+                                padding: "9px 10px",
+                                borderRadius: "8px",
+                                background: "#fcfbf7",
+                                border: "1px solid #d5d1c5",
+                                color: "#111622",
+                                fontSize: "14px",
+                              }}
+                            />
+                          </div>
+                        )}
+
+                        {visibleManualProps.has("width") && selectedElement.width !== undefined && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                              Width (px)
+                            </label>
+                            <input
+                              type="number"
+                              min={16}
+                              data-testid="manual-input-width"
+                              value={selectedElement.width}
+                              onChange={(e) => handleManualElementChange({ width: Number(e.target.value) })}
+                              style={{
+                                width: "100%",
+                                padding: "9px 10px",
+                                borderRadius: "8px",
+                                background: "#fcfbf7",
+                                border: "1px solid #d5d1c5",
+                                color: "#111622",
+                                fontSize: "14px",
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(visibleManualProps.has("padding") || visibleManualProps.has("margin")) && (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                        {visibleManualProps.has("padding") && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                              Padding (px)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={64}
+                              data-testid="manual-input-padding"
+                              value={selectedElement.padding ?? 12}
+                              onChange={(e) => handleManualElementChange({ padding: Number(e.target.value) })}
+                              style={{
+                                width: "100%",
+                                padding: "9px 10px",
+                                borderRadius: "8px",
+                                background: "#fcfbf7",
+                                border: "1px solid #d5d1c5",
+                                color: "#111622",
+                                fontSize: "14px",
+                              }}
+                            />
+                          </div>
+                        )}
+
+                        {visibleManualProps.has("margin") && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                              Spacing / Margin (px)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={64}
+                              data-testid="manual-input-margin"
+                              value={selectedElement.margin ?? 8}
+                              onChange={(e) => handleManualElementChange({ margin: Number(e.target.value) })}
+                              style={{
+                                width: "100%",
+                                padding: "9px 10px",
+                                borderRadius: "8px",
+                                background: "#fcfbf7",
+                                border: "1px solid #d5d1c5",
+                                color: "#111622",
+                                fontSize: "14px",
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {visibleManualProps.has("alignment") && (
+                      <div>
+                        <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "#3c4453", marginBottom: "6px" }}>
+                          Alignment
+                        </label>
+                        <select
+                          data-testid="manual-input-alignment"
+                          value={selectedElement.alignment ?? "left"}
+                          onChange={(e) =>
+                            handleManualElementChange({
+                              alignment: e.target.value as "left" | "center" | "right",
+                            })
+                          }
+                          style={{
+                            width: "100%",
+                            padding: "9px 10px",
+                            borderRadius: "8px",
+                            background: "#fcfbf7",
+                            border: "1px solid #d5d1c5",
+                            color: "#111622",
+                            fontSize: "14px",
+                          }}
+                        >
+                          <option value="left">Left</option>
+                          <option value="center">Center</option>
+                          <option value="right">Right</option>
+                        </select>
+                      </div>
+                    )}
+
+                    <div
+                      style={{
+                        padding: "12px",
+                        borderRadius: "8px",
+                        background: "#f7f5ed",
+                        border: "1px solid #e6e3da",
+                        color: "#166534",
+                        fontSize: "13px",
+                        fontWeight: 500,
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "8px",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span>✓ Manual edits stage directly into the canonical design without auto-increasing score.</span>
+                      <button
+                        type="button"
+                        data-testid="manual-done-to-issues"
+                        onClick={() => setInspectorTab("ai-fixes")}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: "8px",
+                          border: "1px solid #111622",
+                          background: "#111622",
+                          color: "#ffffff",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Back to Issues
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* TAB 3: UPDATED TSX CODE */}
           {inspectorTab === "code" && (
@@ -3965,6 +5303,24 @@ export function DualPaneWorkspace({
           )}
         </section>
       </main>
+
+      {/* Advisory Design Direction / Recommendations Section */}
+      <DesignDirectionSection
+        projectId={projectId}
+        projectName={projectName}
+        document={initialDocument}
+        baselineDocument={originalDesign.document}
+        currentSnapshot={updatedDesign}
+        screenshotUrl={screenshotUrl ?? undefined}
+        issues={auditIssues}
+        fixes={fixes}
+        baselineScore={baselineScore}
+        isLiveRedesignSupported={isLiveRedesignSupported}
+        inputSource={inputSource}
+        sourceLabel={sourceLabel}
+        onApplyRecommendedVisualSystem={handleApplyRecommendedVisualSystem}
+        onApplyAiRedesignChanges={handleApplyAiRedesignChanges}
+      />
 
       {/* 3. REVIEW CHANGES MODAL (Step 03) */}
       {showReviewModal && (
@@ -4138,7 +5494,7 @@ export function DualPaneWorkspace({
             {/* List of Applied Changes */}
             <div style={{ marginBottom: "24px" }}>
               <h4 style={{ margin: "0 0 10px 0", fontSize: "15px", fontWeight: 600, color: "#111622" }}>
-                Structured Changes Made ({appliedCount})
+                Structured Changes Made ({appliedCount + updatedDesign.appliedChangesSummary.filter((s) => !fixes.some((f) => f.applied && f.targetElementId === s.elementId && f.structuredChange?.propertyPath === s.propertyPath)).length})
               </h4>
               <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                 {fixes
@@ -4158,15 +5514,38 @@ export function DualPaneWorkspace({
                       }}
                     >
                       <div>
-                        <span style={{ fontSize: "14px", fontWeight: 600, color: "#111622" }}>
-                          {f.title}
-                        </span>
-                        <div style={{ fontSize: "12px", color: "#657082", marginTop: "2px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <span
+                            style={{
+                              fontSize: "10.5px",
+                              fontWeight: 700,
+                              padding: "2px 7px",
+                              borderRadius: "999px",
+                              background: f.fixOrigin === "manual-fix" ? "#f0fdfa" : "#eef2ff",
+                              color: f.fixOrigin === "manual-fix" ? "#0f766e" : "#3730a3",
+                              border: f.fixOrigin === "manual-fix" ? "1px solid #99f6e4" : "1px solid #c7d2fe",
+                            }}
+                          >
+                            {f.fixOrigin === "manual-fix" ? "Manual Fix" : "AI Fix"}
+                          </span>
+                          <span style={{ fontSize: "11px", fontWeight: 700, color: "#657082" }}>
+                            Issue #{f.number}
+                          </span>
+                          <span style={{ fontSize: "14px", fontWeight: 600, color: "#111622" }}>
+                            {f.title}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: "12px", color: "#657082", marginTop: "3px" }}>
                           {f.structuredChange ? (
                             <>
-                              <span style={{ color: "#b91c1c" }}>{f.structuredChange.originalValue}</span>
+                              Before: <span style={{ color: "#b91c1c" }}>{f.structuredChange.originalValue}</span>
                               {" → "}
-                              <span style={{ color: "#166534", fontWeight: 600 }}>{f.structuredChange.updatedValue}</span>
+                              After: <span style={{ color: "#166534", fontWeight: 600 }}>{f.structuredChange.updatedValue}</span>
+                              {f.structuredChange.reason ? (
+                                <span style={{ display: "block", fontSize: "11.5px", color: "#475569", marginTop: "2px" }}>
+                                  Reason: {f.structuredChange.reason}
+                                </span>
+                              ) : null}
                             </>
                           ) : (
                             f.whatIsWrong
@@ -4178,6 +5557,148 @@ export function DualPaneWorkspace({
                       </span>
                     </div>
                   ))}
+                {updatedDesign.appliedChangesSummary
+                  .filter(
+                    (s) =>
+                      !fixes.some(
+                        (f) =>
+                          f.applied &&
+                          f.targetElementId === s.elementId &&
+                          f.structuredChange?.propertyPath === s.propertyPath,
+                      ),
+                  )
+                  .slice(0, 12)
+                  .map((s, idx) => {
+                    const isDesignRec = s.source === "design-recommendation";
+                    const isDesignSystemFix = s.source === "design-system-fix";
+                    const isManualFix = s.source === "manual-fix";
+                    const isAiFixEntry = s.source === "ai-fix";
+                    const categoryLabel =
+                      s.recommendationCategory === "color"
+                        ? "Color"
+                        : s.recommendationCategory === "typography"
+                        ? "Typography"
+                        : "Components";
+
+                    return (
+                      <div
+                        key={`review-vsys-${s.elementId}-${s.propertyPath}-${idx}`}
+                        data-testid={
+                          isDesignSystemFix
+                            ? "review-design-system-fix-item"
+                            : isDesignRec
+                              ? "review-design-recommendation-item"
+                              : undefined
+                        }
+                        style={{
+                          padding: "10px 14px",
+                          borderRadius: "10px",
+                          background: isDesignSystemFix || isDesignRec ? "#f7f5ed" : "#fcfbf7",
+                          border: "1px solid #e6e3da",
+                          display: "flex",
+                          alignItems: "flex-start",
+                          justifyContent: "space-between",
+                          gap: "12px",
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginBottom: "2px" }}>
+                            {isDesignSystemFix && (
+                              <span
+                                style={{
+                                  fontSize: "10.5px",
+                                  fontWeight: 700,
+                                  padding: "2px 7px",
+                                  borderRadius: "999px",
+                                  background: "#fff7ed",
+                                  color: "#b45309",
+                                  border: "1px solid #fed7aa",
+                                }}
+                              >
+                                Design System Fix
+                              </span>
+                            )}
+                            {isManualFix && (
+                              <span
+                                style={{
+                                  fontSize: "10.5px",
+                                  fontWeight: 700,
+                                  padding: "2px 7px",
+                                  borderRadius: "999px",
+                                  background: "#f0fdfa",
+                                  color: "#0f766e",
+                                  border: "1px solid #99f6e4",
+                                }}
+                              >
+                                Manual Fix
+                              </span>
+                            )}
+                            {isAiFixEntry && (
+                              <span
+                                style={{
+                                  fontSize: "10.5px",
+                                  fontWeight: 700,
+                                  padding: "2px 7px",
+                                  borderRadius: "999px",
+                                  background: "#eef2ff",
+                                  color: "#3730a3",
+                                  border: "1px solid #c7d2fe",
+                                }}
+                              >
+                                AI Fix
+                              </span>
+                            )}
+                            {isDesignRec && (
+                              <>
+                                <span
+                                  style={{
+                                    fontSize: "10.5px",
+                                    fontWeight: 700,
+                                    padding: "2px 7px",
+                                    borderRadius: "999px",
+                                    background: "#f0fdf4",
+                                    color: "#166534",
+                                    border: "1px solid #bbf7d0",
+                                  }}
+                                >
+                                  Design Recommendation
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: "10.5px",
+                                    fontWeight: 600,
+                                    padding: "2px 7px",
+                                    borderRadius: "999px",
+                                    background: "#ffffff",
+                                    color: "#3c4453",
+                                    border: "1px solid #d5d1c5",
+                                  }}
+                                >
+                                  {categoryLabel}
+                                </span>
+                              </>
+                            )}
+                            <span style={{ fontSize: "13.5px", fontWeight: 600, color: "#111622" }}>
+                              {s.elementLabel} · {s.property}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: "12px", color: "#5c6472", marginTop: "2px" }}>
+                            Before: <span style={{ color: "#3c4453" }}>{s.originalValue}</span>
+                            {" → "}
+                            After: <span style={{ color: "#166534", fontWeight: 600 }}>{s.updatedValue}</span>
+                          </div>
+                          {s.reason && (
+                            <div style={{ fontSize: "11.5px", color: "#657082", marginTop: "2px" }}>
+                              {s.reason}
+                            </div>
+                          )}
+                        </div>
+                        <span style={{ fontSize: "11.5px", fontWeight: 600, color: "#5c6472", whiteSpace: "nowrap" }}>
+                          Validate to score
+                        </span>
+                      </div>
+                    );
+                  })}
               </div>
             </div>
 
@@ -4229,8 +5750,67 @@ export function DualPaneWorkspace({
         isLoading={isFigmaLoading}
         error={figmaError}
         data={figmaSyncData}
-        onRetry={() => handleInitiateFigmaSync()}
+        onRetry={() => void handleInitiateFigmaSync(true)}
       />
+
+      {/* 4B. DESIGN SYSTEM & MULTI-PAGE INTELLIGENCE MODAL */}
+      {showDesignSystemModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Design System & Multi-Page Intelligence"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(17, 22, 34, 0.45)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 120,
+            padding: "20px",
+          }}
+        >
+          <div
+            style={{
+              maxWidth: "1040px",
+              width: "100%",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              borderRadius: "18px",
+              boxShadow: "0 24px 60px rgba(17, 22, 34, 0.22)",
+            }}
+          >
+            <DesignSystemPanel
+              snapshot={designSystemSnapshot}
+              isSyncingServer={isSyncingDesignSystem}
+              onApplyGlobalFix={handleApplyGlobalDesignSystemFix}
+              onSelectPage={(pageId) => {
+                const targetPage = websitePagesState.find((p) => p.id === pageId);
+                if (targetPage && targetPage.id !== selectedWebsitePageId && targetPage.status === "audited") {
+                  setWebsitePagesState((prev) =>
+                    prev.map((p) =>
+                      p.id === selectedWebsitePageId
+                        ? { ...p, updatedDesign, approvedDesign, validationReport, fixes, isApproved, approvedAt }
+                        : p,
+                    ),
+                  );
+                  setSelectedWebsitePageId(pageId);
+                  setUpdatedDesign(targetPage.updatedDesign);
+                  setApprovedDesign(targetPage.approvedDesign);
+                  setValidationReport(targetPage.validationReport);
+                  setFixes(targetPage.fixes);
+                  setIsApproved(targetPage.isApproved);
+                  setApprovedAt(targetPage.approvedAt);
+                  setActiveIssueId(targetPage.fixes[0]?.id ?? null);
+                }
+                setShowDesignSystemModal(false);
+              }}
+              onAddMoreScreens={onResetInput}
+              onClose={() => setShowDesignSystemModal(false)}
+            />
+          </div>
+        </div>
+      )}
 
       {/* 5. PDF EXPORT & CERTIFICATE MODAL (Step 06) */}
       {showExportModal && (
@@ -4340,9 +5920,15 @@ export function DualPaneWorkspace({
             </div>
 
             <UxAuditExportPanel
+              projectId={projectId}
               projectName={projectName}
               approvedDesign={approvedDesign}
               validationReport={validationReport}
+              updatedDesign={updatedDesign}
+              originalDocument={originalDesign.document}
+              fixes={fixes}
+              baselineScore={baselineScore}
+              isDemoMode={isDemoMode}
               onGoToValidate={() => {
                 setShowExportModal(false);
                 if (!approvedDesign) {

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, useRef, useEffect, type MouseEvent } from "react";
 import type { Project } from "@/lib/domain";
+import { GlobeIcon, LayersIcon } from "@/components/ui/icons";
 
 interface ProjectCardProps {
   project: Project;
@@ -61,23 +62,13 @@ export function ProjectCard({ project, onDuplicate, onArchive, onDelete }: Proje
   return (
     <Link className="project-card" href={`/projects/${project.id}`}>
       <div className={`project-preview project-preview-${project.tone}`} aria-hidden="true">
-        <div className="browser-mockup">
-          <div className="browser-bar">
-            <i />
-            <i />
-            <i />
-            <span />
-          </div>
-          <div className="browser-body">
-            <div>
-              <b />
-              <b />
-              <em />
-            </div>
-            <span />
-          </div>
-        </div>
-        <small>{project.type}</small>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 500, color: "#3c4453" }}>
+          {project.type === "MOBILE APP" ? <LayersIcon size={14} /> : <GlobeIcon size={14} />}
+          <span>{project.type === "MOBILE APP" ? "Mobile app" : "Website"}</span>
+        </span>
+        <small style={{ fontFamily: "var(--gc-font-mono)", fontSize: 12, color: "#657082" }}>
+          {project.status}
+        </small>
       </div>
 
       <div className="project-details">

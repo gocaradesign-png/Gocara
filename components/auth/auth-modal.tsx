@@ -42,14 +42,12 @@ export function AuthModal({
       style={{
         position: "fixed",
         inset: 0,
-        zIndex: 100,
+        zIndex: 120,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
         padding: "16px",
         background: "rgba(17, 22, 34, 0.45)",
-        backdropFilter: "blur(8px)",
-        WebkitBackdropFilter: "blur(8px)",
         overflowY: "auto",
       }}
     >

@@ -54,12 +54,12 @@ export default function ContactPage() {
       <main className="workspace-content" style={{ maxWidth: "980px", margin: "0 auto", padding: "36px 28px" }}>
         <header className="page-header" style={{ marginBottom: "32px" }}>
           <div>
-            <p className="eyebrow">GET IN TOUCH</p>
-            <h1 style={{ fontSize: "34px", letterSpacing: "-0.03em", fontWeight: 700, color: "#111622" }}>
-              Official Gocara Support
+            <p className="eyebrow">Get in touch</p>
+            <h1 style={{ fontSize: "32px", letterSpacing: "-0.025em", fontWeight: 500, color: "#111622" }}>
+              Support
             </h1>
             <p className="page-description" style={{ fontSize: "15px", color: "#3c4453", maxWidth: "620px" }}>
-              Have questions, technical feedback, or enterprise requests? Reach out directly to the Gocara engineering team.
+              Have questions, technical feedback, or requests? Reach the Gocara team directly.
             </p>
           </div>
           <Link href="/about" className="button button-secondary">
@@ -67,7 +67,7 @@ export default function ContactPage() {
           </Link>
         </header>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "28px", alignItems: "start" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "24px", alignItems: "start" }}>
           {/* Direct Support Info Card */}
           <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
             <div className="luxury-card" style={{ padding: "24px" }}>
@@ -77,36 +77,36 @@ export default function ContactPage() {
                   border: "1px solid #e6e3da",
                   color: "#111622",
                   fontSize: "12px",
-                  fontWeight: 700,
-                  padding: "4px 10px",
+                  fontWeight: 500,
+                  padding: "4px 8px",
                   borderRadius: "6px",
-                  marginBottom: "10px",
+                  marginBottom: "8px",
                   display: "inline-block",
                 }}
               >
-                Direct Inbox
+                Direct inbox
               </span>
-              <h3 style={{ fontSize: "20px", fontWeight: 700, margin: "4px 0 8px", color: "#111622" }}>
-                Official Communication
+              <h3 style={{ fontSize: "18px", fontWeight: 500, margin: "4px 0 8px", color: "#111622" }}>
+                Direct communication
               </h3>
               <p style={{ fontSize: "14px", color: "#3c4453", lineHeight: "1.6", margin: "0 0 16px" }}>
-                Messages submitted here route directly to our core engineering inbox:
+                Messages route directly to our engineering inbox:
               </p>
 
               <div
                 style={{
                   background: "#fcfbf7",
                   border: "1px solid #e6e3da",
-                  borderRadius: "10px",
-                  padding: "12px 14px",
+                  borderRadius: "8px",
+                  padding: "12px 16px",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: "10px",
+                  gap: "12px",
                   marginBottom: "16px",
                 }}
               >
-                <div style={{ fontFamily: "var(--gc-font-mono, monospace)", fontSize: "13px", fontWeight: 600, color: "#111622", overflow: "hidden", textOverflow: "ellipsis" }}>
+                <div style={{ fontFamily: "var(--gc-font-mono, monospace)", fontSize: "13px", fontWeight: 500, color: "#111622", overflow: "hidden", textOverflow: "ellipsis" }}>
                   {OFFICIAL_SUPPORT_EMAIL}
                 </div>
                 <button
@@ -115,7 +115,7 @@ export default function ContactPage() {
                   onClick={handleCopyEmail}
                   style={{ fontSize: "13px", padding: "6px 12px" }}
                 >
-                  {copied ? "Copied!" : "Copy"}
+                  {copied ? "Copied" : "Copy"}
                 </button>
               </div>
 

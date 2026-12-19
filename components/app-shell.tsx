@@ -11,14 +11,26 @@ import { GocaraLogo } from "./brand/gocara-logo";
 import { BetaFeedbackModal } from "./beta/beta-feedback-modal";
 import { EARLY_ACCESS_LABEL, EARLY_ACCESS_SUBTITLE } from "@/lib/beta/early-access";
 import type { BetaFeedbackType } from "@/lib/db/schema";
+import {
+  AboutIcon,
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  ContactIcon,
+  DashboardIcon,
+  FeedbackIcon,
+  GuideIcon,
+  HelpIcon,
+  HomeIcon,
+  ProjectsIcon,
+} from "./ui/icons";
 
 const navigation = [
-  { label: "Home", icon: "⌂", href: "/" },
-  { label: "Dashboard", icon: "◈", href: "/home" },
-  { label: "Projects", icon: "▦", href: "/projects" },
-  { label: "Guide", icon: "✦", href: "/guide" },
-  { label: "About", icon: "ⓘ", href: "/about" },
-  { label: "Contact", icon: "✉", href: "/contact" },
+  { label: "Home", Icon: HomeIcon, href: "/" },
+  { label: "Dashboard", Icon: DashboardIcon, href: "/home" },
+  { label: "Projects", Icon: ProjectsIcon, href: "/projects" },
+  { label: "Guide", Icon: GuideIcon, href: "/guide" },
+  { label: "About", Icon: AboutIcon, href: "/about" },
+  { label: "Contact", Icon: ContactIcon, href: "/contact" },
 ];
 
 export function AppShell({
@@ -107,57 +119,32 @@ export function AppShell({
         <Link className="brand" href="/" aria-label="Gocara home" style={{ textDecoration: "none" }}>
           <GocaraLogo variant="full" size={28} inverted idSuffix="sidebar-brand" />
         </Link>
-        <div className="workspace-switcher">
-          <span className="workspace-avatar">
-            {isAuthenticatedUser && user ? user.name.charAt(0).toUpperCase() : "G"}
-          </span>
-          <span className="workspace-details">
-            <strong>{isAuthenticatedUser && user ? `${user.name}'s Space` : "Gocara Workspace"}</strong>
-            <small>{isAuthenticatedUser && user ? user.email : "Sign in to save projects"}</small>
-          </span>
-        </div>
         <nav className="main-nav">
-          <p className="nav-label">WORKSPACE</p>
-          {navigation.map((item) => (
+          <p className="nav-label">Workspace</p>
+          {navigation.map(({ label, Icon, href }) => (
             <Link
-              className={`nav-link${item.label === currentPage ? " nav-link-active" : ""}`}
-              href={item.href}
-              key={item.label}
-              aria-current={item.label === currentPage ? "page" : undefined}
+              className={`nav-link${label === currentPage ? " nav-link-active" : ""}`}
+              href={href}
+              key={label}
+              aria-current={label === currentPage ? "page" : undefined}
             >
-              <span aria-hidden="true">{item.icon}</span>
-              {item.label}
+              <Icon size={16} />
+              <span>{label}</span>
             </Link>
           ))}
-          <p className="nav-label nav-label-second">COMING SOON</p>
-          <span className="nav-link nav-link-muted">
-            <span aria-hidden="true">⌘</span> Integrations
-          </span>
         </nav>
-        <div style={{ padding: "0 6px 12px" }}>
+        <div className="beta-sidebar-actions" style={{ marginTop: "auto" }}>
           <button
             type="button"
+            className="beta-sidebar-feedback-btn"
             onClick={() => setIsSupportOpen(true)}
-            style={{
-              width: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "10px 12px",
-              borderRadius: "10px",
-              background: "#f7f5ed",
-              border: "1px solid #e6e3da",
-              color: "#111622",
-              fontSize: "14px",
-              fontWeight: 600,
-              cursor: "pointer",
-              transition: "background 0.15s ease, border-color 0.15s ease",
-            }}
+            style={{ background: "#f7f5ed" }}
           >
-            <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span style={{ color: "#166534", fontSize: "10px" }}>●</span> Need Help?
+            <span style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+              <HelpIcon size={16} />
+              <span>Support</span>
             </span>
-            <span style={{ fontSize: "13px", color: "#657082" }}>Support ↗</span>
+            <ArrowUpRightIcon size={14} />
           </button>
           <button
             type="button"
@@ -168,13 +155,13 @@ export function AppShell({
               setIsFeedbackOpen(true);
             }}
           >
-            <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <span aria-hidden="true">✦</span> Give Feedback
+            <span style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+              <FeedbackIcon size={16} />
+              <span>Give feedback</span>
             </span>
-            <span className="early-access-pill early-access-pill-xs">Beta</span>
           </button>
         </div>
-        <div className="sidebar-footer">
+        <div className="sidebar-footer" style={{ marginTop: 0, paddingTop: 8, borderTop: "1px solid #e6e3da" }}>
           {isAuthenticatedUser && user ? (
             <button
               type="button"
@@ -197,9 +184,11 @@ export function AppShell({
               onClick={openSignIn}
               style={{ width: "100%", borderRadius: 8 }}
             >
-              <span className="account-avatar">→</span>
+              <span className="account-avatar">
+                <ArrowRightIcon size={14} />
+              </span>
               <span>
-                <strong>Sign In</strong>
+                <strong>Sign in</strong>
                 <small>Account required</small>
               </span>
             </button>
@@ -209,15 +198,15 @@ export function AppShell({
 
       <div className="app-main">
         <header className="topbar">
-          <p style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "15px" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+          <p style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "14px" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", color: "#657082" }}>
               <GocaraLogo variant="icon-only" size={20} inverted idSuffix="topbar" />
               <span>Workspace</span>
             </span>
-            <span aria-hidden="true" style={{ opacity: 0.5 }}>/</span>
+            <span aria-hidden="true" style={{ color: "#d5d1c5" }}>/</span>
             <strong>{currentPage}</strong>
           </p>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", justifyContent: "flex-end" }}>
             <span
               className="early-access-pill"
               data-testid="early-access-badge"
@@ -226,16 +215,6 @@ export function AppShell({
               {EARLY_ACCESS_LABEL}
             </span>
             <span className="topbar-message">{EARLY_ACCESS_SUBTITLE}</span>
-            <button
-              type="button"
-              className="beta-topbar-feedback-btn"
-              onClick={() => {
-                setFeedbackPrefill({});
-                setIsFeedbackOpen(true);
-              }}
-            >
-              Give Feedback
-            </button>
 
             {!isLoading && (
               isAuthenticatedUser && user ? (

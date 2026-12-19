@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { FigmaBridgeMutationManifest } from "@/lib/figma/bridge-mutation-builder";
 import { formatMutationSummary } from "@/lib/figma/bridge-mutation-builder";
+import { CloseIcon } from "@/components/ui/icons";
 
 export interface FigmaBridgeSyncData {
   syncCode: string;
@@ -69,32 +70,32 @@ export function FigmaBridgeModal({
         <div className="dialog-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" }}>
-              <span className="figma-sync-badge" style={{ background: "#236249", color: "#ffffff" }}>Live Bridge</span>
+              <span className="figma-sync-badge" style={{ background: "#edf5ef", color: "#166534", border: "1px solid #c5decb", borderRadius: "6px", padding: "2px 8px", fontSize: "12px", fontWeight: 500 }}>Live bridge</span>
               <h2 id="bridge-modal-title" style={{ margin: 0 }}>Sync to Figma</h2>
             </div>
-            <p>Export actionable design mutations directly to your Figma canvas via the official Gocara Bridge Plugin.</p>
+            <p>Export actionable design mutations directly to your Figma canvas via the official Gocara Bridge plugin.</p>
           </div>
           <button
             type="button"
             className="button button-secondary"
             onClick={onClose}
             aria-label="Close dialog"
-            style={{ padding: "4px 8px", fontSize: "14px" }}
+            style={{ padding: "6px", minHeight: "32px", width: "32px" }}
           >
-            ✕
+            <CloseIcon size={16} />
           </button>
         </div>
 
         {isLoading && (
           <div style={{ textAlign: "center", padding: "32px 16px" }}>
-            <p style={{ fontWeight: 600, color: "var(--foreground)" }}>Calculating node mutations…</p>
-            <p style={{ fontSize: "12px", color: "var(--muted)" }}>Diffing canvas elements and establishing secure sync session.</p>
+            <p style={{ fontWeight: 500, color: "#111622" }}>Calculating node mutations…</p>
+            <p style={{ fontSize: "13px", color: "#657082" }}>Diffing canvas elements and preparing sync session.</p>
           </div>
         )}
 
         {error && (
           <div style={{ padding: "16px", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "8px", marginBottom: "16px" }}>
-            <p style={{ color: "#991b1b", fontWeight: 600, margin: "0 0 6px 0", fontSize: "13px" }}>Failed to prepare Figma sync session</p>
+            <p style={{ color: "#991b1b", fontWeight: 500, margin: "0 0 6px 0", fontSize: "13px" }}>Failed to prepare Figma sync session</p>
             <p style={{ color: "#b91c1c", margin: 0, fontSize: "12px" }}>{error}</p>
             <button
               type="button"
@@ -112,36 +113,36 @@ export function FigmaBridgeModal({
             {/* Summary Banner */}
             <div
               style={{
-                background: "#edf6f2",
-                border: "1px solid #cce5da",
+                background: "#f7f5ed",
+                border: "1px solid #e6e3da",
                 borderRadius: "8px",
-                padding: "14px 16px",
+                padding: "12px 16px",
                 marginBottom: "20px",
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                <strong style={{ color: "#192721", fontSize: "13px" }}>Actionable Mutations Manifest</strong>
-                <span style={{ background: "#236249", color: "#ffffff", padding: "2px 8px", borderRadius: "12px", fontSize: "11px", fontWeight: 600 }}>
-                  {data.manifest.totalMutations} Canvas Change{data.manifest.totalMutations === 1 ? "" : "s"}
+                <strong style={{ color: "#111622", fontSize: "13px", fontWeight: 500 }}>Mutation manifest</strong>
+                <span style={{ background: "#ffffff", color: "#166534", border: "1px solid #c5decb", padding: "2px 8px", borderRadius: "6px", fontSize: "12px", fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>
+                  {data.manifest.totalMutations} canvas change{data.manifest.totalMutations === 1 ? "" : "s"}
                 </span>
               </div>
-              <p style={{ color: "#2e433a", fontSize: "12px", margin: 0 }}>
+              <p style={{ color: "#3c4453", fontSize: "13px", margin: 0 }}>
                 {formatMutationSummary(data.manifest.summary)}
               </p>
             </div>
 
             {/* Step 1: Sync Code */}
             <div style={{ marginBottom: "20px" }}>
-              <label style={{ display: "block", fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--muted)", marginBottom: "6px" }}>
-                1. Sync Session Code (Figma Plugin)
+              <label style={{ display: "block", fontSize: "12px", fontWeight: 500, color: "#657082", marginBottom: "6px" }}>
+                1. Sync session code (Figma plugin)
               </label>
               <div
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "10px",
-                  background: "#f8faf8",
-                  border: "1px solid var(--line)",
+                  gap: "12px",
+                  background: "#fcfbf7",
+                  border: "1px solid #e6e3da",
                   borderRadius: "8px",
                   padding: "10px 14px",
                 }}
@@ -149,11 +150,11 @@ export function FigmaBridgeModal({
                 <div
                   style={{
                     flex: 1,
-                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                    fontSize: "22px",
-                    fontWeight: 700,
-                    letterSpacing: "0.25em",
-                    color: "#192721",
+                    fontFamily: "var(--gc-font-mono)",
+                    fontSize: "20px",
+                    fontWeight: 500,
+                    letterSpacing: "0.2em",
+                    color: "#111622",
                   }}
                 >
                   {data.syncCode}
@@ -162,20 +163,20 @@ export function FigmaBridgeModal({
                   type="button"
                   className="button button-primary"
                   onClick={() => handleCopyCode(data.syncCode)}
-                  style={{ padding: "8px 16px", fontSize: "12px" }}
+                  style={{ padding: "8px 16px", fontSize: "13px" }}
                 >
-                  {copied ? "Copied!" : "Copy Code"}
+                  {copied ? "Copied" : "Copy Code"}
                 </button>
               </div>
-              <small style={{ display: "block", marginTop: "4px", color: "var(--muted)", fontSize: "11px" }}>
-                Session expires at {new Date(data.expiresAt).toLocaleTimeString()} (valid for 30 minutes).
+              <small style={{ display: "block", marginTop: "4px", color: "#657082", fontSize: "12px" }}>
+                Session expires at {new Date(data.expiresAt).toLocaleTimeString()} (valid for 30 minutes)
               </small>
             </div>
 
             {/* Step 2: Open Figma Desktop or Web */}
             <div style={{ marginBottom: "20px" }}>
-              <label style={{ display: "block", fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--muted)", marginBottom: "6px" }}>
-                2. Open Target Figma File
+              <label style={{ display: "block", fontSize: "12px", fontWeight: 500, color: "#657082", marginBottom: "6px" }}>
+                2. Open target Figma file
               </label>
               <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
                 {data.deepLinkUrl ? (

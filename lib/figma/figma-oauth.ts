@@ -65,8 +65,11 @@ export interface StoredFigmaOAuthCredential {
 
 export interface FigmaConnectionStatusPayload {
   connected: boolean;
+  authorizationState?: "connected" | "not-connected" | "authorization-required";
+  accountLabel?: string;
   scope?: string;
   expiresAt?: number;
+  errorMessage?: string;
 }
 
 /**
@@ -351,14 +354,19 @@ export async function createEncryptedFigmaTokenCookie(
   );
 }
 
-export async function readEncryptedFigmaTokenCookie(
+export async function inspectFigmaTokenCookie(
   cookieValue: string | undefined,
   expectedUserId: string,
   secret: string = getSessionSecret(),
-): Promise<StoredFigmaOAuthCredential | null> {
-  if (!cookieValue || !expectedUserId) return null;
+): Promise<{ credential: StoredFigmaOAuthCredential | null; expired: boolean }> {
+  if (!cookieValue || !expectedUserId) return { credential: null, expired: false };
   const payload = await decryptSensitivePayload(cookieValue, secret);
-  if (!payload || payload.kind !== "figma-oauth-token") return null;
+  if (!payload) {
+    return { credential: null, expired: true };
+  }
+  if (payload.kind !== "figma-oauth-token") {
+    return { credential: null, expired: false };
+  }
 
   if (
     payload.userId !== expectedUserId ||
@@ -366,25 +374,41 @@ export async function readEncryptedFigmaTokenCookie(
     !payload.accessToken.trim() ||
     typeof payload.exp !== "number"
   ) {
-    return null;
+    return { credential: null, expired: false };
+  }
+
+  if (payload.exp <= Date.now()) {
+    return { credential: null, expired: true };
   }
 
   return {
-    userId: expectedUserId,
-    accessToken: payload.accessToken,
-    ...(typeof payload.refreshToken === "string" && payload.refreshToken
-      ? { refreshToken: payload.refreshToken }
-      : {}),
-    ...(typeof payload.figmaUserId === "string" && payload.figmaUserId
-      ? { figmaUserId: payload.figmaUserId }
-      : {}),
-    scope:
-      typeof payload.scope === "string" && payload.scope.trim()
-        ? payload.scope
-        : FIGMA_OAUTH_DEFAULT_SCOPE,
-    issuedAt: typeof payload.iat === "number" ? payload.iat : Date.now(),
-    expiresAt: payload.exp,
+    expired: false,
+    credential: {
+      userId: expectedUserId,
+      accessToken: payload.accessToken,
+      ...(typeof payload.refreshToken === "string" && payload.refreshToken
+        ? { refreshToken: payload.refreshToken }
+        : {}),
+      ...(typeof payload.figmaUserId === "string" && payload.figmaUserId
+        ? { figmaUserId: payload.figmaUserId }
+        : {}),
+      scope:
+        typeof payload.scope === "string" && payload.scope.trim()
+          ? payload.scope
+          : FIGMA_OAUTH_DEFAULT_SCOPE,
+      issuedAt: typeof payload.iat === "number" ? payload.iat : Date.now(),
+      expiresAt: payload.exp,
+    },
   };
+}
+
+export async function readEncryptedFigmaTokenCookie(
+  cookieValue: string | undefined,
+  expectedUserId: string,
+  secret: string = getSessionSecret(),
+): Promise<StoredFigmaOAuthCredential | null> {
+  const inspected = await inspectFigmaTokenCookie(cookieValue, expectedUserId, secret);
+  return inspected.credential;
 }
 
 export async function saveUserFigmaOAuthCredential(params: {
@@ -444,14 +468,33 @@ export function clearUserFigmaOAuthCredential(params: {
   store.deleteToken(params.userId);
 }
 
+export function maskFigmaAccountLabel(figmaUserId?: string): string {
+  if (!figmaUserId || !figmaUserId.trim()) {
+    return "Connected Figma Account";
+  }
+  const clean = figmaUserId.trim();
+  const suffix = clean.length > 4 ? clean.slice(-4) : clean;
+  return `Figma Account (ID ••••${suffix})`;
+}
+
 export function buildFigmaConnectionStatus(
   credential: StoredFigmaOAuthCredential | null,
+  options?: { expired?: boolean },
 ): FigmaConnectionStatusPayload {
   if (!credential) {
+    if (options?.expired) {
+      return {
+        connected: false,
+        authorizationState: "authorization-required",
+        errorMessage: "Your Figma authorization expired. Reconnect Figma to continue.",
+      };
+    }
     return { connected: false };
   }
   return {
     connected: true,
+    authorizationState: "connected",
+    accountLabel: maskFigmaAccountLabel(credential.figmaUserId),
     scope: credential.scope,
     expiresAt: credential.expiresAt,
   };

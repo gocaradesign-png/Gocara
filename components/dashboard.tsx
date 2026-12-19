@@ -7,6 +7,7 @@ import { AppShell } from "@/components/app-shell";
 import { CreateProjectDialog } from "@/components/create-project-dialog";
 import { ProjectCard } from "@/components/project-card";
 import { EarlyAccessOnboarding } from "@/components/beta/early-access-onboarding";
+import { ArrowRightIcon, PlusIcon } from "@/components/ui/icons";
 import { useSession } from "@/lib/auth/client";
 import type { Project } from "@/lib/domain";
 
@@ -98,12 +99,13 @@ export function Dashboard() {
       <main className="workspace-content">
         <header className="page-header">
           <div>
-            <p className="eyebrow">WORKSPACE OVERVIEW</p>
+            <p className="eyebrow">Workspace</p>
             <h1>Your workspace</h1>
-            <p className="page-description">Keep the experiences you want to improve in one focused workspace.</p>
+            <p className="page-description">Keep the experiences you want to improve in one focused workspace</p>
           </div>
           <button className="button button-primary" type="button" onClick={() => setIsCreating(true)}>
-            <span aria-hidden="true">+</span> New project
+            <PlusIcon size={16} />
+            <span>New project</span>
           </button>
         </header>
 
@@ -131,51 +133,32 @@ export function Dashboard() {
           onOpenDemo={() => router.push("/projects/northstar?demo=1")}
         />
 
-        <section className="welcome-card" aria-labelledby="welcome-heading">
-          <div className="welcome-copy">
-            <p className="eyebrow eyebrow-green">GOCARA WORKSPACE</p>
-            <h2 id="welcome-heading">Turn every product moment into a better experience.</h2>
-            <p>
-              Start a project when you&apos;re ready to bring an experience into Gocara. Your audits, fixes, and
-              exported React components live together here.
-            </p>
-          </div>
-          <div className="welcome-illustration" aria-hidden="true">
-            <div className="orbit orbit-large" />
-            <div className="orbit orbit-small" />
-            <div className="floating-card">
-              <span className="line line-short" />
-              <span className="line" />
-              <span className="illustration-block" />
-            </div>
-            <span className="spark">✦</span>
-          </div>
-        </section>
-
         <section className="projects-section" aria-labelledby="projects-heading">
           <div className="section-header">
             <div>
               <h2 id="projects-heading">Recent projects</h2>
-              <p>Pick up where you left off.</p>
+              <p>Pick up where you left off</p>
             </div>
-            <Link className="text-button" href="/projects">
-              View all <span aria-hidden="true">→</span>
+            <Link className="text-button" href="/projects" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <span>View all</span>
+              <ArrowRightIcon size={14} />
             </Link>
           </div>
 
           {hasLoaded && projects.length === 0 ? (
             <div className="beta-empty-workspace" data-testid="dashboard-empty-state">
               <div className="beta-empty-primary">
-                <span className="eyebrow">FIRST PROJECT</span>
+                <span className="eyebrow">First project</span>
                 <h3>No projects yet</h3>
-                <p>Start with a screenshot, website URL, or Figma frame.</p>
+                <p>Start with a screenshot, website URL, or Figma frame</p>
                 <button
                   type="button"
                   className="button button-primary"
                   data-testid="empty-new-project-btn"
                   onClick={() => setIsCreating(true)}
                 >
-                  + New project
+                  <PlusIcon size={16} />
+                  <span>New project</span>
                 </button>
               </div>
               <div className="beta-demo-callout" data-testid="demo-project-card">
@@ -209,9 +192,11 @@ export function Dashboard() {
                 />
               ))}
               <button className="new-project-card" type="button" onClick={() => setIsCreating(true)}>
-                <span className="new-project-icon" aria-hidden="true">+</span>
-                <strong>+ New project</strong>
-                <span>Start with a screenshot, website URL, or Figma frame.</span>
+                <span className="new-project-icon" aria-hidden="true">
+                  <PlusIcon size={18} />
+                </span>
+                <strong>New project</strong>
+                <span>Start with a screenshot, website URL, or Figma frame</span>
               </button>
               <Link
                 href="/projects/northstar?demo=1"
@@ -220,7 +205,7 @@ export function Dashboard() {
               >
                 <span className="beta-demo-badge">Demo Project</span>
                 <strong>Explore Sample Project</strong>
-                <span>Isolated interactive sandbox — does not affect real projects.</span>
+                <span>Isolated interactive sandbox that does not affect real projects</span>
               </Link>
             </div>
           )}

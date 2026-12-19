@@ -44,14 +44,14 @@ export function FaqAccordion({ defaultCategory = "all" }: Props) {
               onClick={() => setSelectedCategory(cat.id)}
               style={{
                 fontSize: "13px",
-                fontWeight: 600,
+                fontWeight: 500,
                 padding: "8px 14px",
                 borderRadius: "8px",
                 border: selectedCategory === cat.id ? "1px solid #111622" : "1px solid #e6e3da",
                 cursor: "pointer",
                 background: selectedCategory === cat.id ? "#111622" : "#ffffff",
                 color: selectedCategory === cat.id ? "#ffffff" : "#3c4453",
-                transition: "all 0.15s ease",
+                transition: "background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
             >
               {cat.label}
@@ -152,7 +152,7 @@ export function FaqAccordion({ defaultCategory = "all" }: Props) {
                         fontWeight: 600,
                       }}
                     >
-                      ✦ {item.keyHighlight}
+                      {item.keyHighlight}
                     </div>
                   )}
                 </div>

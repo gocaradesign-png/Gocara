@@ -45,7 +45,7 @@ export function EarlyAccessOnboarding({
       <div className="beta-onboarding-header">
         <div>
           <span className="early-access-pill">{EARLY_ACCESS_LABEL}</span>
-          <h2 id="beta-onboarding-title">{EARLY_ACCESS_SUBTITLE}</h2>
+          <h2 id="beta-onboarding-title">{EARLY_ACCESS_SUBTITLE.replace(/\.$/, "")}</h2>
           <p>
             Start from any supported design input, inspect prioritized UX fixes in live Before/After,
             validate score recovery, and export code or sync back to Figma.

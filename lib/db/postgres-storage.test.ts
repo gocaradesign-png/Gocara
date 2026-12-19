@@ -47,6 +47,9 @@ interface MockTableStore {
   beta_events: Array<Record<string, unknown>>;
   user_sessions: Array<Record<string, unknown>>;
   app_visits: Array<Record<string, unknown>>;
+  figma_syncs: Array<Record<string, unknown>>;
+  code_generations: Array<Record<string, unknown>>;
+  design_systems: Array<Record<string, unknown>>;
 }
 
 function cloneJsonParam(val: unknown): unknown {
@@ -85,6 +88,9 @@ function createFakePostgresExecutor(): {
     beta_events: [],
     user_sessions: [],
     app_visits: [],
+    figma_syncs: [],
+    code_generations: [],
+    design_systems: [],
   };
 
   function runSingleQuery(
@@ -981,6 +987,134 @@ function createFakePostgresExecutor(): {
     if (sql.startsWith("DELETE FROM app_visits WHERE NOT")) {
       const keep = new Set(params[0] as string[]);
       target.app_visits = target.app_visits.filter((v) => keep.has(String(v.id)));
+      return [];
+    }
+    if (sql.startsWith("INSERT INTO figma_syncs")) {
+      const row = {
+        id: params[0],
+        project_id: params[1],
+        user_id: params[2],
+        version_number: params[3],
+        version_label: params[4],
+        approved_snapshot_id: params[5],
+        approved_revision: params[6],
+        approved_design_hash: params[7],
+        file_key: params[8],
+        node_id: params[9],
+        frame_name: params[10],
+        sync_code: params[11],
+        deep_link_url: params[12],
+        web_url: params[13],
+        mutation_count: params[14],
+        status: params[15],
+        error_message: params[16],
+        idempotency_key: params[17],
+        synced_at: params[18],
+        expires_at: params[19],
+      };
+      const existing = target.figma_syncs.findIndex(
+        (r) => r.id === row.id || (r.project_id === row.project_id && r.idempotency_key === row.idempotency_key),
+      );
+      if (existing >= 0) {
+        target.figma_syncs[existing] = row;
+      } else {
+        target.figma_syncs.push(row);
+      }
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("SELECT * FROM figma_syncs")) {
+      if (sql.includes("WHERE project_id = $1 AND idempotency_key = $2")) {
+        return target.figma_syncs
+          .filter((r) => r.project_id === params[0] && r.idempotency_key === params[1])
+          .slice(0, 1)
+          .map((r) => structuredClone(r));
+      }
+      if (sql.includes("WHERE UPPER(sync_code) = UPPER($1)")) {
+        const needle = String(params[0] ?? "").toUpperCase();
+        return target.figma_syncs
+          .filter((r) => String(r.sync_code).toUpperCase() === needle)
+          .sort((a, b) => String(b.synced_at).localeCompare(String(a.synced_at)))
+          .slice(0, 1)
+          .map((r) => structuredClone(r));
+      }
+      if (sql.includes("WHERE project_id = $1")) {
+        return target.figma_syncs
+          .filter((r) => r.project_id === params[0])
+          .sort((a, b) => String(b.synced_at).localeCompare(String(a.synced_at)))
+          .map((r) => structuredClone(r));
+      }
+      return [...target.figma_syncs]
+        .sort((a, b) => String(b.synced_at).localeCompare(String(a.synced_at)))
+        .map((r) => structuredClone(r));
+    }
+    if (sql.startsWith("DELETE FROM figma_syncs WHERE NOT")) {
+      const keep = new Set(params[0] as string[]);
+      target.figma_syncs = target.figma_syncs.filter((f) => keep.has(String(f.id)));
+      return [];
+    }
+    if (sql.startsWith("INSERT INTO code_generations")) {
+      const row = {
+        id: params[0],
+        project_id: params[1],
+        user_id: params[2],
+        target: params[3],
+        approved_snapshot_id: params[4],
+        approved_revision: params[5],
+        approved_design_hash: params[6],
+        generated_code_version: params[7],
+        file_count: params[8],
+        status: params[9],
+        error_message: params[10],
+        generated_at: params[11],
+      };
+      const idx = target.code_generations.findIndex((r) => r.id === row.id);
+      if (idx >= 0) target.code_generations[idx] = row;
+      else target.code_generations.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("SELECT * FROM code_generations")) {
+      if (sql.includes("WHERE project_id = $1")) {
+        return target.code_generations
+          .filter((r) => r.project_id === params[0])
+          .sort((a, b) => String(b.generated_at).localeCompare(String(a.generated_at)))
+          .map((r) => structuredClone(r));
+      }
+      return [...target.code_generations].map((r) => structuredClone(r));
+    }
+    if (sql.startsWith("DELETE FROM code_generations WHERE NOT")) {
+      const keep = new Set(params[0] as string[]);
+      target.code_generations = target.code_generations.filter((c) => keep.has(String(c.id)));
+      return [];
+    }
+    if (sql.startsWith("INSERT INTO design_systems")) {
+      const row = {
+        id: params[0],
+        project_id: params[1],
+        user_id: params[2],
+        design_version_hash: params[3],
+        pages_analyzed: params[4],
+        consistency_score: params[5],
+        issue_count: params[6],
+        snapshot_json: cloneJsonParam(params[7]),
+        analyzed_at: params[8],
+      };
+      const idx = target.design_systems.findIndex((r) => r.id === row.id);
+      if (idx >= 0) target.design_systems[idx] = row;
+      else target.design_systems.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("SELECT * FROM design_systems")) {
+      if (sql.includes("WHERE project_id = $1")) {
+        return target.design_systems
+          .filter((r) => r.project_id === params[0])
+          .sort((a, b) => String(b.analyzed_at).localeCompare(String(a.analyzed_at)))
+          .map((r) => structuredClone(r));
+      }
+      return [...target.design_systems].map((r) => structuredClone(r));
+    }
+    if (sql.startsWith("DELETE FROM design_systems WHERE NOT")) {
+      const keep = new Set(params[0] as string[]);
+      target.design_systems = target.design_systems.filter((d) => keep.has(String(d.id)));
       return [];
     }
 

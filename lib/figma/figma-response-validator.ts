@@ -203,6 +203,7 @@ export function extractFigmaFrameData(params: {
 }): FigmaExtractedFrameData | undefined {
   const { payload, fileKey, fileName, rootNodeId, fromNodeEndpoint } = params;
   let rootDoc: Record<string, unknown> | undefined;
+  let pageName: string | undefined;
 
   if (fromNodeEndpoint) {
     const nodePayload = readFigmaNodePayload(payload, rootNodeId);
@@ -217,6 +218,7 @@ export function extractFigmaFrameData(params: {
       );
       if (isRecord(match)) {
         rootDoc = match;
+        pageName = isOptionalBoundedString(canvas.name, 200);
         break;
       }
     }
@@ -256,6 +258,20 @@ export function extractFigmaFrameData(params: {
     const fontSize = style ? isOptionalFiniteNumber(style.fontSize) : undefined;
     const fontWeight = style ? isOptionalFiniteNumber(style.fontWeight) : undefined;
     const lineHeight = style ? isOptionalFiniteNumber(style.lineHeightPx) : undefined;
+    const rawAlign = style && typeof style.textAlignHorizontal === "string"
+      ? style.textAlignHorizontal.toUpperCase()
+      : undefined;
+    const textAlignHorizontal =
+      rawAlign === "LEFT" || rawAlign === "CENTER" || rawAlign === "RIGHT"
+        ? (rawAlign as "LEFT" | "CENTER" | "RIGHT")
+        : undefined;
+    const hasImagePaint =
+      Array.isArray(node.fills) &&
+      node.fills.some((fill) => isRecord(fill) && fill.visible !== false && fill.type === "IMAGE");
+    const isImageAsset =
+      hasImagePaint ||
+      type === "VECTOR" ||
+      (depth > 0 && /\b(logo|brand|avatar|photo|illustration)\b/i.test(name));
     const characters = isOptionalBoundedString(node.characters, 1000);
 
     nodes.push({
@@ -268,6 +284,8 @@ export function extractFigmaFrameData(params: {
       ...(fontSize !== undefined ? { fontSize } : {}),
       ...(fontWeight !== undefined ? { fontWeight } : {}),
       ...(lineHeight !== undefined ? { lineHeight } : {}),
+      ...(textAlignHorizontal ? { textAlignHorizontal } : {}),
+      ...(isImageAsset ? { isImageAsset: true } : {}),
       x: Math.round(rawX),
       y: Math.round(rawY),
       width: w,
@@ -308,6 +326,7 @@ export function extractFigmaFrameData(params: {
   return {
     fileKey,
     fileName,
+    ...(pageName ? { pageName } : {}),
     rootNodeId,
     rootNodeName: isOptionalBoundedString(rootDoc.name, 500) ?? fileName,
     width: frameWidth,

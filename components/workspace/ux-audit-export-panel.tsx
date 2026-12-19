@@ -1,22 +1,41 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import type { EditorDocument } from "@/lib/domain";
+import type {
+  CodeFile,
+  CodeGenerationRecord,
+  CodeGenerationResult,
+  CodeTarget,
+} from "@/lib/domain/code-generation";
+import { buildDeveloperHandoff } from "@/lib/handoff/developer-handoff";
+import {
+  generateProductionCodePackage,
+  resolveCodeGenerationStatus,
+  validateCanonicalApprovalForCodegen,
+} from "@/lib/handoff/code-generator";
 import type {
   DesignArtifactSnapshot,
   DesignValidationReport,
+  DualPaneFixItem,
 } from "@/lib/workspace/dual-pane-helpers";
 import {
   UX_AUDIT_EXPORT_FORMAT_OPTIONS,
-  generateUxAuditExportBundle,
   type UxAuditExportFile,
-  type UxAuditExportFormat,
-  type UxAuditExportResult,
 } from "@/lib/workspace/ux-audit-export";
+import { createZipArchive } from "@/lib/workspace/zip-archive";
+import { DeveloperHandoffPanel } from "@/components/workspace/developer-handoff-panel";
 
 export interface UxAuditExportPanelProps {
+  projectId?: string;
   projectName: string;
   approvedDesign: DesignArtifactSnapshot | null;
   validationReport: DesignValidationReport | null;
+  updatedDesign?: DesignArtifactSnapshot | null;
+  originalDocument?: EditorDocument | null;
+  fixes?: DualPaneFixItem[];
+  baselineScore?: number;
+  isDemoMode?: boolean;
   onGoToValidate: () => void;
 }
 
@@ -40,45 +59,47 @@ function renderHighlightedLine(line: string, lineIndex: number): React.ReactNode
         {lineIndex + 1}
       </span>
       <span style={{ whiteSpace: "pre" }}>
-        {parts.length === 0 ? " " : parts.map((token, idx) => {
-          let color = "#111622";
-          let fontWeight: number | undefined;
+        {parts.length === 0
+          ? " "
+          : parts.map((token, idx) => {
+              let color = "#111622";
+              let fontWeight: number | undefined;
 
-          if (/^(\/\/|\/\*|<!--)/.test(token)) {
-            color = "#64748b";
-          } else if (/^["']/.test(token)) {
-            color = "#047857";
-          } else if (/^<\/?[a-zA-Z]/.test(token) || token === "/>" || token === ">") {
-            color = "#1d4ed8";
-            fontWeight = 600;
-          } else if (
-            /^(export|default|function|return|import|from|const|let|type|interface|class|extends|super|final|override)$/.test(
-              token,
-            )
-          ) {
-            color = "#7c2d12";
-            fontWeight = 600;
-          } else if (
-            /^(Widget|BuildContext|Scaffold|SafeArea|LayoutBuilder|SingleChildScrollView|ConstrainedBox|Column|Container|Text|ElevatedButton|SizedBox|Wrap|EdgeInsets|BoxDecoration|BorderRadius|Color|TextStyle|android|xmlns)$/.test(
-              token,
-            )
-          ) {
-            color = "#0f766e";
-            fontWeight = 600;
-          }
+              if (/^(\/\/|\/\*|<!--)/.test(token)) {
+                color = "#64748b";
+              } else if (/^["']/.test(token)) {
+                color = "#047857";
+              } else if (/^<\/?[a-zA-Z]/.test(token) || token === "/>" || token === ">") {
+                color = "#1d4ed8";
+                fontWeight = 600;
+              } else if (
+                /^(export|default|function|return|import|from|const|let|type|interface|class|extends|super|final|override)$/.test(
+                  token,
+                )
+              ) {
+                color = "#7c2d12";
+                fontWeight = 600;
+              } else if (
+                /^(Widget|BuildContext|Scaffold|SafeArea|LayoutBuilder|SingleChildScrollView|ConstrainedBox|Column|Container|Text|ElevatedButton|SizedBox|Wrap|EdgeInsets|BoxDecoration|BorderRadius|Color|TextStyle|android|xmlns)$/.test(
+                  token,
+                )
+              ) {
+                color = "#0f766e";
+                fontWeight = 600;
+              }
 
-          return (
-            <span key={idx} style={{ color, fontWeight }}>
-              {token}
-            </span>
-          );
-        })}
+              return (
+                <span key={idx} style={{ color, fontWeight }}>
+                  {token}
+                </span>
+              );
+            })}
       </span>
     </div>
   );
 }
 
-export function triggerFileDownload(file: UxAuditExportFile): boolean {
+export function triggerFileDownload(file: UxAuditExportFile | CodeFile): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") {
     return false;
   }
@@ -95,56 +116,193 @@ export function triggerFileDownload(file: UxAuditExportFile): boolean {
   return true;
 }
 
+export function triggerZipDownload(
+  files: ReadonlyArray<CodeFile>,
+  projectName: string,
+): boolean {
+  if (typeof window === "undefined" || typeof document === "undefined" || files.length === 0) {
+    return false;
+  }
+  const slug =
+    projectName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "gocara";
+  const zipBytes = createZipArchive(files, "gocara-export");
+  const buffer = new ArrayBuffer(zipBytes.byteLength);
+  new Uint8Array(buffer).set(zipBytes);
+  const blob = new Blob([buffer], { type: "application/zip" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${slug}-gocara-export.zip`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
 export function UxAuditExportPanel({
+  projectId = "workspace",
   projectName,
   approvedDesign,
   validationReport,
+  updatedDesign = null,
+  originalDocument = null,
+  fixes,
+  baselineScore,
+  isDemoMode = false,
   onGoToValidate,
 }: UxAuditExportPanelProps) {
-  const [selectedFormat, setSelectedFormat] = useState<UxAuditExportFormat>("react-tailwind");
+  const [selectedFormat, setSelectedFormat] = useState<CodeTarget>("react-tailwind");
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
-  const [generatedBundle, setGeneratedBundle] = useState<UxAuditExportResult | null>(null);
+  const [generatedResult, setGeneratedResult] = useState<CodeGenerationResult | null>(null);
+  const [generationHistory, setGenerationHistory] = useState<CodeGenerationRecord[]>([]);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationError, setGenerationError] = useState<string | null>(null);
   const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [copiedAll, setCopiedAll] = useState(false);
   const [downloadedPath, setDownloadedPath] = useState<string | null>(null);
+  const [downloadedZip, setDownloadedZip] = useState(false);
 
-  const isValidatedCurrent = Boolean(
-    approvedDesign &&
-      validationReport &&
-      validationReport.approvedSnapshotId === approvedDesign.id,
+  const canonicalGate = useMemo(
+    () =>
+      validateCanonicalApprovalForCodegen({
+        approvedDesign,
+        validationReport,
+        updatedDesign,
+      }),
+    [approvedDesign, validationReport, updatedDesign],
   );
+
+  const isValidatedCurrent = canonicalGate.allowed;
 
   const currentSnapshotKey =
     approvedDesign && validationReport
       ? `${approvedDesign.id}:${validationReport.approvedRevision}:${selectedFormat}`
       : null;
 
-  // Clear stale generated bundle if approvedDesign or validation changes
+  const handoff = useMemo(() => {
+    if (!isValidatedCurrent || !approvedDesign || !validationReport) return null;
+    return buildDeveloperHandoff({
+      projectId,
+      projectName,
+      approvedDesign,
+      validationReport,
+    });
+  }, [isValidatedCurrent, projectId, projectName, approvedDesign, validationReport]);
+
+  const codeStatus = useMemo(
+    () =>
+      resolveCodeGenerationStatus({
+        approvedDesign,
+        validationReport,
+        updatedDesign,
+        isGenerating,
+        generationError,
+        lastGenerated: generatedResult
+          ? {
+              target: generatedResult.target,
+              approvedSnapshotId: generatedResult.approvedSnapshotId,
+              approvedRevision: generatedResult.approvedRevision,
+              approvedDesignHash: generatedResult.approvedDesignHash,
+            }
+          : null,
+        selectedTarget: selectedFormat,
+      }),
+    [
+      approvedDesign,
+      validationReport,
+      updatedDesign,
+      isGenerating,
+      generationError,
+      generatedResult,
+      selectedFormat,
+    ],
+  );
+
+  // Clear stale generated bundle if approvedDesign or target changes
   const activeBundle =
-    isValidatedCurrent && generatedBundle && generatedKey === currentSnapshotKey
-      ? generatedBundle
+    isValidatedCurrent &&
+    generatedResult &&
+    generatedResult.allowed &&
+    generatedKey === currentSnapshotKey
+      ? generatedResult
       : null;
 
-  const activeFile: UxAuditExportFile | null = useMemo(() => {
+  const activeFile: CodeFile | null = useMemo(() => {
     if (!activeBundle || activeBundle.files.length === 0) return null;
     return (
       activeBundle.files.find((f) => f.path === activeFilePath) ?? activeBundle.files[0]!
     );
   }, [activeBundle, activeFilePath]);
 
-  function handleGenerateCode() {
-    const result = generateUxAuditExportBundle({
-      approvedDesign,
-      validationReport,
-      format: selectedFormat,
-      componentTitle: projectName,
-    });
-    setGeneratedBundle(result);
-    setGeneratedKey(currentSnapshotKey);
-    setActiveFilePath(result.files[0]?.path ?? null);
+  async function handleGenerateCode() {
+    if (!approvedDesign || !validationReport) return;
+    setIsGenerating(true);
+    setGenerationError(null);
     setCopiedPath(null);
+    setCopiedAll(false);
     setDownloadedPath(null);
+    setDownloadedZip(false);
+
+    try {
+      let result: CodeGenerationResult;
+
+      if (!isDemoMode && projectId && !projectId.startsWith("demo-")) {
+        const res = await fetch("/api/code-generation", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId,
+            projectName,
+            target: selectedFormat,
+            designVersion: approvedDesign.revision,
+            approvedDesign,
+            updatedDesign: updatedDesign ?? undefined,
+            validationReport,
+            originalDocument: originalDocument ?? undefined,
+            fixes,
+            baselineScore,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          result?: CodeGenerationResult;
+          history?: CodeGenerationRecord[];
+        };
+        if (!res.ok || !data.ok || !data.result) {
+          throw new Error(data.error ?? "Unable to generate production code from server.");
+        }
+        result = data.result;
+        if (Array.isArray(data.history)) {
+          setGenerationHistory(data.history);
+        }
+      } else {
+        result = generateProductionCodePackage({
+          projectId,
+          projectName,
+          target: selectedFormat,
+          approvedDesign,
+          validationReport,
+          updatedDesign,
+        });
+      }
+
+      setGeneratedResult(result);
+      setGeneratedKey(currentSnapshotKey);
+      setActiveFilePath(result.files[0]?.path ?? null);
+    } catch (err) {
+      setGenerationError(
+        err instanceof Error ? err.message : "Code generation failed unexpectedly.",
+      );
+    } finally {
+      setIsGenerating(false);
+    }
   }
 
   async function handleCopyActiveFile() {
@@ -158,11 +316,33 @@ export function UxAuditExportPanel({
     }
   }
 
+  async function handleCopyAllFiles() {
+    if (!activeBundle || activeBundle.files.length === 0) return;
+    const combined = activeBundle.files
+      .map((file) => `// === ${file.path} (${file.label}) ===\n${file.content}`)
+      .join("\n\n");
+    try {
+      await navigator.clipboard.writeText(combined);
+      setCopiedAll(true);
+      setTimeout(() => setCopiedAll(false), 2000);
+    } catch {
+      setCopiedAll(false);
+    }
+  }
+
   function handleDownloadActiveFile() {
     if (!activeFile) return;
     if (triggerFileDownload(activeFile)) {
       setDownloadedPath(activeFile.path);
       setTimeout(() => setDownloadedPath(null), 2200);
+    }
+  }
+
+  function handleDownloadZipArchive() {
+    if (!activeBundle || activeBundle.files.length === 0) return;
+    if (triggerZipDownload(activeBundle.files, projectName)) {
+      setDownloadedZip(true);
+      setTimeout(() => setDownloadedZip(false), 2500);
     }
   }
 
@@ -180,22 +360,20 @@ export function UxAuditExportPanel({
       >
         <div
           style={{
-            fontSize: "11px",
-            fontWeight: 700,
+            fontSize: "12px",
+            fontWeight: 500,
             color: "#b45309",
-            textTransform: "uppercase",
-            letterSpacing: "0.08em",
-            fontFamily: "var(--gc-font-mono, monospace)",
-            marginBottom: "6px",
+            marginBottom: "4px",
           }}
         >
-          Validation Required
+          {canonicalGate.status === "outdated" ? "Approval outdated" : "Validation required"}
         </div>
-        <h3 style={{ margin: "0 0 6px 0", fontSize: "17px", fontWeight: 700, color: "#111622" }}>
-          Export unavailable until design validation is complete.
+        <h3 style={{ margin: "0 0 8px 0", fontSize: "16px", fontWeight: 500, color: "#111622" }}>
+          Export unavailable until design validation is complete
         </h3>
-        <p style={{ margin: "0 0 14px 0", fontSize: "13.5px", color: "#475569", lineHeight: 1.5 }}>
-          Approve your draft redesign and complete Step 04 validation so Gocara generates production code strictly from your verified canonical design snapshot.
+        <p style={{ margin: "0 0 16px 0", fontSize: "14px", color: "#3c4453", lineHeight: 1.5 }}>
+          {canonicalGate.reason ??
+            "Approve your draft redesign and complete Step 04 validation so Gocara generates production code strictly from your verified canonical design snapshot."}
         </p>
         <button
           type="button"
@@ -253,22 +431,22 @@ export function UxAuditExportPanel({
               alignItems: "center",
               gap: "6px",
               padding: "4px 10px",
-              borderRadius: "999px",
-              background: "#f3f6f0",
-              border: "1px solid #d7e6cf",
+              borderRadius: "6px",
+              background: "#edf5ef",
+              border: "1px solid #c5decb",
               color: "#166534",
               fontSize: "12px",
-              fontWeight: 700,
+              fontWeight: 500,
               marginBottom: "8px",
             }}
           >
-            ✓ Generated from validated design
+            ✓ Generated from validated approvedDesign
           </span>
-          <h3 style={{ margin: "0 0 4px 0", fontSize: "18px", fontWeight: 700, color: "#111622" }}>
-            Export your improved design
+          <h3 style={{ margin: "0 0 4px 0", fontSize: "18px", fontWeight: 500, color: "#111622" }}>
+            Developer Handoff &amp; Production Code
           </h3>
-          <p style={{ margin: 0, fontSize: "13.5px", color: "#657082" }}>
-            Choose the technology used by your project. Gocara will generate code from the approved design.
+          <p style={{ margin: 0, fontSize: "14px", color: "#657082" }}>
+            Inspect exact tokens and component specs, then export runnable project files for your stack.
           </p>
         </div>
 
@@ -277,37 +455,41 @@ export function UxAuditExportPanel({
             display: "flex",
             flexDirection: "column",
             gap: "4px",
-            padding: "10px 14px",
-            borderRadius: "10px",
+            padding: "12px 16px",
+            borderRadius: "8px",
             background: "#fcfbf7",
             border: "1px solid #e6e3da",
-            fontSize: "12.5px",
+            fontSize: "12px",
             color: "#111622",
-            minWidth: "205px",
+            minWidth: "208px",
+            fontVariantNumeric: "tabular-nums",
           }}
         >
-          <span style={{ fontWeight: 700, color: "#166534" }}>Your design is validated</span>
-          <span>✓ {validationReport.validatedScore}/100 UX Score</span>
+          <span style={{ fontWeight: 600, color: "#166534" }}>Design validated</span>
+          <span>✓ {validationReport.validatedScore}/100 UX score</span>
           <span>
             ✓ {validationReport.resolvedIssueIds.length} issue
             {validationReport.resolvedIssueIds.length === 1 ? "" : "s"} resolved
           </span>
-          <span>
-            ✓ Approved design ready (rev #{approvedDesign.revision})
-          </span>
+          <span>✓ Approved snapshot ready (rev #{approvedDesign.revision})</span>
         </div>
       </div>
+
+      {/* Developer Handoff Panel */}
+      <DeveloperHandoffPanel
+        handoff={activeBundle?.handoff ?? handoff}
+        codeStatus={codeStatus}
+        generatedCodeVersion={activeBundle?.generatedCodeVersion}
+      />
 
       {/* Format Selector Grid */}
       <div>
         <div
           style={{
             fontSize: "12px",
-            fontWeight: 700,
+            fontWeight: 500,
             color: "#3c4453",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-            marginBottom: "10px",
+            marginBottom: "12px",
           }}
         >
           Choose your technology
@@ -316,7 +498,7 @@ export function UxAuditExportPanel({
           style={{
             display: "grid",
             gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
-            gap: "10px",
+            gap: "12px",
           }}
         >
           {UX_AUDIT_EXPORT_FORMAT_OPTIONS.map((opt) => {
@@ -327,12 +509,15 @@ export function UxAuditExportPanel({
                 type="button"
                 data-testid={`export-format-${opt.id}`}
                 aria-pressed={isSelected}
-                onClick={() => setSelectedFormat(opt.id)}
+                onClick={() => {
+                  setSelectedFormat(opt.id);
+                  setGenerationError(null);
+                }}
                 style={{
                   textAlign: "left",
-                  padding: "12px 14px",
-                  borderRadius: "10px",
-                  background: isSelected ? "#f4f1e6" : "#fcfbf7",
+                  padding: "12px 16px",
+                  borderRadius: "8px",
+                  background: isSelected ? "#f7f5ed" : "#fcfbf7",
                   border: isSelected ? "2px solid #111622" : "1px solid #e6e3da",
                   cursor: "pointer",
                   display: "flex",
@@ -340,7 +525,7 @@ export function UxAuditExportPanel({
                   gap: "4px",
                 }}
               >
-                <span style={{ fontSize: "13.5px", fontWeight: 700, color: "#111622" }}>
+                <span style={{ fontSize: "14px", fontWeight: 500, color: "#111622" }}>
                   {opt.label}
                 </span>
                 <span style={{ fontSize: "12px", color: "#657082", lineHeight: 1.4 }}>
@@ -351,24 +536,51 @@ export function UxAuditExportPanel({
           })}
         </div>
 
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "14px" }}>
+        {generationError && (
+          <div
+            data-testid="export-generation-error"
+            style={{
+              marginTop: "12px",
+              padding: "10px 12px",
+              borderRadius: "8px",
+              background: "#fef2f2",
+              border: "1px solid #fecaca",
+              color: "#b91c1c",
+              fontSize: "12.5px",
+            }}
+          >
+            {generationError}
+          </div>
+        )}
+
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "16px", gap: "10px", flexWrap: "wrap" }}>
+          <span style={{ fontSize: "12px", color: "#657082" }}>
+            {generationHistory.length > 0
+              ? `${generationHistory.length} previous generation${generationHistory.length === 1 ? "" : "s"} recorded`
+              : "Includes design-tokens/, README.md, and runnable components"}
+          </span>
           <button
             type="button"
             data-testid="generate-export-code-btn"
-            onClick={handleGenerateCode}
+            disabled={isGenerating}
+            onClick={() => void handleGenerateCode()}
             style={{
-              padding: "10px 20px",
-              borderRadius: "9px",
-              background: "#111622",
+              padding: "8px 20px",
+              minHeight: "36px",
+              borderRadius: "8px",
+              background: isGenerating ? "#657082" : "#111622",
               border: "none",
               color: "#ffffff",
-              fontSize: "13.5px",
-              fontWeight: 600,
-              cursor: "pointer",
-              boxShadow: "0 2px 8px rgba(17, 22, 34, 0.14)",
+              fontSize: "14px",
+              fontWeight: 500,
+              cursor: isGenerating ? "wait" : "pointer",
             }}
           >
-            Generate Code
+            {isGenerating
+              ? "Generating…"
+              : codeStatus === "outdated"
+                ? "Regenerate Code"
+                : "Generate Code"}
           </button>
         </div>
       </div>
@@ -389,18 +601,16 @@ export function UxAuditExportPanel({
             <div>
               <span
                 style={{
-                  fontSize: "11px",
-                  fontWeight: 700,
+                  fontSize: "12px",
+                  fontWeight: 500,
                   color: "#657082",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
-                  fontFamily: "var(--gc-font-mono, monospace)",
                 }}
               >
-                Generated Code
+                {activeBundle.validatedIndicator ?? "Generated from validated approvedDesign"} ·{" "}
+                {activeBundle.files.length} files
               </span>
-              <h4 style={{ margin: "2px 0 0 0", fontSize: "15px", fontWeight: 700, color: "#111622" }}>
-                {activeBundle.formatLabel}
+              <h4 style={{ margin: "2px 0 0 0", fontSize: "15px", fontWeight: 500, color: "#111622" }}>
+                {activeBundle.framework} ({activeBundle.generatedCodeVersion})
               </h4>
             </div>
 
@@ -441,12 +651,46 @@ export function UxAuditExportPanel({
               </button>
               <button
                 type="button"
+                data-testid="export-copy-all-btn"
+                onClick={() => void handleCopyAllFiles()}
+                style={{
+                  padding: "6px 14px",
+                  borderRadius: "8px",
+                  background: copiedAll ? "#166534" : "#ffffff",
+                  border: copiedAll ? "1px solid #166534" : "1px solid #d5d1c5",
+                  color: copiedAll ? "#ffffff" : "#111622",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {copiedAll ? "✓ Copied All" : "Copy All"}
+              </button>
+              <button
+                type="button"
                 data-testid="export-download-btn"
                 onClick={handleDownloadActiveFile}
                 style={{
                   padding: "6px 14px",
                   borderRadius: "8px",
-                  background: "#111622",
+                  background: "#ffffff",
+                  border: "1px solid #d5d1c5",
+                  color: "#111622",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {downloadedPath === activeFile.path ? "✓ Downloaded" : "Download File"}
+              </button>
+              <button
+                type="button"
+                data-testid="export-download-zip-btn"
+                onClick={handleDownloadZipArchive}
+                style={{
+                  padding: "6px 14px",
+                  borderRadius: "8px",
+                  background: downloadedZip ? "#166534" : "#111622",
                   border: "none",
                   color: "#ffffff",
                   fontSize: "12.5px",
@@ -454,7 +698,7 @@ export function UxAuditExportPanel({
                   cursor: "pointer",
                 }}
               >
-                {downloadedPath === activeFile.path ? "✓ Downloaded" : "Download"}
+                {downloadedZip ? "✓ ZIP Downloaded" : "Download ZIP"}
               </button>
             </div>
           </div>

@@ -2,34 +2,46 @@
 
 import React from "react";
 
+const previewStageStyle: React.CSSProperties = {
+  background: "#fcfbf7",
+  border: "1px solid #e6e3da",
+  borderRadius: "8px",
+  padding: "12px",
+  height: "100px",
+  display: "flex",
+  flexDirection: "column",
+  justifyContent: "space-between",
+  fontVariantNumeric: "tabular-nums",
+};
+
 export function MiniAuditVisual() {
   return (
-    <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "12px", height: "100px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10px", color: "#94a3b8" }}>
+    <div style={previewStageStyle}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", color: "#657082" }}>
         <span>Target: #hero-cta</span>
-        <span style={{ color: "#f87171", fontWeight: 700 }}>2.8:1 FAILS</span>
+        <span style={{ color: "#b91c1c", fontWeight: 500 }}>2.8:1 fails</span>
       </div>
-      <div style={{ position: "relative", height: "42px", background: "#0f172a", borderRadius: "6px", display: "flex", alignItems: "center", justifyContent: "center", border: "1px dashed rgba(239,68,68,0.5)" }}>
-        <span style={{ fontSize: "11px", color: "#64748b" }}>Action Button</span>
-        <span style={{ position: "absolute", top: "-6px", right: "-6px", background: "#ef4444", color: "#ffffff", width: "16px", height: "16px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "9px", fontWeight: 800 }}>1</span>
+      <div style={{ position: "relative", height: "36px", background: "#ffffff", borderRadius: "6px", display: "flex", alignItems: "center", justifyContent: "center", border: "1px dashed #dc2626" }}>
+        <span style={{ fontSize: "12px", color: "#3c4453" }}>Action button</span>
+        <span style={{ position: "absolute", top: "-6px", right: "-6px", background: "#111622", color: "#ffffff", width: "16px", height: "16px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 600 }}>1</span>
       </div>
-      <div style={{ fontSize: "10px", color: "#10b981" }}>Scanpath fixations detected</div>
+      <div style={{ fontSize: "12px", color: "#166534" }}>Coordinate pin &amp; evidence logged</div>
     </div>
   );
 }
 
 export function MiniScoreVisual() {
   return (
-    <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "12px", height: "100px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+    <div style={{ ...previewStageStyle, flexDirection: "row", alignItems: "center" }}>
       <div>
-        <span style={{ fontSize: "10px", color: "#94a3b8", display: "block" }}>SCORE</span>
-        <strong style={{ fontSize: "28px", fontWeight: 800, color: "#10b981", lineHeight: 1 }}>78</strong>
-        <span style={{ fontSize: "10px", color: "#64748b" }}>/ 100</span>
+        <span style={{ fontSize: "12px", color: "#657082", display: "block" }}>Score</span>
+        <strong style={{ fontSize: "28px", fontWeight: 500, color: "#111622", lineHeight: 1 }}>78</strong>
+        <span style={{ fontSize: "12px", color: "#657082" }}> / 100</span>
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: "4px", width: "100px" }}>
-        <div style={{ height: "4px", background: "#1e293b", borderRadius: "2px" }}><div style={{ width: "84%", height: "100%", background: "#10b981", borderRadius: "2px" }} /></div>
-        <div style={{ height: "4px", background: "#1e293b", borderRadius: "2px" }}><div style={{ width: "62%", height: "100%", background: "#f59e0b", borderRadius: "2px" }} /></div>
-        <div style={{ height: "4px", background: "#1e293b", borderRadius: "2px" }}><div style={{ width: "76%", height: "100%", background: "#10b981", borderRadius: "2px" }} /></div>
+      <div style={{ display: "flex", flexDirection: "column", gap: "6px", width: "100px" }}>
+        <div style={{ height: "4px", background: "#e6e3da", borderRadius: "2px" }}><div style={{ width: "84%", height: "100%", background: "#111622", borderRadius: "2px" }} /></div>
+        <div style={{ height: "4px", background: "#e6e3da", borderRadius: "2px" }}><div style={{ width: "62%", height: "100%", background: "#b45309", borderRadius: "2px" }} /></div>
+        <div style={{ height: "4px", background: "#e6e3da", borderRadius: "2px" }}><div style={{ width: "76%", height: "100%", background: "#166534", borderRadius: "2px" }} /></div>
       </div>
     </div>
   );
@@ -37,50 +49,47 @@ export function MiniScoreVisual() {
 
 export function MiniExplainVisual() {
   return (
-    <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "12px", height: "100px", fontSize: "11px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-      <span style={{ color: "#38bdf8", fontWeight: 700, fontSize: "10px" }}>WHY IT MATTERS</span>
-      <p style={{ margin: 0, color: "#cbd5e1", lineHeight: 1.35, fontSize: "11px" }}>
-        Luminance drops under 4.5:1 decrease CTA discovery speed by 34% in eye-tracking simulation.
+    <div style={previewStageStyle}>
+      <span style={{ color: "#111622", fontWeight: 500, fontSize: "12px" }}>Why it matters</span>
+      <p style={{ margin: 0, color: "#3c4453", lineHeight: 1.4, fontSize: "12px" }}>
+        Contrast ratios below 4.5:1 weaken primary button visibility against light surfaces.
       </p>
-      <span style={{ color: "#10b981", fontWeight: 600, fontSize: "10px" }}>1-Click Fix available</span>
+      <span style={{ color: "#166534", fontWeight: 500, fontSize: "12px" }}>1-click token fix ready</span>
     </div>
   );
 }
 
 export function MiniImprovementVisual() {
   return (
-    <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "10px 12px", height: "100px", display: "flex", flexDirection: "column", justifyContent: "center", gap: "6px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px" }}>
-        <span style={{ color: "#f87171" }}>#334155 (2.8:1)</span>
-        <span style={{ color: "#94a3b8" }}>→</span>
-        <span style={{ color: "#10b981", fontWeight: 700 }}>#10b981 (8.4:1)</span>
+    <div style={{ ...previewStageStyle, justifyContent: "center", gap: "6px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", fontFamily: "var(--gc-font-mono)" }}>
+        <span style={{ color: "#b91c1c" }}>#334155 (2.8:1)</span>
+        <span style={{ color: "#657082" }}>→</span>
+        <span style={{ color: "#166534", fontWeight: 500 }}>#111622 (16.4:1)</span>
       </div>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px" }}>
-        <span style={{ color: "#f87171" }}>36px touch</span>
-        <span style={{ color: "#94a3b8" }}>→</span>
-        <span style={{ color: "#10b981", fontWeight: 700 }}>48px touch</span>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", fontFamily: "var(--gc-font-mono)" }}>
+        <span style={{ color: "#b91c1c" }}>36px height</span>
+        <span style={{ color: "#657082" }}>→</span>
+        <span style={{ color: "#166534", fontWeight: 500 }}>48px height</span>
       </div>
-      <span style={{ fontSize: "10px", color: "#34d399", background: "rgba(16,185,129,0.12)", padding: "2px 6px", borderRadius: "4px", textAlign: "center" }}>
-        WCAG AAA Compliant
-      </span>
     </div>
   );
 }
 
 export function MiniEditorVisual() {
   return (
-    <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "10px 12px", height: "100px", display: "flex", flexDirection: "column", justifyContent: "center", gap: "6px", fontSize: "11px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", color: "#94a3b8" }}>
+    <div style={{ ...previewStageStyle, justifyContent: "center", gap: "6px", fontSize: "12px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", color: "#657082" }}>
         <span>Font size</span>
-        <code style={{ color: "#ffffff" }}>16px / 700</code>
+        <code style={{ color: "#111622", fontFamily: "var(--gc-font-mono)" }}>16px / 500</code>
       </div>
-      <div style={{ display: "flex", justifyContent: "space-between", color: "#94a3b8" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", color: "#657082" }}>
         <span>Padding</span>
-        <code style={{ color: "#ffffff" }}>14px 24px</code>
+        <code style={{ color: "#111622", fontFamily: "var(--gc-font-mono)" }}>12px 20px</code>
       </div>
-      <div style={{ display: "flex", justifyContent: "space-between", color: "#94a3b8" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", color: "#657082" }}>
         <span>Radius</span>
-        <code style={{ color: "#ffffff" }}>10px</code>
+        <code style={{ color: "#111622", fontFamily: "var(--gc-font-mono)" }}>8px</code>
       </div>
     </div>
   );
@@ -88,14 +97,14 @@ export function MiniEditorVisual() {
 
 export function MiniValidateVisual() {
   return (
-    <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "12px", height: "100px", display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: "6px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-        <span style={{ fontSize: "18px", color: "#64748b", fontWeight: 700 }}>62</span>
-        <span style={{ fontSize: "16px", color: "#10b981" }}>→</span>
-        <span style={{ fontSize: "24px", color: "#10b981", fontWeight: 800 }}>86</span>
+    <div style={{ ...previewStageStyle, alignItems: "center", justifyContent: "center", gap: "6px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+        <span style={{ fontSize: "20px", color: "#657082", fontWeight: 500 }}>62</span>
+        <span style={{ fontSize: "16px", color: "#166534" }}>→</span>
+        <span style={{ fontSize: "24px", color: "#166534", fontWeight: 600 }}>86</span>
       </div>
-      <span style={{ fontSize: "11px", fontWeight: 700, color: "#34d399", background: "rgba(16,185,129,0.16)", padding: "2px 8px", borderRadius: "4px" }}>
-        +24 Points Lift Verified
+      <span style={{ fontSize: "12px", fontWeight: 500, color: "#166534", background: "#edf5ef", border: "1px solid #c5decb", padding: "2px 8px", borderRadius: "4px" }}>
+        +24 pts verified lift
       </span>
     </div>
   );
@@ -103,18 +112,18 @@ export function MiniValidateVisual() {
 
 export function MiniHistoryVisual() {
   return (
-    <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "10px 12px", height: "100px", display: "flex", flexDirection: "column", justifyContent: "center", gap: "6px", fontSize: "11px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", color: "#94a3b8" }}>
+    <div style={{ ...previewStageStyle, justifyContent: "center", gap: "6px", fontSize: "12px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", color: "#657082" }}>
         <span>v1.0 Intake</span>
-        <code>Score 62</code>
+        <code style={{ fontFamily: "var(--gc-font-mono)" }}>62</code>
       </div>
-      <div style={{ display: "flex", justifyContent: "space-between", color: "#94a3b8" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", color: "#657082" }}>
         <span>v1.1 Contrast</span>
-        <code style={{ color: "#10b981" }}>Score 78</code>
+        <code style={{ color: "#111622", fontFamily: "var(--gc-font-mono)" }}>78</code>
       </div>
-      <div style={{ display: "flex", justifyContent: "space-between", color: "#ffffff", fontWeight: 700 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", color: "#111622", fontWeight: 500 }}>
         <span>v1.2 Approved</span>
-        <code style={{ color: "#10b981" }}>Score 86 ✓</code>
+        <code style={{ color: "#166534", fontFamily: "var(--gc-font-mono)" }}>86</code>
       </div>
     </div>
   );
@@ -122,95 +131,95 @@ export function MiniHistoryVisual() {
 
 export function MiniWebsiteVisual() {
   return (
-    <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "12px", height: "100px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-      <div style={{ fontSize: "10px", color: "#94a3b8" }}>MULTI-VIEWPORT EMULATION</div>
-      <div style={{ display: "flex", gap: "6px" }}>
-        <span style={{ background: "rgba(16,185,129,0.2)", color: "#10b981", padding: "4px 8px", borderRadius: "4px", fontSize: "10px", fontWeight: 700 }}>1440 Desktop</span>
-        <span style={{ background: "#1e293b", color: "#cbd5e1", padding: "4px 8px", borderRadius: "4px", fontSize: "10px" }}>820 Tablet</span>
-        <span style={{ background: "#1e293b", color: "#cbd5e1", padding: "4px 8px", borderRadius: "4px", fontSize: "10px" }}>390 Mobile</span>
+    <div style={previewStageStyle}>
+      <div style={{ fontSize: "12px", color: "#657082" }}>Multi-viewport capture</div>
+      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+        <span style={{ background: "#111622", color: "#ffffff", padding: "4px 8px", borderRadius: "4px", fontSize: "12px", fontWeight: 500 }}>1440 Desktop</span>
+        <span style={{ background: "#f7f5ed", border: "1px solid #e6e3da", color: "#3c4453", padding: "4px 8px", borderRadius: "4px", fontSize: "12px" }}>768 Tablet</span>
+        <span style={{ background: "#f7f5ed", border: "1px solid #e6e3da", color: "#3c4453", padding: "4px 8px", borderRadius: "4px", fontSize: "12px" }}>390 Mobile</span>
       </div>
-      <span style={{ fontSize: "10px", color: "#64748b" }}>SSRF Firewall Protected</span>
+      <span style={{ fontSize: "12px", color: "#657082" }}>SSRF firewall protected</span>
     </div>
   );
 }
 
 export function MiniFigmaVisual() {
   return (
-    <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "12px", height: "100px", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10px" }}>
-        <span style={{ color: "#a855f7", fontWeight: 700 }}>FIGMA PLUGIN BRIDGE</span>
-        <span style={{ color: "#10b981" }}>Connected</span>
+    <div style={previewStageStyle}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px" }}>
+        <span style={{ color: "#111622", fontWeight: 500 }}>Figma Bridge</span>
+        <span style={{ color: "#166534" }}>Connected</span>
       </div>
-      <div style={{ background: "#0f172a", padding: "6px 10px", borderRadius: "6px", textAlign: "center" }}>
-        <span style={{ fontSize: "10px", color: "#94a3b8" }}>SYNC CODE:</span>
-        <strong style={{ display: "block", fontSize: "14px", letterSpacing: "0.15em", color: "#10b981", fontFamily: "monospace" }}>GOC842</strong>
+      <div style={{ background: "#ffffff", border: "1px solid #e6e3da", padding: "4px 8px", borderRadius: "6px", textAlign: "center" }}>
+        <span style={{ fontSize: "12px", color: "#657082", marginRight: "8px" }}>Sync code</span>
+        <strong style={{ fontSize: "13px", letterSpacing: "0.08em", color: "#111622", fontFamily: "var(--gc-font-mono)" }}>GOC842</strong>
       </div>
-      <span style={{ fontSize: "10px", color: "#64748b" }}>1-Click Atomic Undo (Ctrl+Z)</span>
+      <span style={{ fontSize: "12px", color: "#657082" }}>Non-destructive manifest</span>
     </div>
   );
 }
 
 export function MiniHandoffVisual() {
   return (
-    <div style={{ background: "#090d16", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "8px", padding: "10px 12px", height: "100px", display: "flex", flexDirection: "column", justifyContent: "center", gap: "6px" }}>
-      <span style={{ fontSize: "10px", color: "#38bdf8", fontWeight: 700 }}>REACT 19 TSX + TAILWIND</span>
-      <code style={{ fontSize: "10px", color: "#93c5fd", background: "#0f172a", padding: "4px 6px", borderRadius: "4px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {`<button className="bg-emerald-500 min-h-[48px] px-6 text-white ...">`}
+    <div style={{ ...previewStageStyle, justifyContent: "center", gap: "6px" }}>
+      <span style={{ fontSize: "12px", color: "#111622", fontWeight: 500 }}>React + Tailwind TSX</span>
+      <code style={{ fontSize: "12px", color: "#3c4453", background: "#ffffff", border: "1px solid #e6e3da", padding: "4px 8px", borderRadius: "4px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--gc-font-mono)" }}>
+        {`<button className="min-h-12 px-6 bg-[#111622] text-white">`}
       </code>
-      <span style={{ fontSize: "10px", color: "#10b981" }}>Design Tokens JSON Included</span>
+      <span style={{ fontSize: "12px", color: "#166534" }}>6 target formats included</span>
     </div>
   );
 }
 
 export const FEATURES = [
   {
-    title: "AI UX Audit",
-    description: "Evidence-led diagnosis across 8 core dimensions: contrast, hierarchy, tap targets, and cognitive saliency.",
+    title: "Dual-axis audit",
+    description: "Evidence-led diagnosis across visual craft and usability dimensions with spatial pins.",
     visual: <MiniAuditVisual />,
   },
   {
-    title: "UX Score",
-    description: "A continuous 0–100 benchmark metric measuring overall experience health with category breakdown.",
+    title: "UX quality score",
+    description: "Continuous 0–100 benchmark tracking UI craft and usability breakdowns side by side.",
     visual: <MiniScoreVisual />,
   },
   {
-    title: "Explain & Fix",
-    description: "Plain-language rationale connecting detected visual friction to conversion loss and cognitive ergonomics.",
+    title: "Plain-language rationale",
+    description: "Clear explanation connecting each contrast or hierarchy flaw to concrete user friction.",
     visual: <MiniExplainVisual />,
   },
   {
-    title: "AI Improvements",
-    description: "Calibrated design token improvements ready for preview, review, and instant 1-click application.",
+    title: "Calibrated token fixes",
+    description: "Measurable Before → After style updates ready for individual review or batch staging.",
     visual: <MiniImprovementVisual />,
   },
   {
-    title: "Gocara Editor",
-    description: "In-browser vector canvas giving designers full manual override over typography, geometry, and fills.",
+    title: "Live manual editor",
+    description: "Direct editing over typography, colors, spacing, and sizing synced with Before/After.",
     visual: <MiniEditorVisual />,
   },
   {
-    title: "Validate Changes",
-    description: "Immediate re-audit confirming whether the experience truly improved with measurable score deltas.",
+    title: "Verified re-audit",
+    description: "Approve changes and validate the updated snapshot to confirm measurable score recovery.",
     visual: <MiniValidateVisual />,
   },
   {
-    title: "Version History",
-    description: "Named snapshot checkpoints tracking progression over time with easy rollback to any prior state.",
+    title: "Snapshot versions",
+    description: "Named design checkpoints with score deltas and non-destructive rollback.",
     visual: <MiniHistoryVisual />,
   },
   {
-    title: "Website Audit",
-    description: "Multi-viewport automated snapshotting of live production URLs backed by an enterprise SSRF firewall.",
+    title: "Website crawl",
+    description: "Full-page capture and internal route discovery behind SSRF protections.",
     visual: <MiniWebsiteVisual />,
   },
   {
-    title: "Figma Workflow",
-    description: "Two-way deferred sync bridge mutating native Figma frames with designer approval and atomic undo.",
+    title: "Figma bridge",
+    description: "Import native frame hierarchy and sync approved mutations back with one code.",
     visual: <MiniFigmaVisual />,
   },
   {
-    title: "Export & Handoff",
-    description: "Deterministic React 19 TSX code, Tailwind utilities, design tokens, and shareable PDF audit certificates.",
+    title: "Code & certificate export",
+    description: "HTML, React, Next.js, Flutter, and Android code from validated snapshots plus print certificates.",
     visual: <MiniHandoffVisual />,
   },
 ] as const;

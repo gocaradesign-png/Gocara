@@ -190,3 +190,96 @@ export interface AuditIssueSeverityChange {
   severityBefore: IssueSeverity;
   severityAfter: IssueSeverity;
 }
+
+export type IssueResolutionProvenance =
+  | "ai-fix"
+  | "manual-fix"
+  | "design-recommendation"
+  | "ai-visual-redesign"
+  | "design-system-fix"
+  | "objective-measurement";
+
+export type ScoreExplanationStatus =
+  | "improved"
+  | "unchanged"
+  | "regressed"
+  | "validation-failed"
+  | "incomplete-evidence";
+
+export interface ScoreAxisDelta {
+  before: number;
+  after: number;
+  delta: number;
+}
+
+export interface CategoryScoreComparison {
+  category: AuditCategory;
+  label: string;
+  axis: AuditAxis;
+  beforeScore: number;
+  afterScore: number;
+  delta: number;
+  resolvedCount: number;
+  remainingCount: number;
+  explanation: string;
+}
+
+export interface IssueResolutionDetail {
+  issueId: string;
+  issueNumber: number;
+  title: string;
+  category: AuditCategory;
+  categoryLabel: string;
+  axis: AuditAxis;
+  beforeSeverity: IssueSeverity;
+  afterSeverity: IssueSeverity | "resolved";
+  status: "resolved" | "partially-improved" | "unresolved";
+  provenance?: IssueResolutionProvenance;
+  provenanceLabel?: string;
+  evidenceStatement: string;
+  changeSummary?: string;
+}
+
+export interface IssueSeverityChange {
+  issueId: string;
+  issueNumber: number;
+  title: string;
+  category: AuditCategory;
+  beforeSeverity: IssueSeverity;
+  afterSeverity: IssueSeverity | "resolved";
+  label: string;
+}
+
+export interface ScoreExplanationEvidenceItem {
+  id: string;
+  title: string;
+  category: AuditCategory;
+  provenance: IssueResolutionProvenance;
+  provenanceLabel: string;
+  elementLabel?: string;
+  beforeValue?: string;
+  afterValue?: string;
+  detail: string;
+}
+
+export interface ScoreExplanation {
+  version: "v1";
+  validationStatus: ScoreExplanationStatus;
+  reAuditId: string;
+  baselineAuditId?: string;
+  reAuditedAt: string;
+  beforeOverallScore: number;
+  afterOverallScore: number;
+  overallDelta: number;
+  ui: ScoreAxisDelta;
+  ux: ScoreAxisDelta;
+  categories: CategoryScoreComparison[];
+  resolvedIssues: IssueResolutionDetail[];
+  partiallyImprovedIssues: IssueResolutionDetail[];
+  remainingIssues: IssueResolutionDetail[];
+  severityChanges: IssueSeverityChange[];
+  evidence: ScoreExplanationEvidenceItem[];
+  scoreImpactReasons: string[];
+  summaryHeadline: string;
+  regressionWarning?: string;
+}

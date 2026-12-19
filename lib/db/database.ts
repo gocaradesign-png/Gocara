@@ -11,7 +11,10 @@ import type {
   AuditRepository,
   BetaRepository,
   CertificateRepository,
+  CodeGenerationRepository,
   DesignInputRepository,
+  DesignSystemRepository,
+  FigmaSyncRepository,
   ProjectRepository,
   SessionActivityRepository,
   StorageAdapter,
@@ -22,7 +25,10 @@ import type {
 import { StorageAuditRepository } from "./repositories/audit-repository.ts";
 import { StorageBetaRepository } from "./repositories/beta-repository.ts";
 import { StorageCertificateRepository } from "./repositories/certificate-repository.ts";
+import { StorageCodeGenerationRepository } from "./repositories/code-generation-repository.ts";
 import { StorageDesignInputRepository } from "./repositories/design-input-repository.ts";
+import { StorageDesignSystemRepository } from "./repositories/design-system-repository.ts";
+import { StorageFigmaSyncRepository } from "./repositories/figma-sync-repository.ts";
 import { createPostgresRepositories } from "./repositories/postgres-repositories.ts";
 import { StorageProjectRepository } from "./repositories/project-repository.ts";
 import { StorageSessionActivityRepository } from "./repositories/session-activity-repository.ts";
@@ -44,6 +50,9 @@ export class GocaraDatabase {
   readonly userSessions: SessionActivityRepository;
   readonly appVisits: VisitRepository;
   readonly beta: BetaRepository;
+  readonly figmaSyncs: FigmaSyncRepository;
+  readonly codeGenerations: CodeGenerationRepository;
+  readonly designSystems: DesignSystemRepository;
 
   private readonly postgresAdapter: PostgresStorageAdapter | null;
   private isInitialized = false;
@@ -62,6 +71,9 @@ export class GocaraDatabase {
       this.userSessions = pgRepos.userSessions;
       this.appVisits = pgRepos.appVisits;
       this.beta = pgRepos.beta;
+      this.figmaSyncs = pgRepos.figmaSyncs;
+      this.codeGenerations = pgRepos.codeGenerations;
+      this.designSystems = pgRepos.designSystems;
     } else {
       this.postgresAdapter = null;
       this.users = new StorageUserRepository(adapter);
@@ -73,6 +85,9 @@ export class GocaraDatabase {
       this.userSessions = new StorageSessionActivityRepository(adapter);
       this.appVisits = new StorageVisitRepository(adapter);
       this.beta = new StorageBetaRepository(adapter);
+      this.figmaSyncs = new StorageFigmaSyncRepository(adapter);
+      this.codeGenerations = new StorageCodeGenerationRepository(adapter);
+      this.designSystems = new StorageDesignSystemRepository(adapter);
     }
   }
 

@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { auditCategoryLabels, type AuditCategory, type ImprovementHistoryEntry, type ProjectVersion } from "@/lib/domain";
 
+import { EmptyStateIcon } from "@/components/ui/icons";
+
 type Props = {
   improvementHistory: ImprovementHistoryEntry[];
   versions: ProjectVersion[];
@@ -42,7 +44,7 @@ export function ProgressSection({
   if (originalAuditScore === null) {
     return (
       <section className="progress-empty-state" aria-labelledby="progress-empty-title">
-        <span aria-hidden="true">✦</span>
+        <span aria-hidden="true" style={{ display: "inline-grid", placeItems: "center" }}><EmptyStateIcon size={18} /></span>
         <h2 id="progress-empty-title">Progress tracking is not available yet</h2>
         <p>Complete an audit and validate an improvement to start tracking your progress.</p>
       </section>

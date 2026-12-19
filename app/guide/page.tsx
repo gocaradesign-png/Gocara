@@ -18,12 +18,12 @@ export default function GuidePage() {
         {/* Page Hero */}
         <header className="page-header" style={{ marginBottom: "32px" }}>
           <div>
-            <p className="eyebrow">HOW IT WORKS</p>
-            <h1 style={{ fontSize: "34px", letterSpacing: "-0.03em", fontWeight: 700, color: "#111622" }}>
-              How Gocara Works
+            <p className="eyebrow">How it works</p>
+            <h1 style={{ fontSize: "32px", letterSpacing: "-0.025em", fontWeight: 500, color: "#111622" }}>
+              How Gocara works
             </h1>
             <p className="page-description" style={{ fontSize: "15px", color: "#3c4453", maxWidth: "700px" }}>
-              A complete walkthrough of the two-way vector-to-code pipeline: from multi-viewport capture and predictive UX auditing to Figma write-back and production code handoff.
+              Walkthrough of the audit pipeline: from capture and spatial evidence to Before / After review, Figma sync, and code export.
             </p>
           </div>
           <Link href="/" className="button button-primary">
@@ -66,7 +66,7 @@ export default function GuidePage() {
                   boxShadow: isSelected ? "0 2px 6px rgba(17, 22, 34, 0.05)" : "none",
                   cursor: "pointer",
                   textAlign: "center",
-                  transition: "all 0.15s ease",
+                  transition: "background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
                 }}
               >
                 <div style={{ fontSize: "12px", fontWeight: 700, letterSpacing: "0.04em", opacity: 0.85 }}>

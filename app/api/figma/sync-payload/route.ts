@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { getSession } from "@/lib/auth/server";
+import { getDatabase } from "@/lib/db";
 import {
   processSyncPayloadRequest,
   processGetSyncPayload,
@@ -24,6 +26,14 @@ export async function OPTIONS() {
  */
 export async function POST(request: Request) {
   try {
+    const sessionUser = await getSession();
+    if (!sessionUser || sessionUser.user.isGuest) {
+      return NextResponse.json(
+        { ok: false, error: "Authentication required before creating a Figma sync payload." },
+        { status: 401, headers: CORS_HEADERS },
+      );
+    }
+
     let body: unknown;
     try {
       body = await request.json();
@@ -74,23 +84,44 @@ export async function GET(request: Request) {
   const code = searchParams.get("code");
 
   const result = processGetSyncPayload(code);
-  if (!result.ok) {
+  if (result.ok) {
+    const session = result.session;
     return NextResponse.json(
-      { ok: false, error: result.error },
-      { status: result.status, headers: CORS_HEADERS },
+      {
+        ok: true,
+        syncCode: session.code,
+        fileKey: session.fileKey,
+        rootNodeId: session.rootNodeId,
+        expiresAt: session.expiresAt,
+        manifest: session.manifest,
+      },
+      { status: 200, headers: CORS_HEADERS },
     );
   }
 
-  const session = result.session;
+  // Fallback to Neon/DB record when the Figma Bridge plugin hits another serverless instance
+  if (code && code.trim()) {
+    const db = getDatabase();
+    await db.init();
+    const persisted = await db.figmaSyncs.findBySyncCode(code);
+    if (persisted && persisted.status === "synced" && Date.parse(persisted.expiresAt) > Date.now()) {
+      return NextResponse.json(
+        {
+          ok: true,
+          syncCode: persisted.syncCode,
+          fileKey: persisted.fileKey,
+          rootNodeId: persisted.nodeId,
+          expiresAt: persisted.expiresAt,
+          versionLabel: persisted.versionLabel,
+          mutationCount: persisted.mutationCount,
+        },
+        { status: 200, headers: CORS_HEADERS },
+      );
+    }
+  }
+
   return NextResponse.json(
-    {
-      ok: true,
-      syncCode: session.code,
-      fileKey: session.fileKey,
-      rootNodeId: session.rootNodeId,
-      expiresAt: session.expiresAt,
-      manifest: session.manifest,
-    },
-    { status: 200, headers: CORS_HEADERS },
+    { ok: false, error: result.error },
+    { status: result.status, headers: CORS_HEADERS },
   );
 }

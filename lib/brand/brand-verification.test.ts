@@ -60,6 +60,6 @@ describe("Gocara Brand & Approved Logo Verification", () => {
     assert.ok(cert.verificationStamp.engineName.startsWith("Gocara Intelligence"));
     assert.ok(cert.verificationStamp.shaSignature.startsWith("GOCARA-VERIFIED-"));
 
-    assert.equal(OFFICIAL_SUPPORT_EMAIL, "srinudhigadhari@gmail.com");
+    assert.equal(OFFICIAL_SUPPORT_EMAIL, "gocara.design@gmail.com");
   });
 });

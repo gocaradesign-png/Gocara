@@ -2,8 +2,11 @@ import type {
   AuditCategory,
   AuditEvidence,
   AuditStatus,
+  CodeGenerationRecord,
+  DesignSystemRecord,
   DualAxisScoreSummary,
   EditableElement,
+  FigmaSyncRecord,
   IssueSeverity,
   ProjectType,
   ProjectStatus,
@@ -222,6 +225,9 @@ export interface DatabaseSchema {
   betaEvents?: BetaUsageEventRecord[];
   userSessions?: UserSessionActivityRecord[];
   appVisits?: AppVisitRecord[];
+  figmaSyncs?: FigmaSyncRecord[];
+  codeGenerations?: CodeGenerationRecord[];
+  designSystems?: DesignSystemRecord[];
 }
 
 export const INITIAL_DATABASE_SCHEMA: DatabaseSchema = {
@@ -238,4 +244,7 @@ export const INITIAL_DATABASE_SCHEMA: DatabaseSchema = {
   betaEvents: [],
   userSessions: [],
   appVisits: [],
+  figmaSyncs: [],
+  codeGenerations: [],
+  designSystems: [],
 };

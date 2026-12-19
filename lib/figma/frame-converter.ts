@@ -176,13 +176,44 @@ export function convertFigmaExtractedFrameToEditorDocument(
 
   const consumedTextIds = new Set<string>();
   const elements: EditableElement[] = [];
+  const borderColors: Record<string, string> = {};
+  const elementRoles: Record<string, string> = {};
 
   for (const node of frame.nodes) {
     if (elements.length >= 90) break;
     if (consumedTextIds.has(node.nodeId)) continue;
 
+    const elId = `figma-node-${node.nodeId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
     const lowerName = node.nodeName.toLowerCase();
     const childTexts = textByParent.get(node.nodeId) ?? [];
+    const alignment =
+      node.textAlignHorizontal === "CENTER"
+        ? ("center" as const)
+        : node.textAlignHorizontal === "RIGHT"
+          ? ("right" as const)
+          : ("left" as const);
+    if (node.strokes[0]) {
+      borderColors[elId] = node.strokes[0];
+    }
+
+    if (node.isImageAsset && node.nodeType !== "TEXT" && childTexts.length === 0) {
+      elementRoles[elId] =
+        lowerName.includes("logo") || lowerName.includes("brand") ? "logo" : "image";
+      elements.push({
+        id: elId,
+        type: "image",
+        text: node.nodeName,
+        x: Math.max(0, Math.round(node.x)),
+        y: Math.max(0, Math.round(node.y)),
+        width: Math.max(12, Math.round(node.width)),
+        height: Math.max(12, Math.round(node.height)),
+        ...(node.fills[0] ? { backgroundColor: node.fills[0] } : {}),
+        ...(typeof node.cornerRadius === "number" ? { borderRadius: node.cornerRadius } : {}),
+        figmaNodeId: node.nodeId,
+      });
+      continue;
+    }
+
     const isButtonLike =
       lowerName.includes("button") ||
       lowerName.includes("btn") ||
@@ -196,18 +227,18 @@ export function convertFigmaExtractedFrameToEditorDocument(
 
     if (node.nodeType === "TEXT") {
       elements.push({
-        id: `figma-node-${node.nodeId.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+        id: elId,
         type: "text",
         text: node.characters ?? node.nodeName,
         x: Math.max(0, Math.round(node.x)),
         y: Math.max(0, Math.round(node.y)),
         width: Math.max(12, Math.round(node.width)),
         height: Math.max(12, Math.round(node.height)),
-        fontSize: node.fontSize ?? 16,
-        fontWeight: node.fontWeight ?? 400,
-        color: node.fills[0] ?? "#111622",
+        ...(node.fontSize !== undefined ? { fontSize: node.fontSize } : {}),
+        ...(node.fontWeight !== undefined ? { fontWeight: node.fontWeight } : {}),
+        ...(node.fills[0] ? { color: node.fills[0] } : {}),
         backgroundColor: "transparent",
-        alignment: "left",
+        alignment,
         figmaNodeId: node.nodeId,
       });
       continue;
@@ -216,20 +247,24 @@ export function convertFigmaExtractedFrameToEditorDocument(
     if (isButtonLike) {
       const labelChild = childTexts[0];
       if (labelChild) consumedTextIds.add(labelChild.nodeId);
+      const labelFontSize = labelChild?.fontSize ?? node.fontSize;
+      const labelFontWeight = labelChild?.fontWeight ?? node.fontWeight;
+      const labelColor = labelChild?.fills[0];
+      elementRoles[elId] = "cta";
       elements.push({
-        id: `figma-node-${node.nodeId.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+        id: elId,
         type: "button",
         text: labelChild?.characters ?? node.nodeName,
         x: Math.max(0, Math.round(node.x)),
         y: Math.max(0, Math.round(node.y)),
         width: Math.max(16, Math.round(node.width)),
         height: Math.max(16, Math.round(node.height)),
-        fontSize: labelChild?.fontSize ?? node.fontSize ?? 14,
-        fontWeight: labelChild?.fontWeight ?? node.fontWeight ?? 600,
-        color: labelChild?.fills[0] ?? "#ffffff",
-        backgroundColor: node.fills[0] ?? "#111622",
-        borderRadius: node.cornerRadius ?? 8,
-        padding: node.paddingTop ?? 12,
+        ...(labelFontSize !== undefined ? { fontSize: labelFontSize } : {}),
+        ...(labelFontWeight !== undefined ? { fontWeight: labelFontWeight } : {}),
+        ...(labelColor ? { color: labelColor } : {}),
+        ...(node.fills[0] ? { backgroundColor: node.fills[0] } : {}),
+        ...(typeof node.cornerRadius === "number" ? { borderRadius: node.cornerRadius } : {}),
+        ...(typeof node.paddingTop === "number" ? { padding: node.paddingTop } : {}),
         alignment: "center",
         figmaNodeId: node.nodeId,
       });
@@ -239,15 +274,17 @@ export function convertFigmaExtractedFrameToEditorDocument(
     if (node.fills.length > 0 || node.strokes.length > 0 || node.depth === 0) {
       const isInputLike = lowerName.includes("input") || lowerName.includes("field") || lowerName.includes("search");
       elements.push({
-        id: `figma-node-${node.nodeId.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+        id: elId,
         type: isInputLike ? "input" : "container",
         x: Math.max(0, Math.round(node.x)),
         y: Math.max(0, Math.round(node.y)),
         width: Math.max(16, Math.round(node.width)),
         height: Math.max(16, Math.round(node.height)),
-        backgroundColor: node.fills[0] ?? frame.backgroundColor,
-        borderRadius: node.cornerRadius ?? 0,
-        padding: node.paddingTop ?? 0,
+        ...(node.fills[0] || node.depth === 0
+          ? { backgroundColor: node.fills[0] ?? frame.backgroundColor }
+          : {}),
+        ...(typeof node.cornerRadius === "number" ? { borderRadius: node.cornerRadius } : {}),
+        ...(typeof node.paddingTop === "number" ? { padding: node.paddingTop } : {}),
         figmaNodeId: node.nodeId,
       });
     }
@@ -265,6 +302,9 @@ export function convertFigmaExtractedFrameToEditorDocument(
       confidence: 0.96,
       extractedElementCount: elements.length,
       method: "figma-rest-api-nodes",
+      pageTitle: frame.pageName ? `${frame.fileName} · ${frame.pageName}` : frame.rootNodeName,
+      ...(Object.keys(borderColors).length > 0 ? { borderColors } : {}),
+      ...(Object.keys(elementRoles).length > 0 ? { elementRoles } : {}),
     },
     elements,
   };

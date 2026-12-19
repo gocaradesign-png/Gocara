@@ -271,6 +271,57 @@ export const POSTGRES_BOOTSTRAP_STATEMENTS: readonly string[] = [
     bucket_key TEXT NOT NULL UNIQUE
   )`,
   `CREATE INDEX IF NOT EXISTS idx_app_visits_last_seen_at ON app_visits (last_seen_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS figma_syncs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    version_number INTEGER NOT NULL,
+    version_label TEXT NOT NULL,
+    approved_snapshot_id TEXT NOT NULL,
+    approved_revision INTEGER NOT NULL,
+    approved_design_hash TEXT NOT NULL,
+    file_key TEXT NOT NULL,
+    node_id TEXT,
+    frame_name TEXT,
+    sync_code TEXT NOT NULL,
+    deep_link_url TEXT,
+    web_url TEXT,
+    mutation_count INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    error_message TEXT,
+    idempotency_key TEXT NOT NULL,
+    synced_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_figma_syncs_project_id ON figma_syncs (project_id, synced_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_figma_syncs_idempotency ON figma_syncs (project_id, idempotency_key)`,
+  `CREATE TABLE IF NOT EXISTS code_generations (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    target TEXT NOT NULL,
+    approved_snapshot_id TEXT NOT NULL,
+    approved_revision INTEGER NOT NULL,
+    approved_design_hash TEXT NOT NULL,
+    generated_code_version TEXT NOT NULL,
+    file_count INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    error_message TEXT,
+    generated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_code_generations_project_id ON code_generations (project_id, generated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS design_systems (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    design_version_hash TEXT NOT NULL,
+    pages_analyzed INTEGER NOT NULL,
+    consistency_score INTEGER NOT NULL,
+    issue_count INTEGER NOT NULL,
+    snapshot_json JSONB NOT NULL,
+    analyzed_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_design_systems_project_id ON design_systems (project_id, analyzed_at DESC)`,
 ];
 
 function parseJsonValue<T>(value: unknown, fallback: T): T {
@@ -629,6 +680,78 @@ export function mapAppVisitRow(
   };
 }
 
+export function mapFigmaSyncRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["figmaSyncs"]>[number] {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    userId: String(row.user_id),
+    versionNumber: Number(row.version_number),
+    versionLabel: String(row.version_label),
+    approvedSnapshotId: String(row.approved_snapshot_id),
+    approvedRevision: Number(row.approved_revision),
+    approvedDesignHash: String(row.approved_design_hash),
+    fileKey: String(row.file_key),
+    ...(row.node_id !== null && row.node_id !== undefined ? { nodeId: String(row.node_id) } : {}),
+    ...(row.frame_name !== null && row.frame_name !== undefined
+      ? { frameName: String(row.frame_name) }
+      : {}),
+    syncCode: String(row.sync_code),
+    deepLinkUrl: row.deep_link_url !== null && row.deep_link_url !== undefined ? String(row.deep_link_url) : null,
+    webUrl: row.web_url !== null && row.web_url !== undefined ? String(row.web_url) : null,
+    mutationCount: Number(row.mutation_count),
+    status: String(row.status) as NonNullable<DatabaseSchema["figmaSyncs"]>[number]["status"],
+    ...(row.error_message !== null && row.error_message !== undefined
+      ? { errorMessage: String(row.error_message) }
+      : {}),
+    idempotencyKey: String(row.idempotency_key),
+    syncedAt: String(row.synced_at),
+    expiresAt: String(row.expires_at),
+  };
+}
+
+export function mapCodeGenerationRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["codeGenerations"]>[number] {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    userId: String(row.user_id),
+    target: String(row.target) as NonNullable<DatabaseSchema["codeGenerations"]>[number]["target"],
+    approvedSnapshotId: String(row.approved_snapshot_id),
+    approvedRevision: Number(row.approved_revision),
+    approvedDesignHash: String(row.approved_design_hash),
+    generatedCodeVersion: String(row.generated_code_version),
+    fileCount: Number(row.file_count),
+    status: String(row.status) as NonNullable<DatabaseSchema["codeGenerations"]>[number]["status"],
+    ...(row.error_message !== null && row.error_message !== undefined
+      ? { errorMessage: String(row.error_message) }
+      : {}),
+    generatedAt: String(row.generated_at),
+  };
+}
+
+export function mapDesignSystemRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["designSystems"]>[number] {
+  const snapshot = parseJsonValue<NonNullable<DatabaseSchema["designSystems"]>[number]["snapshot"]>(
+    row.snapshot_json,
+    {} as NonNullable<DatabaseSchema["designSystems"]>[number]["snapshot"],
+  );
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    userId: String(row.user_id),
+    designVersionHash: String(row.design_version_hash),
+    pagesAnalyzed: Number(row.pages_analyzed),
+    consistencyScore: Number(row.consistency_score),
+    issueCount: Number(row.issue_count),
+    snapshot,
+    analyzedAt: String(row.analyzed_at),
+  };
+}
+
 function buildSeedQueries(
   tx: PostgresQueryTransaction,
 ): PostgresQueuedQuery<Record<string, unknown>>[] {
@@ -763,6 +886,9 @@ export class PostgresStorageAdapter implements StorageAdapter<DatabaseSchema> {
         betaEventRows,
         sessionRows,
         visitRows,
+        figmaSyncRows,
+        codeGenRows,
+        designSystemRows,
       ] = await Promise.all([
         this.executor.query(`SELECT * FROM users ORDER BY created_at ASC`),
         this.executor.query(`SELECT * FROM projects ORDER BY created_at ASC`),
@@ -776,6 +902,9 @@ export class PostgresStorageAdapter implements StorageAdapter<DatabaseSchema> {
         this.executor.query(`SELECT * FROM beta_events ORDER BY created_at DESC, seq DESC LIMIT 1000`),
         this.executor.query(`SELECT * FROM user_sessions ORDER BY last_active_at DESC LIMIT 1000`),
         this.executor.query(`SELECT * FROM app_visits ORDER BY last_seen_at DESC LIMIT 5000`),
+        this.executor.query(`SELECT * FROM figma_syncs ORDER BY synced_at DESC LIMIT 1000`),
+        this.executor.query(`SELECT * FROM code_generations ORDER BY generated_at DESC LIMIT 1000`),
+        this.executor.query(`SELECT * FROM design_systems ORDER BY analyzed_at DESC LIMIT 500`),
       ]);
 
       return {
@@ -792,6 +921,9 @@ export class PostgresStorageAdapter implements StorageAdapter<DatabaseSchema> {
         betaEvents: betaEventRows.map(mapBetaEventRow),
         userSessions: sessionRows.map(mapUserSessionRow),
         appVisits: visitRows.map(mapAppVisitRow),
+        figmaSyncs: figmaSyncRows.map(mapFigmaSyncRow),
+        codeGenerations: codeGenRows.map(mapCodeGenerationRow),
+        designSystems: designSystemRows.map(mapDesignSystemRow),
       };
     } catch (err) {
       throw wrapSafeDatabaseError(err, "Failed to read state from PostgreSQL database");
@@ -805,6 +937,15 @@ export class PostgresStorageAdapter implements StorageAdapter<DatabaseSchema> {
         const queries: PostgresQueuedQuery<Record<string, unknown>>[] = [
           tx.query(`DELETE FROM app_visits WHERE NOT (id = ANY($1::text[]))`, [
             (data.appVisits ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM figma_syncs WHERE NOT (id = ANY($1::text[]))`, [
+            (data.figmaSyncs ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM code_generations WHERE NOT (id = ANY($1::text[]))`, [
+            (data.codeGenerations ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM design_systems WHERE NOT (id = ANY($1::text[]))`, [
+            (data.designSystems ?? []).map((item) => item.id),
           ]),
           tx.query(`DELETE FROM user_sessions WHERE NOT (session_id = ANY($1::text[]))`, [
             (data.userSessions ?? []).map((item) => item.sessionId),
@@ -1174,6 +1315,101 @@ export class PostgresStorageAdapter implements StorageAdapter<DatabaseSchema> {
                  project_id = EXCLUDED.project_id,
                  created_at = EXCLUDED.created_at`,
               [ev.id, ev.event, ev.projectId ?? null, ev.createdAt],
+            ),
+          );
+        }
+
+        for (const fsync of data.figmaSyncs ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO figma_syncs (id, project_id, user_id, version_number, version_label, approved_snapshot_id, approved_revision, approved_design_hash, file_key, node_id, frame_name, sync_code, deep_link_url, web_url, mutation_count, status, error_message, idempotency_key, synced_at, expires_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+               ON CONFLICT (id) DO UPDATE SET
+                 status = EXCLUDED.status,
+                 error_message = EXCLUDED.error_message,
+                 mutation_count = EXCLUDED.mutation_count,
+                 sync_code = EXCLUDED.sync_code,
+                 deep_link_url = EXCLUDED.deep_link_url,
+                 web_url = EXCLUDED.web_url,
+                 synced_at = EXCLUDED.synced_at,
+                 expires_at = EXCLUDED.expires_at`,
+              [
+                fsync.id,
+                fsync.projectId,
+                fsync.userId,
+                fsync.versionNumber,
+                fsync.versionLabel,
+                fsync.approvedSnapshotId,
+                fsync.approvedRevision,
+                fsync.approvedDesignHash,
+                fsync.fileKey,
+                fsync.nodeId ?? null,
+                fsync.frameName ?? null,
+                fsync.syncCode,
+                fsync.deepLinkUrl ?? null,
+                fsync.webUrl ?? null,
+                fsync.mutationCount,
+                fsync.status,
+                fsync.errorMessage ?? null,
+                fsync.idempotencyKey,
+                fsync.syncedAt,
+                fsync.expiresAt,
+              ],
+            ),
+          );
+        }
+
+        for (const cg of data.codeGenerations ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO code_generations (id, project_id, user_id, target, approved_snapshot_id, approved_revision, approved_design_hash, generated_code_version, file_count, status, error_message, generated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+               ON CONFLICT (id) DO UPDATE SET
+                 status = EXCLUDED.status,
+                 error_message = EXCLUDED.error_message,
+                 file_count = EXCLUDED.file_count,
+                 generated_at = EXCLUDED.generated_at`,
+              [
+                cg.id,
+                cg.projectId,
+                cg.userId,
+                cg.target,
+                cg.approvedSnapshotId,
+                cg.approvedRevision,
+                cg.approvedDesignHash,
+                cg.generatedCodeVersion,
+                cg.fileCount,
+                cg.status,
+                cg.errorMessage ?? null,
+                cg.generatedAt,
+              ],
+            ),
+          );
+        }
+
+        for (const ds of data.designSystems ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO design_systems (id, project_id, user_id, design_version_hash, pages_analyzed, consistency_score, issue_count, snapshot_json, analyzed_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+               ON CONFLICT (id) DO UPDATE SET
+                 design_version_hash = EXCLUDED.design_version_hash,
+                 pages_analyzed = EXCLUDED.pages_analyzed,
+                 consistency_score = EXCLUDED.consistency_score,
+                 issue_count = EXCLUDED.issue_count,
+                 snapshot_json = EXCLUDED.snapshot_json,
+                 analyzed_at = EXCLUDED.analyzed_at`,
+              [
+                ds.id,
+                ds.projectId,
+                ds.userId,
+                ds.designVersionHash,
+                ds.pagesAnalyzed,
+                ds.consistencyScore,
+                ds.issueCount,
+                JSON.stringify(ds.snapshot),
+                ds.analyzedAt,
+              ],
             ),
           );
         }

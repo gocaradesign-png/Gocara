@@ -10,7 +10,7 @@ import {
 
 describe("Support Contact Helpers", () => {
   it("should have official support email configured accurately", () => {
-    assert.equal(OFFICIAL_SUPPORT_EMAIL, "srinudhigadhari@gmail.com");
+    assert.equal(OFFICIAL_SUPPORT_EMAIL, "gocara.design@gmail.com");
   });
 
   it("should define all 4 inquiry categories", () => {
