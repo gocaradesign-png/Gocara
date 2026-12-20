@@ -770,3 +770,61 @@ test("convertFigmaExtractedFrameToEditorDocument keeps MoneyGo full hierarchy (y
   assert.equal(loginButton?.text, "Login");
   assert.equal(doc.elements.filter((e) => e.type === "button").length, 1);
 });
+
+test("convertFigmaExtractedFrameToEditorDocument preserves payment rows/logos and keeps dark-filled Promo Code / Enter UPI ID / CVV as inputs", () => {
+  const checkoutFrame: FigmaExtractedFrameData = {
+    fileKey: "MoneyGoPayTest",
+    fileName: "MoneyGo Pay",
+    rootNodeId: "0:1",
+    rootNodeName: "MoneyGo Pay",
+    width: 1440,
+    height: 1020,
+    backgroundColor: "#f3f4f6",
+    nodes: [
+      { nodeId: "0:1", nodeName: "MoneyGo Pay", nodeType: "FRAME", depth: 0, x: 0, y: 0, width: 1440, height: 1020, fills: ["#f3f4f6"], strokes: [] },
+      { nodeId: "3:10", parentId: "0:1", nodeName: "Checkout Card", nodeType: "FRAME", depth: 1, x: 460, y: 60, width: 520, height: 900, fills: ["#ffffff"], strokes: ["#e5e7eb"], cornerRadius: 20 },
+      { nodeId: "3:20", parentId: "3:10", nodeName: "Payment methods", nodeType: "TEXT", depth: 2, x: 500, y: 110, width: 240, height: 28, fills: ["#111827"], strokes: [], characters: "Payment methods", fontSize: 20, fontWeight: 700, textAlignHorizontal: "LEFT" },
+      { nodeId: "3:30", parentId: "3:10", nodeName: "Saved Card Row", nodeType: "FRAME", depth: 2, x: 500, y: 156, width: 440, height: 64, fills: ["#f8fafc"], strokes: ["#e2e8f0"], cornerRadius: 12 },
+      { nodeId: "3:31", parentId: "3:30", nodeName: "Card Logo", nodeType: "VECTOR", depth: 3, x: 516, y: 174, width: 36, height: 28, fills: ["#1d4ed8"], strokes: [], isImageAsset: true },
+      { nodeId: "3:32", parentId: "3:30", nodeName: "Card Title", nodeType: "TEXT", depth: 3, x: 564, y: 164, width: 220, height: 20, fills: ["#334155"], strokes: [], characters: "Credit / Debit Card", fontSize: 13, fontWeight: 500, textAlignHorizontal: "LEFT" },
+      { nodeId: "3:33", parentId: "3:30", nodeName: "Masked Card Number", nodeType: "TEXT", depth: 3, x: 564, y: 188, width: 240, height: 22, fills: ["#111827"], strokes: [], characters: "HDFC Visa •••• 4821", fontSize: 15, fontWeight: 600, textAlignHorizontal: "LEFT" },
+      { nodeId: "3:40", parentId: "3:10", nodeName: "CVV Box", nodeType: "FRAME", depth: 2, x: 500, y: 240, width: 140, height: 44, fills: ["#1e293b"], strokes: [], cornerRadius: 8 },
+      { nodeId: "3:41", parentId: "3:40", nodeName: "CVV Text", nodeType: "TEXT", depth: 3, x: 516, y: 252, width: 60, height: 20, fills: ["#94a3b8"], strokes: [], characters: "CVV", fontSize: 14, fontWeight: 400, textAlignHorizontal: "LEFT" },
+      { nodeId: "3:50", parentId: "3:10", nodeName: "UPI Box", nodeType: "FRAME", depth: 2, x: 500, y: 310, width: 440, height: 48, fills: ["#1e293b"], strokes: [], cornerRadius: 10 },
+      { nodeId: "3:51", parentId: "3:50", nodeName: "UPI Text", nodeType: "TEXT", depth: 3, x: 520, y: 324, width: 200, height: 20, fills: ["#cbd5e1"], strokes: [], characters: "Enter UPI ID", fontSize: 14, fontWeight: 400, textAlignHorizontal: "CENTER" },
+      { nodeId: "3:60", parentId: "3:10", nodeName: "Promo Box", nodeType: "FRAME", depth: 2, x: 500, y: 374, width: 440, height: 48, fills: ["#1e293b"], strokes: [], cornerRadius: 10 },
+      { nodeId: "3:61", parentId: "3:60", nodeName: "Promo Text", nodeType: "TEXT", depth: 3, x: 520, y: 388, width: 200, height: 20, fills: ["#cbd5e1"], strokes: [], characters: "Promo Code", fontSize: 14, fontWeight: 400, textAlignHorizontal: "CENTER" },
+      { nodeId: "3:70", parentId: "3:10", nodeName: "Pay Later", nodeType: "FRAME", depth: 2, x: 500, y: 440, width: 440, height: 44, fills: ["#e2e8f0"], strokes: [], cornerRadius: 10 },
+      { nodeId: "3:71", parentId: "3:70", nodeName: "Pay Later Label", nodeType: "TEXT", depth: 3, x: 640, y: 452, width: 160, height: 20, fills: ["#cbd5e1"], strokes: [], characters: "Pay Later", fontSize: 14, fontWeight: 500, textAlignHorizontal: "CENTER" },
+      { nodeId: "3:80", parentId: "3:10", nodeName: "Cancel Order", nodeType: "FRAME", depth: 2, x: 500, y: 520, width: 200, height: 48, fills: ["#10b981"], strokes: [], cornerRadius: 12 },
+      { nodeId: "3:81", parentId: "3:80", nodeName: "Cancel Text", nodeType: "TEXT", depth: 3, x: 540, y: 534, width: 120, height: 20, fills: ["#ffffff"], strokes: [], characters: "Cancel Order", fontSize: 15, fontWeight: 600, textAlignHorizontal: "CENTER" },
+      { nodeId: "3:90", parentId: "3:10", nodeName: "Pay Primary", nodeType: "FRAME", depth: 2, x: 740, y: 520, width: 200, height: 48, fills: ["#10b981"], strokes: [], cornerRadius: 12 },
+      { nodeId: "3:91", parentId: "3:90", nodeName: "Pay Text", nodeType: "TEXT", depth: 3, x: 790, y: 534, width: 100, height: 20, fills: ["#ffffff"], strokes: [], characters: "Pay ₹2,499", fontSize: 16, fontWeight: 700, textAlignHorizontal: "CENTER" },
+    ],
+  };
+
+  const doc = convertFigmaExtractedFrameToEditorDocument(checkoutFrame);
+  validateRedesignEditorDocument(doc);
+
+  // Payment card section, logo, labels, and masked card digits are ALL preserved
+  assert.ok(doc.elements.some((e) => e.text === "Payment methods"));
+  assert.ok(doc.elements.some((e) => e.text === "Credit / Debit Card"));
+  assert.ok(doc.elements.some((e) => e.text === "HDFC Visa •••• 4821"));
+  assert.equal(doc.elements.find((e) => e.id === "figma-node-3_31")?.type, "image");
+
+  // Dark-filled CVV, Enter UPI ID, Promo Code are ALL classified as inputs without appending "field"
+  const cvv = doc.elements.find((e) => e.id === "figma-node-3_40");
+  const upi = doc.elements.find((e) => e.id === "figma-node-3_50");
+  const promo = doc.elements.find((e) => e.id === "figma-node-3_60");
+  assert.equal(cvv?.type, "input");
+  assert.equal(cvv?.text, "CVV");
+  assert.equal(upi?.type, "input");
+  assert.equal(upi?.text, "Enter UPI ID");
+  assert.equal(promo?.type, "input");
+  assert.equal(promo?.text, "Promo Code");
+
+  // Button action intent roles distinguish primary CTA vs secondary Cancel vs disabled Pay Later
+  assert.equal(doc.reconstruction?.elementRoles?.["figma-node-3_90"], "cta");
+  assert.equal(doc.reconstruction?.elementRoles?.["figma-node-3_80"], "secondary-button");
+  assert.equal(doc.reconstruction?.elementRoles?.["figma-node-3_70"], "disabled-button");
+});

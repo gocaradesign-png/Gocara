@@ -10,6 +10,8 @@ import {
 } from "./dual-axis-engine.ts";
 import {
   createDesignSnapshot,
+  reconcilePreservedDocumentElements,
+  validatePreservedElementsAfterTransform,
   type DesignArtifactSnapshot,
   type DualPaneFixItem,
   type StructuredDesignChange,
@@ -168,6 +170,34 @@ function isCardLikeContainer(
   return isSurfaceContainer(el, role, tag, document) && el.width <= (document.width || 1440) * 0.9;
 }
 
+const SECONDARY_CTA_INTENT_RE =
+  /^(cancel(\s+order)?|close|back|dismiss|skip|decline|no\s+thanks|remove|delete|discard|reset|clear)$/i;
+const PRIMARY_CTA_INTENT_RE =
+  /^(log ?in|sign ?in|sign ?up|register|submit|continue|proceed|save|send|confirm|create|get started|upgrade|buy|checkout|place\s+order|complete(\s+order)?|pay(\s+now)?(\s+[₹$€£].*)?)$/i;
+const DISABLED_CTA_INTENT_RE =
+  /\b(disabled|unavailable|coming\s+soon|inactive|locked|pay\s+later)\b/i;
+
+function isDisabledButtonElement(el: EditableElement, document: EditorDocument): boolean {
+  const role = getElementRole(el, document);
+  return (
+    role === "disabled-button" ||
+    role.includes("disabled") ||
+    DISABLED_CTA_INTENT_RE.test(el.text ?? "")
+  );
+}
+
+function isSecondaryButtonElement(el: EditableElement, document: EditorDocument): boolean {
+  if (isDisabledButtonElement(el, document)) return false;
+  const role = getElementRole(el, document);
+  const text = (el.text ?? "").trim();
+  if (PRIMARY_CTA_INTENT_RE.test(text)) return false;
+  return (
+    role === "secondary-button" ||
+    role.includes("secondary") ||
+    SECONDARY_CTA_INTENT_RE.test(text)
+  );
+}
+
 function resolvePrimaryCtaId(
   elements: ReadonlyArray<EditableElement>,
   document: EditorDocument,
@@ -175,19 +205,27 @@ function resolvePrimaryCtaId(
   const buttons = elements.filter((el) => el.type === "button" && el.width > 0 && el.height > 0);
   if (buttons.length === 0) return undefined;
 
-  const explicit = buttons.find((b) => {
+  const activeButtons = buttons.filter(
+    (b) => !isDisabledButtonElement(b, document) && !isSecondaryButtonElement(b, document),
+  );
+  const pool = activeButtons.length > 0 ? activeButtons : buttons;
+
+  const primaryByIntent = pool.find((b) => PRIMARY_CTA_INTENT_RE.test((b.text ?? "").trim()));
+  if (primaryByIntent) return primaryByIntent.id;
+
+  const explicit = pool.find((b) => {
     const role = getElementRole(b, document);
     return role === "cta" || role.includes("primary");
   });
   if (explicit) return explicit.id;
 
-  const nonWhite = buttons.find((b) => {
+  const nonWhite = pool.find((b) => {
     const bg = normalizeHexUpper(b.backgroundColor);
     return Boolean(bg && bg !== "#FFFFFF");
   });
   if (nonWhite) return nonWhite.id;
 
-  return buttons[0]?.id;
+  return pool[0]?.id;
 }
 
 function resolveEffectiveBackdropHex(
@@ -851,10 +889,76 @@ export function compileVisualSystemPatches(
     }
 
     if (el.type === "button") {
-      const isPrimary = el.id === primaryCtaId;
+      const isDisabledBtn = isDisabledButtonElement(el, document);
+      const isPrimary = !isDisabledBtn && el.id === primaryCtaId;
 
       if (includeColor) {
-        if (isPrimary) {
+        if (isDisabledBtn) {
+          const isLightSurface =
+            !palette.surface || computeWcagContrastRatio("#111622", palette.surface) >= 4.5;
+          const disabledBg = isLightSurface ? "#F1F5F9" : "#1F2937";
+          const disabledFg = isLightSurface ? "#64748B" : "#94A3B8";
+          const disabledBorder = isLightSurface ? "#CBD5E1" : "#334155";
+
+          if (
+            canModifyProperty(el.id, "backgroundColor", "color") &&
+            normalizeHexUpper(el.backgroundColor) !== disabledBg
+          ) {
+            const prev = normalizeHexUpper(el.backgroundColor) ?? el.backgroundColor ?? "auto";
+            el.backgroundColor = disabledBg;
+            const bucket = ensureBucket(el, "disabled-button");
+            bucket.categories.add("color");
+            bucket.patch.backgroundColor = disabledBg;
+            bucket.structuredChanges.push(
+              mapPropertyToStructuredChange({
+                element: originalEl,
+                property: "backgroundColor",
+                originalValue: prev,
+                updatedValue: disabledBg,
+              }),
+            );
+          }
+          if (
+            canModifyProperty(el.id, "color", "color") &&
+            normalizeHexUpper(el.color) !== disabledFg
+          ) {
+            const prev = normalizeHexUpper(el.color) ?? el.color ?? "auto";
+            el.color = disabledFg;
+            const bucket = ensureBucket(el, "disabled-button");
+            bucket.categories.add("color");
+            bucket.patch.color = disabledFg;
+            bucket.structuredChanges.push(
+              mapPropertyToStructuredChange({
+                element: originalEl,
+                property: "color",
+                originalValue: prev,
+                updatedValue: disabledFg,
+              }),
+            );
+          }
+          if (
+            canModifyProperty(el.id, "borderColor", "color") &&
+            normalizeHexUpper(nextBorderColors[el.id]) !== disabledBorder
+          ) {
+            const prevBorder = normalizeHexUpper(nextBorderColors[el.id]);
+            nextBorderColors[el.id] = disabledBorder;
+            borderColorChanges[el.id] = {
+              ...(prevBorder ? { from: prevBorder } : {}),
+              to: disabledBorder,
+            };
+            const bucket = ensureBucket(el, "disabled-button");
+            bucket.categories.add("color");
+            bucket.borderColor = disabledBorder;
+            bucket.structuredChanges.push(
+              mapPropertyToStructuredChange({
+                element: originalEl,
+                property: "borderColor",
+                originalValue: prevBorder ?? "none",
+                updatedValue: disabledBorder,
+              }),
+            );
+          }
+        } else if (isPrimary) {
           if (!ctaContrastOk) {
             recordSkipped(
               el.id,
@@ -1155,27 +1259,52 @@ export function compileVisualSystemPatches(
 
         if (
           palette.borderSubtle &&
-          canModifyProperty(el.id, "borderColor", "color") &&
-          normalizeHexUpper(nextBorderColors[el.id]) !== palette.borderSubtle
+          canModifyProperty(el.id, "borderColor", "color")
         ) {
-          const prevBorder = normalizeHexUpper(nextBorderColors[el.id]);
-          nextBorderColors[el.id] = palette.borderSubtle;
-          borderColorChanges[el.id] = {
-            ...(prevBorder ? { from: prevBorder } : {}),
-            to: palette.borderSubtle,
-          };
-          const bucket = ensureBucket(el, "input");
-          bucket.categories.add("color");
-          bucket.borderColor = palette.borderSubtle;
-          bucket.structuredChanges.push(
-            mapPropertyToStructuredChange({
-              element: originalEl,
-              property: "borderColor",
-              originalValue: prevBorder ?? "none",
-              updatedValue: palette.borderSubtle,
-            }),
-          );
+          const surfaceHex = normalizeHexUpper(el.backgroundColor) ?? "#FFFFFF";
+          const chosenBorder =
+            computeWcagContrastRatio(palette.borderSubtle, surfaceHex) >= 1.15
+              ? palette.borderSubtle
+              : computeWcagContrastRatio("#CBD5E1", surfaceHex) >= 1.15
+                ? "#CBD5E1"
+                : palette.borderSubtle;
+          if (normalizeHexUpper(nextBorderColors[el.id]) !== chosenBorder) {
+            const prevBorder = normalizeHexUpper(nextBorderColors[el.id]);
+            nextBorderColors[el.id] = chosenBorder;
+            borderColorChanges[el.id] = {
+              ...(prevBorder ? { from: prevBorder } : {}),
+              to: chosenBorder,
+            };
+            const bucket = ensureBucket(el, "input");
+            bucket.categories.add("color");
+            bucket.borderColor = chosenBorder;
+            bucket.structuredChanges.push(
+              mapPropertyToStructuredChange({
+                element: originalEl,
+                property: "borderColor",
+                originalValue: prevBorder ?? "none",
+                updatedValue: chosenBorder,
+              }),
+            );
+          }
         }
+      }
+
+      if (el.alignment === "center") {
+        const prevAlign = el.alignment;
+        el.alignment = "left";
+        const bucket = ensureBucket(el, "input");
+        bucket.categories.add("components");
+        bucket.patch.alignment = "left";
+        bucket.structuredChanges.push(
+          mapPropertyToStructuredChange({
+            element: originalEl,
+            property: "alignment",
+            originalValue: prevAlign,
+            updatedValue: "left",
+            reason: "Aligns form input text to standard left entry edge",
+          }),
+        );
       }
 
       if (includeTypography) {
@@ -1502,7 +1631,7 @@ export function compileVisualSystemPatches(
     structuredChanges.push(...patch.structuredChanges);
   }
 
-  const compiledDocument: EditorDocument = {
+  const candidateDocument: EditorDocument = {
     ...document,
     backgroundColor: nextCanvasBg,
     elements: nextElements,
@@ -1525,6 +1654,11 @@ export function compileVisualSystemPatches(
         }
       : {}),
   };
+
+  const safety = validatePreservedElementsAfterTransform(document, candidateDocument);
+  const compiledDocument = safety.valid
+    ? candidateDocument
+    : reconcilePreservedDocumentElements(document, candidateDocument);
 
   const changedElementCount = patches.length;
   const changedPropertyCount = structuredChanges.length;

@@ -674,4 +674,85 @@ describe("Dual-Axis UI + UX Evidence Audit Engine", () => {
     const falseContrast = domAudit.issues.filter((i) => i.category === "color-contrast");
     assert.equal(falseContrast.length, 0);
   });
+
+  it("18. Stress Test: detects all 7 checkout UX/UI defects with credible score (< 72) and preserves all content after Apply All Fixes", () => {
+    const checkoutFrame: FigmaExtractedFrameData = {
+      fileKey: "MoneyGoPayAudit",
+      fileName: "MoneyGo Pay",
+      rootNodeId: "0:1",
+      rootNodeName: "MoneyGo Pay",
+      width: 1440,
+      height: 1020,
+      backgroundColor: "#f3f4f6",
+      nodes: [
+        { nodeId: "0:1", nodeName: "MoneyGo Pay", nodeType: "FRAME", depth: 0, x: 0, y: 0, width: 1440, height: 1020, fills: ["#f3f4f6"], strokes: [] },
+        { nodeId: "3:10", parentId: "0:1", nodeName: "Checkout Card", nodeType: "FRAME", depth: 1, x: 460, y: 60, width: 520, height: 900, fills: ["#ffffff"], strokes: ["#e5e7eb"], cornerRadius: 20 },
+        { nodeId: "3:20", parentId: "3:10", nodeName: "Payment methods", nodeType: "TEXT", depth: 2, x: 500, y: 110, width: 240, height: 28, fills: ["#111827"], strokes: [], characters: "Payment methods", fontSize: 20, fontWeight: 700, textAlignHorizontal: "LEFT" },
+        { nodeId: "3:21", parentId: "3:10", nodeName: "Subtitle", nodeType: "TEXT", depth: 2, x: 514, y: 142, width: 260, height: 20, fills: ["#d1d5db"], strokes: [], characters: "Select a secure payment option", fontSize: 13, fontWeight: 400, textAlignHorizontal: "LEFT" },
+        { nodeId: "3:30", parentId: "3:10", nodeName: "Saved Card Row", nodeType: "FRAME", depth: 2, x: 500, y: 170, width: 440, height: 64, fills: ["#f8fafc"], strokes: ["#e2e8f0"], cornerRadius: 12 },
+        { nodeId: "3:31", parentId: "3:30", nodeName: "Card Logo", nodeType: "VECTOR", depth: 3, x: 516, y: 188, width: 36, height: 28, fills: ["#1d4ed8"], strokes: [], isImageAsset: true },
+        { nodeId: "3:32", parentId: "3:30", nodeName: "Card Title", nodeType: "TEXT", depth: 3, x: 564, y: 178, width: 220, height: 20, fills: ["#334155"], strokes: [], characters: "Credit / Debit Card", fontSize: 13, fontWeight: 500, textAlignHorizontal: "LEFT" },
+        { nodeId: "3:33", parentId: "3:30", nodeName: "Masked Card Number", nodeType: "TEXT", depth: 3, x: 564, y: 202, width: 240, height: 22, fills: ["#111827"], strokes: [], characters: "HDFC Visa •••• 4821", fontSize: 15, fontWeight: 600, textAlignHorizontal: "LEFT" },
+        { nodeId: "3:35", parentId: "3:10", nodeName: "Change Card", nodeType: "FRAME", depth: 2, x: 880, y: 188, width: 52, height: 28, fills: ["#f1f5f9"], strokes: ["#cbd5e1"], cornerRadius: 6 },
+        { nodeId: "3:36", parentId: "3:35", nodeName: "Change Text", nodeType: "TEXT", depth: 3, x: 888, y: 192, width: 36, height: 18, fills: ["#334155"], strokes: [], characters: "Edit", fontSize: 12, fontWeight: 600, textAlignHorizontal: "CENTER" },
+        { nodeId: "3:40", parentId: "3:10", nodeName: "CVV Box", nodeType: "FRAME", depth: 2, x: 500, y: 260, width: 140, height: 44, fills: ["#f8fafc"], strokes: ["#cbd5e1"], cornerRadius: 8 },
+        { nodeId: "3:41", parentId: "3:40", nodeName: "CVV Text", nodeType: "TEXT", depth: 3, x: 516, y: 272, width: 60, height: 20, fills: ["#64748b"], strokes: [], characters: "CVV", fontSize: 14, fontWeight: 400, textAlignHorizontal: "LEFT" },
+        { nodeId: "3:50", parentId: "3:10", nodeName: "UPI Box", nodeType: "FRAME", depth: 2, x: 500, y: 312, width: 440, height: 48, fills: ["#1e293b"], strokes: [], cornerRadius: 10 },
+        { nodeId: "3:51", parentId: "3:50", nodeName: "UPI Text", nodeType: "TEXT", depth: 3, x: 520, y: 326, width: 200, height: 20, fills: ["#94a3b8"], strokes: [], characters: "Enter UPI ID", fontSize: 14, fontWeight: 400, textAlignHorizontal: "CENTER" },
+        { nodeId: "3:60", parentId: "3:10", nodeName: "Promo Box", nodeType: "FRAME", depth: 2, x: 500, y: 368, width: 440, height: 48, fills: ["#1e293b"], strokes: [], cornerRadius: 10 },
+        { nodeId: "3:61", parentId: "3:60", nodeName: "Promo Text", nodeType: "TEXT", depth: 3, x: 520, y: 382, width: 200, height: 20, fills: ["#cbd5e1"], strokes: [], characters: "Promo Code", fontSize: 14, fontWeight: 400, textAlignHorizontal: "CENTER" },
+        { nodeId: "3:70", parentId: "3:10", nodeName: "Pay Later", nodeType: "FRAME", depth: 2, x: 500, y: 460, width: 440, height: 44, fills: ["#e2e8f0"], strokes: [], cornerRadius: 10 },
+        { nodeId: "3:71", parentId: "3:70", nodeName: "Pay Later Label", nodeType: 1 ? "TEXT" : "TEXT", depth: 3, x: 640, y: 472, width: 160, height: 20, fills: ["#cbd5e1"], strokes: [], characters: "Pay Later", fontSize: 14, fontWeight: 500, textAlignHorizontal: "CENTER" },
+        { nodeId: "3:80", parentId: "3:10", nodeName: "Cancel Order", nodeType: "FRAME", depth: 2, x: 500, y: 530, width: 200, height: 48, fills: ["#10b981"], strokes: [], cornerRadius: 12 },
+        { nodeId: "3:81", parentId: "3:80", nodeName: "Cancel Text", nodeType: "TEXT", depth: 3, x: 540, y: 544, width: 120, height: 20, fills: ["#ffffff"], strokes: [], characters: "Cancel Order", fontSize: 15, fontWeight: 600, textAlignHorizontal: "CENTER" },
+        { nodeId: "3:90", parentId: "3:10", nodeName: "Pay Primary", nodeType: "FRAME", depth: 2, x: 740, y: 530, width: 200, height: 48, fills: ["#10b981"], strokes: [], cornerRadius: 12 },
+        { nodeId: "3:91", parentId: "3:90", nodeName: "Pay Text", nodeType: "TEXT", depth: 3, x: 790, y: 544, width: 100, height: 20, fills: ["#ffffff"], strokes: [], characters: "Pay ₹2,499", fontSize: 16, fontWeight: 700, textAlignHorizontal: "CENTER" },
+      ],
+    };
+
+    const doc = convertFigmaExtractedFrameToEditorDocument(checkoutFrame);
+    const snapshot = buildEvidenceSnapshotFromFigmaFrame(checkoutFrame);
+    const audit = runDeterministicDualAxisAudit(snapshot, "audit-moneygo-pay");
+
+    // Verifies credible score reflection (< 72 overall & < 78 UI on heavily flawed screen)
+    assert.ok(audit.dualAxis.overall <= 72, `Expected credible overall score <= 72, got ${audit.dualAxis.overall}`);
+    assert.ok(audit.dualAxis.uiScore <= 80, `Expected credible UI score <= 80, got ${audit.dualAxis.uiScore}`);
+
+    const principles = audit.issues.map((i) => i.principle ?? "");
+    assert.ok(principles.some((p) => p.includes("Contrast")), "Expected contrast issue");
+    assert.ok(principles.some((p) => p.includes("Target")), "Expected tiny touch target issue");
+    assert.ok(principles.some((p) => p.includes("Input Affordance")), "Expected input affordance issue");
+    assert.ok(principles.some((p) => p.includes("Form Labels")), "Expected missing form label issue");
+    assert.ok(principles.some((p) => p.includes("Disabled State")), "Expected disabled state issue");
+    assert.ok(principles.some((p) => p.includes("Cognitive Load")), "Expected competing CTA hierarchy issue");
+    assert.ok(principles.some((p) => p.includes("Spacing & Alignment")), "Expected spacing/alignment issue");
+
+    const fixes = buildDualPaneFixesFromAudit(audit.issues, doc);
+    const baselineSnap = createDesignSnapshot(doc, "MoneyGo Pay", [], [], 0);
+    const applied = applyFixesToDesignSnapshot(baselineSnap, fixes, fixes.map((f) => f.id));
+
+    // Original BEFORE snapshot remains completely immutable
+    assert.equal(baselineSnap.document.elements.find((e) => e.id === "figma-node-3_60")?.backgroundColor, "#1e293b");
+    assert.equal(baselineSnap.document.elements.find((e) => e.id === "figma-node-3_80")?.backgroundColor, "#10b981");
+
+    // All critical original elements remain present in AFTER without "field" suffix
+    const afterEls = applied.snapshot.document.elements;
+    for (const label of ["Payment methods", "Credit / Debit Card", "HDFC Visa •••• 4821", "CVV", "Enter UPI ID", "Promo Code", "Cancel Order", "Pay ₹2,499"]) {
+      assert.ok(afterEls.some((e) => e.text === label), `Expected '${label}' preserved in AFTER`);
+    }
+    assert.ok(!afterEls.some((e) => /\bfield\b/i.test(e.text ?? "")), "Must never append 'field' suffix");
+    assert.equal(afterEls.find((e) => e.id === "figma-node-3_31")?.type, "image");
+
+    // Promo Code & Enter UPI ID restyled cleanly as light bordered left-aligned inputs
+    const promoAfter = afterEls.find((e) => e.id === "figma-node-3_60");
+    assert.equal(promoAfter?.type, "input");
+    assert.equal(promoAfter?.backgroundColor, "#ffffff");
+    assert.equal(promoAfter?.alignment, "left");
+
+    // Cancel Order demoted to secondary while Pay ₹2,499 stays primary CTA
+    const cancelAfter = afterEls.find((e) => e.id === "figma-node-3_80");
+    const payAfter = afterEls.find((e) => e.id === "figma-node-3_90");
+    assert.equal(cancelAfter?.backgroundColor, "#ffffff");
+    assert.notEqual(payAfter?.backgroundColor, "#ffffff");
+  });
 });

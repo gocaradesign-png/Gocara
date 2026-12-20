@@ -240,7 +240,7 @@ export function extractFigmaFrameData(params: {
   const nodes: FigmaExtractedNode[] = [];
 
   function walk(node: unknown, parentId: string | undefined, depth: number) {
-    if (!isRecord(node) || nodes.length >= 150 || depth > 5) return;
+    if (!isRecord(node) || nodes.length >= 320 || depth > 10) return;
     if (node.visible === false) return;
 
     const id = isOptionalBoundedString(node.id, 200);
@@ -315,7 +315,7 @@ export function extractFigmaFrameData(params: {
 
     if (Array.isArray(node.children)) {
       for (const child of node.children) {
-        if (nodes.length >= 150) break;
+        if (nodes.length >= 320) break;
         walk(child, id, depth + 1);
       }
     }

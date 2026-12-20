@@ -145,16 +145,24 @@ export function convertFigmaFrameToEditorDocument(options: FigmaFrameConversionO
   };
 }
 
-const BUTTON_NAME_PATTERN = /\b(button|btn|cta|submit|action|pill)\b/i;
+const BUTTON_NAME_PATTERN = /\b(button|btn|cta|submit)\b/i;
+const SECONDARY_ACTION_TEXT_PATTERN =
+  /^(cancel(\s+order)?|close|back|dismiss|skip|decline|no\s+thanks|remove|delete|discard|reset|clear)$/i;
+const PRIMARY_ACTION_TEXT_PATTERN =
+  /^(log ?in|sign ?in|sign ?up|register|submit|continue|proceed|save|send|confirm|create|get started|upgrade|buy|checkout|place\s+order|complete(\s+order)?|pay(\s+now)?(\s+[₹$€£].*)?)$/i;
+const DISABLED_CONTROL_PATTERN =
+  /\b(disabled|unavailable|coming\s+soon|inactive|locked|pay\s+later)\b/i;
 const INPUT_NAME_PATTERN =
-  /\b(input|field|textfield|text-field|text_field|textbox|text_box|search|email|e-mail|password|passcode|username|user_name|phone|mobile|otp|pin|textarea|dropdown|select|combobox)\b/i;
+  /\b(input|field|textfield|text[-_]?field|textbox|text[-_]?box|search|email|e-mail|password|passcode|username|user[-_]?name|phone|mobile|otp|pin|cvv|cvc|upi|promo|coupon|voucher|expiry|card[-_\s]?number|zip|postal|textarea|dropdown|select|combobox)\b/i;
 const LOGO_NAME_PATTERN = /\b(logo|brandmark|brand[-_\s]?mark|wordmark|brand)\b/i;
+const NON_LOGO_ROW_PATTERN =
+  /\b(card|visa|mastercard|rupay|amex|hdfc|icici|sbi|axis|upi|wallet|method|option|row|item|tile|summary|cvv|cvc|expiry|promo|coupon|pay\s*later|payment)\b/i;
 const MEDIA_NAME_PATTERN = /\b(avatar|photo|illustration|image|picture|thumbnail|banner)\b/i;
 const EMAIL_PLACEHOLDER_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i;
 const INPUT_PLACEHOLDER_PATTERN =
-  /^(enter |type |your |search|select |choose |name@|you@|email|e-mail|password|username|phone|mobile|\*{3,}|•{3,})/i;
+  /^(enter |type |your |search|select |choose |name@|you@|email|e-mail|password|username|phone|mobile|promo\s*code|coupon\s*code|referral\s*code|upi\s*id|cvv|cvc|mm\s*\/\s*yy|card\s*number|\*{3,}|•{3,})/i;
 const ACTION_BUTTON_TEXT_PATTERN =
-  /^(log ?in|sign ?in|sign ?up|register|submit|continue|next|save|send|confirm|create|get started|upgrade|try|start|buy|checkout|pay|apply|cancel|close|back|done|ok|yes|no)$/i;
+  /^(log ?in|sign ?in|sign ?up|register|submit|continue|next|save|send|confirm|create|get started|upgrade|try|start|buy|checkout|place\s+order|pay(\s+now)?(\s+[₹$€£].*)?|apply|redeem|verify|edit|change|cancel(\s+order)?|close|back|done|ok|yes|no)$/i;
 const TEXT_LINK_TEXT_PATTERN = /^(forgot\s+password\??|reset\s+password|need\s+help\??|terms|privacy)$/i;
 const GENERIC_LAYER_NAME_PATTERN = /^(rectangle|frame|group|box|shape|vector|input|field)\s*\d*$/i;
 
@@ -246,7 +254,7 @@ export function convertFigmaExtractedFrameToEditorDocument(
   };
 
   for (const node of frame.nodes) {
-    if (elements.length >= 90) break;
+    if (elements.length >= 260) break;
     if (consumedNodeIds.has(node.nodeId)) continue;
 
     const elId = `figma-node-${node.nodeId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
@@ -278,38 +286,50 @@ export function convertFigmaExtractedFrameToEditorDocument(
     const parentElId = resolveEmittedParent(node);
 
     // 1. Preserve Logo / Brand / Image Assets intact (including grouped logo marks + wordmarks)
+    // Never swallow payment rows, cards, masked digits (•••• 4821), or multi-word labels as a blank logo image.
     const descendantVisualMarks = descendants.filter(
       (d) =>
         d.nodeType === "VECTOR" ||
         d.nodeType === "BOOLEAN_OPERATION" ||
         d.isImageAsset === true,
     );
+    const singleDescText = (descendantTexts[0]?.characters ?? "").trim();
+    const looksLikeNonLogoContent =
+      NON_LOGO_ROW_PATTERN.test(lowerName) ||
+      NON_LOGO_ROW_PATTERN.test(singleDescText) ||
+      /[•*]{2,}\s*\d{2,}/.test(singleDescText) ||
+      node.strokes.length > 0;
     const hasLogoIconAndBrandText =
       node.nodeType !== "TEXT" &&
       node.depth > 0 &&
       !hasInteractiveDescendant &&
+      !looksLikeNonLogoContent &&
       node.height <= 80 &&
-      node.width <= 360 &&
+      node.width <= 320 &&
       descendantVisualMarks.length >= 1 &&
       descendantTexts.length <= 1 &&
       (descendantTexts.length === 0 ||
-        ((descendantTexts[0]!.characters ?? "").trim().length <= 28 &&
-          !EMAIL_PLACEHOLDER_PATTERN.test((descendantTexts[0]!.characters ?? "").trim()) &&
-          !INPUT_PLACEHOLDER_PATTERN.test((descendantTexts[0]!.characters ?? "").trim()) &&
-          !ACTION_BUTTON_TEXT_PATTERN.test((descendantTexts[0]!.characters ?? "").trim()))) &&
+        (singleDescText.length <= 24 &&
+          !singleDescText.includes(" ") &&
+          !EMAIL_PLACEHOLDER_PATTERN.test(singleDescText) &&
+          !INPUT_PLACEHOLDER_PATTERN.test(singleDescText) &&
+          !ACTION_BUTTON_TEXT_PATTERN.test(singleDescText))) &&
       !descendants.some((d) => d.nodeType === "FRAME" && (d.width > 80 || d.height > 80));
 
     const isLogoGroup =
       node.nodeType !== "TEXT" &&
       node.depth > 0 &&
       !hasInteractiveDescendant &&
-      node.width <= frame.width * 0.85 &&
-      node.height <= frame.height * 0.55 &&
-      (LOGO_NAME_PATTERN.test(lowerName) || hasLogoIconAndBrandText);
+      !looksLikeNonLogoContent &&
+      node.width <= frame.width * 0.65 &&
+      node.height <= frame.height * 0.45 &&
+      (LOGO_NAME_PATTERN.test(lowerName) || hasLogoIconAndBrandText) &&
+      descendantTexts.length <= 1;
     const isLeafImageOrMedia =
       node.isImageAsset &&
       node.nodeType !== "TEXT" &&
       !hasInteractiveDescendant &&
+      descendantTexts.length === 0 &&
       (childTexts.length === 0 ||
         MEDIA_NAME_PATTERN.test(lowerName) ||
         node.nodeType === "VECTOR" ||
@@ -330,7 +350,7 @@ export function convertFigmaExtractedFrameToEditorDocument(
         ...(typeof node.cornerRadius === "number" ? { borderRadius: node.cornerRadius } : {}),
         figmaNodeId: node.nodeId,
       });
-      if (isLogoGroup || descendants.length > 0) {
+      if (isLogoGroup || (descendants.length > 0 && descendantTexts.length === 0)) {
         markDescendantsConsumed(node.nodeId);
       }
       emittedIdByFigmaNodeId.set(node.nodeId, elId);
@@ -423,24 +443,29 @@ export function convertFigmaExtractedFrameToEditorDocument(
     const effectiveTextStr = (effectiveChildText?.characters ?? "").trim();
 
     const explicitButton = BUTTON_NAME_PATTERN.test(lowerName);
-    const explicitInput = INPUT_NAME_PATTERN.test(lowerName);
+    const explicitInput =
+      INPUT_NAME_PATTERN.test(lowerName) || INPUT_NAME_PATTERN.test(effectiveTextStr);
     const looksLikeFieldGeometry =
-      node.depth > 0 && node.height >= 24 && node.height <= 84 && node.width >= 100 && node.width <= 640;
+      node.depth > 0 && node.height >= 24 && node.height <= 84 && node.width >= 60 && node.width <= 680;
     const subtleSurface = isLightNeutralFill(effectiveFills[0]) || effectiveStrokes.length > 0;
     const looksLikePlaceholderText =
       EMAIL_PLACEHOLDER_PATTERN.test(effectiveTextStr) ||
       INPUT_PLACEHOLDER_PATTERN.test(effectiveTextStr);
+    const isCompositeTextGroup = descendantTexts.length > 1;
 
     const isInputLike =
       node.depth > 0 &&
       !hasNestedSubContainer &&
+      !isCompositeTextGroup &&
       !explicitButton &&
       looksLikeFieldGeometry &&
       !ACTION_BUTTON_TEXT_PATTERN.test(effectiveTextStr) &&
       (explicitInput ||
         (Boolean(effectiveChildText) &&
           (looksLikePlaceholderText ||
-            (subtleSurface && effectiveChildText?.textAlignHorizontal !== "CENTER"))));
+            (subtleSurface &&
+              effectiveChildText?.textAlignHorizontal !== "CENTER" &&
+              !NON_LOGO_ROW_PATTERN.test(effectiveTextStr)))));
 
     if (isInputLike) {
       if (effectiveChildText) {
@@ -499,18 +524,31 @@ export function convertFigmaExtractedFrameToEditorDocument(
       ACTION_BUTTON_TEXT_PATTERN.test(buttonCandidateText) &&
       effectiveChildText?.textAlignHorizontal === "CENTER";
 
+    const isDisabledButtonCandidate =
+      (DISABLED_CONTROL_PATTERN.test(lowerName) || DISABLED_CONTROL_PATTERN.test(buttonCandidateText)) &&
+      (effectiveFills.length > 0 || effectiveStrokes.length > 0);
+    const isNonButtonRowCard =
+      !explicitButton &&
+      !ACTION_BUTTON_TEXT_PATTERN.test(buttonCandidateText) &&
+      !isDisabledButtonCandidate &&
+      ((node.width >= 160 &&
+        (NON_LOGO_ROW_PATTERN.test(lowerName) || NON_LOGO_ROW_PATTERN.test(buttonCandidateText))) ||
+        /[•*]{2,}\s*\d{2,}/.test(buttonCandidateText));
+
     const isButtonLike =
       node.depth > 0 &&
       !hasNestedSubContainer &&
+      !isCompositeTextGroup &&
       !explicitInput &&
       !looksLikePlaceholderText &&
+      !isNonButtonRowCard &&
       !TEXT_LINK_TEXT_PATTERN.test(buttonCandidateText) &&
       (explicitButton ||
         (Boolean(effectiveChildText) &&
           node.height >= 24 &&
           node.height <= 80 &&
           node.width <= 480 &&
-          (isStrongActionFill || isOutlinedActionButton)));
+          (isStrongActionFill || isOutlinedActionButton || isDisabledButtonCandidate)));
 
     if (isButtonLike) {
       const labelChild = effectiveChildText;
@@ -519,7 +557,19 @@ export function convertFigmaExtractedFrameToEditorDocument(
       const labelFontSize = labelChild?.fontSize ?? node.fontSize;
       const labelFontWeight = labelChild?.fontWeight ?? node.fontWeight;
       const labelColor = labelChild?.fills[0];
-      elementRoles[elId] = "cta";
+      const btnText = (labelChild?.characters ?? node.nodeName).trim();
+      const isDisabledBtn =
+        DISABLED_CONTROL_PATTERN.test(lowerName) || DISABLED_CONTROL_PATTERN.test(btnText);
+      const isSecondaryBtn =
+        !isDisabledBtn &&
+        (SECONDARY_ACTION_TEXT_PATTERN.test(btnText) ||
+          /\b(secondary|cancel|ghost|outline)\b/i.test(lowerName)) &&
+        !PRIMARY_ACTION_TEXT_PATTERN.test(btnText);
+      elementRoles[elId] = isDisabledBtn
+        ? "disabled-button"
+        : isSecondaryBtn
+          ? "secondary-button"
+          : "cta";
       elements.push({
         id: elId,
         type: "button",

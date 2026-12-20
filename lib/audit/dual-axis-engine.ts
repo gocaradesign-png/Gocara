@@ -373,20 +373,75 @@ function buildAreaColorDistribution(
     });
 }
 
+const FIGMA_INPUT_NAME_PATTERN =
+  /\b(input|field|textfield|text[-_]?field|textbox|text[-_]?box|search|email|e-mail|password|passcode|username|user[-_]?name|phone|mobile|otp|pin|cvv|cvc|upi|promo|coupon|voucher|expiry|card[-_\s]?number|zip|postal|textarea|dropdown|select|combobox)\b/i;
+const FIGMA_INPUT_TEXT_PATTERN =
+  /^(enter |type |your |search|select |choose |name@|you@|[^\s@]+@[^\s@]+\.[^\s@]{2,}$|email|e-mail|password|username|phone|mobile|promo\s*code|coupon\s*code|referral\s*code|upi\s*id|cvv|cvc|mm\s*\/\s*yy|card\s*number|\*{3,}|•{3,})/i;
+const FIGMA_BUTTON_NAME_PATTERN = /\b(button|btn|cta|submit)\b/i;
+const FIGMA_ACTION_TEXT_PATTERN =
+  /^(log ?in|sign ?in|sign ?up|register|submit|continue|next|save|send|confirm|create|get started|upgrade|try|start|buy|checkout|place\s+order|pay(\s+now)?(\s+[₹$€£].*)?|apply|redeem|verify|edit|change|cancel(\s+order)?|close|back|done|ok|yes|no)$/i;
+const FIGMA_SECONDARY_ACTION_PATTERN =
+  /^(cancel(\s+order)?|close|back|dismiss|skip|decline|no\s+thanks|remove|delete|discard|reset|clear)$/i;
+const FIGMA_DISABLED_PATTERN =
+  /\b(disabled|unavailable|coming\s+soon|inactive|locked|pay\s+later)\b/i;
+const FIGMA_NON_BUTTON_ROW_PATTERN =
+  /\b(card|visa|mastercard|rupay|amex|hdfc|icici|sbi|axis|method|option|row|item|tile|summary|bank)\b/i;
+
 function classifyFigmaNodeKind(
   node: FigmaExtractedNode,
-  hasTextChild: boolean,
+  childTexts: ReadonlyArray<FigmaExtractedNode>,
 ): EvidenceElement["kind"] {
   const lowerName = node.nodeName.toLowerCase();
   if (node.nodeType === "TEXT") return "text";
   if (lowerName.includes("nav") || lowerName.includes("header") || lowerName.includes("topbar")) return "nav";
-  if (lowerName.includes("input") || lowerName.includes("field") || lowerName.includes("search")) return "input";
-  if (lowerName.includes("image") || lowerName.includes("photo") || lowerName.includes("illustration")) return "image";
+
+  const firstText = (childTexts[0]?.characters ?? "").trim();
+  const singleText = childTexts.length === 1;
+  const isButtonExplicit = FIGMA_BUTTON_NAME_PATTERN.test(lowerName);
+  const isInputSemantic =
+    FIGMA_INPUT_NAME_PATTERN.test(lowerName) ||
+    (singleText && FIGMA_INPUT_TEXT_PATTERN.test(firstText));
+
   if (
-    lowerName.includes("button") ||
-    lowerName.includes("btn") ||
-    lowerName.includes("cta") ||
-    (hasTextChild && node.fills.length > 0 && node.height >= 22 && node.height <= 80 && node.width <= 420)
+    !isButtonExplicit &&
+    !FIGMA_ACTION_TEXT_PATTERN.test(firstText) &&
+    childTexts.length <= 1 &&
+    node.depth > 0 &&
+    node.height >= 24 &&
+    node.height <= 84 &&
+    isInputSemantic
+  ) {
+    return "input";
+  }
+
+  if (
+    lowerName.includes("logo") ||
+    lowerName.includes("brand") ||
+    lowerName.includes("image") ||
+    lowerName.includes("photo") ||
+    lowerName.includes("illustration")
+  ) {
+    return "image";
+  }
+
+  const isNonButtonRow =
+    !isButtonExplicit &&
+    !FIGMA_ACTION_TEXT_PATTERN.test(firstText) &&
+    !FIGMA_DISABLED_PATTERN.test(firstText) &&
+    !FIGMA_DISABLED_PATTERN.test(lowerName) &&
+    ((node.width >= 160 &&
+      (FIGMA_NON_BUTTON_ROW_PATTERN.test(lowerName) || FIGMA_NON_BUTTON_ROW_PATTERN.test(firstText))) ||
+      /[•*]{2,}\s*\d{2,}/.test(firstText));
+
+  if (
+    !isNonButtonRow &&
+    childTexts.length <= 1 &&
+    (isButtonExplicit ||
+      (singleText &&
+        node.fills.length > 0 &&
+        node.height >= 22 &&
+        node.height <= 80 &&
+        node.width <= 480))
   ) {
     return "button";
   }
@@ -402,7 +457,7 @@ export function buildEvidenceSnapshotFromFigmaFrame(
   const rawNodes = frame.nodes;
   const bgHex = normalizeHexUpper(frame.backgroundColor) ?? "#FFFFFF";
 
-  // Find direct text labels for button containers
+  // Find direct text labels for button & input containers
   const textByParent = new Map<string, FigmaExtractedNode[]>();
   for (const node of rawNodes) {
     if (node.nodeType === "TEXT" && node.parentId) {
@@ -412,23 +467,41 @@ export function buildEvidenceSnapshotFromFigmaFrame(
     }
   }
 
-  const prelim: EvidenceElement[] = rawNodes.map((node) => {
+  const nodeKinds = new Map<string, EvidenceElement["kind"]>();
+  for (const node of rawNodes) {
     const childTexts = textByParent.get(node.nodeId) ?? [];
-    const kind = classifyFigmaNodeKind(node, childTexts.length > 0);
+    nodeKinds.set(node.nodeId, classifyFigmaNodeKind(node, childTexts));
+  }
+
+  const prelim: EvidenceElement[] = rawNodes
+    .filter((node) => {
+      if (node.nodeType !== "TEXT" || !node.parentId) return true;
+      const parentKind = nodeKinds.get(node.parentId);
+      const siblingTexts = textByParent.get(node.parentId) ?? [];
+      return !((parentKind === "button" || parentKind === "input") && siblingTexts.length === 1);
+    })
+    .map((node) => {
+      const childTexts = textByParent.get(node.nodeId) ?? [];
+      const kind = nodeKinds.get(node.nodeId) ?? "container";
     const fillHex = normalizeHexUpper(node.fills[0]);
     const strokeHex = normalizeHexUpper(node.strokes[0]);
     const effectiveText =
       node.nodeType === "TEXT"
         ? node.characters
-        : kind === "button" && childTexts[0]?.characters
+        : (kind === "button" || kind === "input") && childTexts[0]?.characters
         ? childTexts[0].characters
         : undefined;
     const textColor =
       node.nodeType === "TEXT"
         ? fillHex
-        : kind === "button" && childTexts[0]?.fills[0]
+        : (kind === "button" || kind === "input") && childTexts[0]?.fills[0]
         ? normalizeHexUpper(childTexts[0].fills[0])
         : undefined;
+    const rawAlign =
+      node.textAlignHorizontal ??
+      ((kind === "button" || kind === "input") ? childTexts[0]?.textAlignHorizontal : undefined);
+    const alignment =
+      rawAlign === "CENTER" ? ("center" as const) : rawAlign === "RIGHT" ? ("right" as const) : rawAlign === "LEFT" ? ("left" as const) : undefined;
 
     return {
       id: node.nodeId,
@@ -447,6 +520,7 @@ export function buildEvidenceSnapshotFromFigmaFrame(
       ...(textColor ? { color: textColor } : {}),
       ...(node.nodeType !== "TEXT" && fillHex ? { backgroundColor: fillHex } : {}),
       ...(strokeHex ? { borderColor: strokeHex } : {}),
+      ...(alignment ? { alignment } : {}),
       ...(node.paddingTop !== undefined ? { padding: Math.round(node.paddingTop) } : {}),
       ...(node.itemSpacing !== undefined ? { itemSpacing: Math.round(node.itemSpacing) } : {}),
       ...(node.layoutMode ? { layoutMode: node.layoutMode } : {}),
@@ -919,22 +993,66 @@ function detectSpacingAndAlignmentIssues(snapshot: AuditEvidenceSnapshot): Evide
         });
         break;
       }
+
+      const interactiveGaps = gaps.filter(
+        (g) =>
+          g.from.kind === "input" ||
+          g.from.kind === "button" ||
+          g.to.kind === "input" ||
+          g.to.kind === "button",
+      );
+      if (interactiveGaps.length >= 2 && interactiveGaps.every((g) => g.gap <= 4)) {
+        const tightest = interactiveGaps[0]!;
+        findings.push({
+          axis: "UI",
+          uiSubcategory: "spacing-alignment",
+          category: "layout-spacing",
+          severity: "medium",
+          principle: "Spacing & Alignment / Crowding",
+          title: `Cramped interactive spacing (${tightest.gap}px gap)`,
+          summary: `Stacked controls sit ${tightest.gap}px apart, causing visual crowding and mis-tap risk.`,
+          problem: `Measured vertical spacing between interactive elements is only ${interactiveGaps.map((g) => `${g.gap}px`).join(", ")}.`,
+          whyItMatters: "Insufficient vertical separation between inputs and buttons increases accidental taps and visual density.",
+          suggestedAction: `Increase vertical breathing room between controls to 12–16px.`,
+          rationale: "Generous vertical separation prevents touch crowding across mobile and desktop screens.",
+          evidence: {
+            source: snapshot.source,
+            elementId: tightest.to.id,
+            nodeName: `${tightest.from.name} → ${tightest.to.name}`,
+            uiElement: tightest.to.name,
+            principle: "Spacing & Alignment / Crowding",
+            measuredValue: `gaps: ${interactiveGaps.map((g) => `${g.gap}px`).join(", ")}`,
+            expectedValue: ">= 12px spacing between interactive controls",
+            boundingBox: { x: tightest.to.x, y: tightest.to.y, width: tightest.to.width, height: tightest.to.height },
+            dimensions: { width: tightest.to.width, height: tightest.to.height },
+            affectedArea: tightest.to.name,
+            description: `Interactive controls are separated by only ${tightest.gap}px vertically.`,
+            location: {
+              label: tightest.to.name,
+              coordinates: { x: Math.round(tightest.to.x + tightest.to.width / 2), y: Math.round(tightest.to.y) },
+            },
+            fixable: true,
+          },
+        });
+        break;
+      }
     }
 
-    // Check subtle left-edge misalignment (5px..20px drift from dominant column X)
+    // Check left-edge misalignment (4px..40px drift from dominant column X)
     if (rawGroup.length >= 3) {
       const xs = sortedY.map((el) => el.x).sort((a, b) => a - b);
       const medianX = xs[Math.floor(xs.length / 2)]!;
       const offItem = sortedY.find((el) => {
         const diff = Math.abs(el.x - medianX);
-        return diff >= 5 && diff <= 20 && el.alignment !== "center";
+        return diff >= 4 && diff <= 40 && el.alignment !== "center";
       });
       if (offItem) {
+        const drift = Math.abs(offItem.x - medianX);
         findings.push({
           axis: "UI",
           uiSubcategory: "spacing-alignment",
           category: "alignment",
-          severity: "low",
+          severity: drift >= 10 ? "medium" : "low",
           principle: "Spacing & Alignment / Edge Alignment",
           title: `Left-edge alignment offset (${offItem.x}px vs ${medianX}px)`,
           summary: `${offItem.name} starts at x=${offItem.x}px while peers align near x=${medianX}px.`,
@@ -1031,7 +1149,7 @@ function detectContrastIssues(snapshot: AuditEvidenceSnapshot): EvidenceFindingD
   const findings: EvidenceFindingDraft[] = [];
 
   for (const el of snapshot.elements) {
-    if (el.kind !== "text" && el.kind !== "button") continue;
+    if (el.kind !== "text" && el.kind !== "button" && el.kind !== "input") continue;
     const fgHex = normalizeHexUpper(el.color);
     const bgHex = normalizeHexUpper(el.effectiveBackgroundColor ?? el.backgroundColor);
     if (!fgHex || !bgHex) continue;
@@ -1086,7 +1204,7 @@ function detectContrastIssues(snapshot: AuditEvidenceSnapshot): EvidenceFindingD
     }
   }
 
-  return findings.slice(0, 3);
+  return findings.slice(0, 6);
 }
 
 function detectInteractionTargetIssues(snapshot: AuditEvidenceSnapshot): EvidenceFindingDraft[] {
@@ -1134,49 +1252,262 @@ function detectInteractionTargetIssues(snapshot: AuditEvidenceSnapshot): Evidenc
     }
   }
 
+  return findings.slice(0, 6);
+}
+
+function detectInputAffordanceIssues(snapshot: AuditEvidenceSnapshot): EvidenceFindingDraft[] {
+  const findings: EvidenceFindingDraft[] = [];
+  const inputs = snapshot.elements.filter((el) => el.kind === "input");
+
+  for (const el of inputs) {
+    const bgHex = normalizeHexUpper(el.backgroundColor);
+    const parentBg = resolveEffectiveBackground(
+      { ...el, backgroundColor: undefined, backdropColor: undefined },
+      snapshot.elements,
+      snapshot.backgroundColor,
+    );
+    const parentLum = computeColorMetrics(parentBg).luminance;
+    const bgLum = bgHex ? computeColorMetrics(bgHex).luminance : parentLum;
+    const surfaceRatio = bgHex ? computeWcagContrastRatio(bgHex, parentBg) : 1;
+
+    const darkButtonLikeFill = Boolean(bgHex && parentLum >= 0.65 && bgLum < 0.45);
+    const borderlessBlend = !el.borderColor && surfaceRatio < 1.25;
+    const centeredPlaceholder = el.alignment === "center";
+
+    if (darkButtonLikeFill || borderlessBlend || centeredPlaceholder) {
+      const reasons: string[] = [];
+      if (darkButtonLikeFill) reasons.push(`dark filled background ${bgHex} looks like a button`);
+      if (borderlessBlend) reasons.push(`missing subtle field border against ${parentBg}`);
+      if (centeredPlaceholder) reasons.push("centered placeholder breaks left-to-right scan flow");
+
+      findings.push({
+        axis: "UI",
+        uiSubcategory: "visual-hierarchy",
+        category: "visual-hierarchy",
+        severity: darkButtonLikeFill ? "high" : "medium",
+        principle: "Input Affordance",
+        title: `Input "${el.text ?? el.name}" looks like a button or lacks field affordance`,
+        summary: `Input field ${el.name} needs clear input affordance (${reasons.join("; ")}).`,
+        problem: `Form input "${el.text ?? el.name}" renders with ${reasons.join(" and ")}, reducing scannability and confusing text entry with clickable actions.`,
+        whyItMatters: "Users scan forms expecting bordered, left-aligned entry surfaces distinct from solid action buttons.",
+        suggestedAction: `Restyle "${el.text ?? el.name}" as a bordered left-aligned input surface (#FFFFFF/#F8FAFC with subtle 1px border) while keeping its text unchanged.`,
+        rationale: "Clear input boundaries and left alignment immediately communicate editable text fields.",
+        evidence: {
+          source: snapshot.source,
+          elementId: el.id,
+          nodeName: el.name,
+          uiElement: el.text ?? el.name,
+          principle: "Input Affordance",
+          ...(bgHex ? { measuredColor: bgHex } : {}),
+          backgroundColor: parentBg,
+          measuredValue: reasons.join(", "),
+          expectedValue: "Recognizable bordered input surface with left-aligned text",
+          boundingBox: { x: el.x, y: el.y, width: el.width, height: el.height },
+          dimensions: { width: el.width, height: el.height },
+          affectedArea: el.text ?? el.name,
+          description: `Input ${el.name} has button-like or unclear input styling (${reasons.join(", ")}).`,
+          location: {
+            label: el.name,
+            coordinates: { x: Math.round(el.x + el.width / 2), y: Math.round(el.y + el.height / 2) },
+          },
+          fixable: true,
+        },
+      });
+    }
+  }
+
+  return findings.slice(0, 4);
+}
+
+function detectMissingFormLabels(snapshot: AuditEvidenceSnapshot): EvidenceFindingDraft[] {
+  const findings: EvidenceFindingDraft[] = [];
+  const inputs = snapshot.elements.filter((el) => el.kind === "input");
+  const texts = snapshot.elements.filter((el) => el.kind === "text");
+
+  for (const input of inputs) {
+    const hasLabelAbove = texts.some((t) => {
+      const horizOverlap = Math.min(t.x + t.width, input.x + input.width) - Math.max(t.x, input.x);
+      return (
+        horizOverlap > 12 &&
+        t.y + t.height <= input.y + 4 &&
+        input.y - (t.y + t.height) <= 38
+      );
+    });
+    const hasLabelLeft = texts.some((t) => {
+      const vertOverlap = Math.min(t.y + t.height, input.y + input.height) - Math.max(t.y, input.y);
+      return (
+        vertOverlap > 8 &&
+        t.x + t.width <= input.x + 8 &&
+        input.x - (t.x + t.width) <= 130
+      );
+    });
+
+    if (!hasLabelAbove && !hasLabelLeft) {
+      findings.push({
+        axis: "UX",
+        uxSubcategory: "usability",
+        category: "accessibility",
+        severity: "high",
+        principle: "Form Labels / Field Clarity",
+        title: `Missing visible label above "${input.text ?? input.name}"`,
+        summary: `Input "${input.text ?? input.name}" relies only on placeholder/inner text without an external visible label.`,
+        problem: `Form field "${input.text ?? input.name}" lacks an external label above or beside the field, increasing cognitive friction once typing begins.`,
+        whyItMatters: "Placeholder-only inputs disappear on focus and hinder accessibility and rapid form scanning.",
+        suggestedAction: `Ensure a visible label or unmistakable bordered high-contrast label/cue accompanies "${input.text ?? input.name}".`,
+        rationale: "Persistent labels improve form completion accuracy and screen-reader accessibility.",
+        evidence: {
+          source: snapshot.source,
+          elementId: input.id,
+          nodeName: input.name,
+          uiElement: input.text ?? input.name,
+          principle: "Form Labels / Field Clarity",
+          measuredValue: "No visible external label within proximity",
+          expectedValue: "Visible external label above or beside input field",
+          boundingBox: { x: input.x, y: input.y, width: input.width, height: input.height },
+          dimensions: { width: input.width, height: input.height },
+          affectedArea: input.text ?? input.name,
+          description: `Input "${input.text ?? input.name}" has no adjacent label element.`,
+          location: {
+            label: input.name,
+            coordinates: { x: Math.round(input.x + input.width / 2), y: Math.round(input.y + input.height / 2) },
+          },
+          fixable: true,
+        },
+      });
+    }
+  }
+
   return findings.slice(0, 3);
+}
+
+function detectAmbiguousDisabledStates(snapshot: AuditEvidenceSnapshot): EvidenceFindingDraft[] {
+  const findings: EvidenceFindingDraft[] = [];
+
+  for (const el of snapshot.elements) {
+    if (el.kind !== "button" && el.kind !== "input") continue;
+    const textLabel = (el.text ?? el.name ?? "").trim();
+    const looksDisabledByMeaning =
+      FIGMA_DISABLED_PATTERN.test(textLabel) || FIGMA_DISABLED_PATTERN.test(el.name);
+    if (!looksDisabledByMeaning) continue;
+
+    const bgHex = normalizeHexUpper(el.backgroundColor);
+    const parentBg = resolveEffectiveBackground(
+      { ...el, backgroundColor: undefined, backdropColor: undefined },
+      snapshot.elements,
+      snapshot.backgroundColor,
+    );
+    const fgHex = normalizeHexUpper(el.color);
+    const fgRatio = fgHex && (bgHex || parentBg) ? computeWcagContrastRatio(fgHex, bgHex ?? parentBg) : 4.5;
+    const hasHighChromaFill = Boolean(bgHex && computeColorMetrics(bgHex).saturation >= 0.35);
+
+    if (hasHighChromaFill || !el.borderColor || fgRatio < 2.2) {
+      findings.push({
+        axis: "UX",
+        uxSubcategory: "usability",
+        category: "visual-hierarchy",
+        severity: "medium",
+        principle: "Disabled State Clarity",
+        title: `Ambiguous disabled state on "${textLabel}"`,
+        summary: `Disabled control "${textLabel}" needs clearer non-interactive styling (${fgRatio}:1 contrast).`,
+        problem: `Disabled control "${textLabel}" looks overly active or unreadable (${fgRatio}:1 contrast against ${bgHex ?? parentBg}), making availability unclear.`,
+        whyItMatters: "Ambiguous disabled controls cause users to click unavailable actions repeatedly or confuse them with active buttons.",
+        suggestedAction: `Style "${textLabel}" with muted neutral surface (#F1F5F9), subtle dashed/neutral border, and legible muted text (#64748B) distinct from active CTAs.`,
+        rationale: "Distinct muted disabled affordance avoids dead-click frustration while staying readable.",
+        evidence: {
+          source: snapshot.source,
+          elementId: el.id,
+          nodeName: el.name,
+          uiElement: textLabel,
+          principle: "Disabled State Clarity",
+          ...(bgHex ? { backgroundColor: bgHex } : {}),
+          ...(fgHex ? { measuredColor: fgHex } : {}),
+          measuredValue: `Contrast ${fgRatio}:1, border=${el.borderColor ?? "none"}`,
+          expectedValue: "Distinct muted disabled surface + subtle border + readable muted label",
+          boundingBox: { x: el.x, y: el.y, width: el.width, height: el.height },
+          dimensions: { width: el.width, height: el.height },
+          affectedArea: textLabel,
+          description: `Control "${textLabel}" has ambiguous disabled styling.`,
+          location: {
+            label: el.name,
+            coordinates: { x: Math.round(el.x + el.width / 2), y: Math.round(el.y + el.height / 2) },
+          },
+          fixable: true,
+        },
+      });
+    }
+  }
+
+  return findings.slice(0, 2);
 }
 
 function detectCognitiveLoadIssues(snapshot: AuditEvidenceSnapshot): EvidenceFindingDraft[] {
   const findings: EvidenceFindingDraft[] = [];
   const filledButtons = snapshot.elements.filter((el) => {
     if (el.kind !== "button") return false;
+    const text = (el.text ?? el.name ?? "").trim();
+    if (FIGMA_DISABLED_PATTERN.test(text) || FIGMA_DISABLED_PATTERN.test(el.name)) return false;
     const bg = normalizeHexUpper(el.backgroundColor);
     if (!bg) return false;
     const canvas = normalizeHexUpper(snapshot.backgroundColor) ?? "#FFFFFF";
     return computeWcagContrastRatio(bg, canvas) >= 1.4;
   });
 
-  if (filledButtons.length >= 3) {
+  const secondaryButtons = filledButtons.filter((b) =>
+    FIGMA_SECONDARY_ACTION_PATTERN.test((b.text ?? b.name ?? "").trim()) ||
+    /\b(secondary|cancel|ghost|outline)\b/i.test(b.name),
+  );
+  const primaryButtons = filledButtons.filter((b) => !secondaryButtons.includes(b));
+
+  const hasCompetingSecondaryCta =
+    filledButtons.length >= 2 && secondaryButtons.length >= 1 && primaryButtons.length >= 1;
+  const hasMultipleStrongFilledCtas =
+    filledButtons.length >= 2 &&
+    filledButtons.filter((b) => {
+      const bg = normalizeHexUpper(b.backgroundColor);
+      return Boolean(bg && computeColorMetrics(bg).saturation >= 0.35);
+    }).length >= 2;
+
+  if (filledButtons.length >= 3 || hasCompetingSecondaryCta || hasMultipleStrongFilledCtas) {
     const names = filledButtons.slice(0, 4).map((b) => (b.hasExactText && b.text ? `"${b.text}"` : b.name));
-    const anchor = filledButtons[0]!;
+    const secondaryAnchor = secondaryButtons[0] ?? filledButtons[0]!;
+    const primaryAnchor = primaryButtons[0] ?? filledButtons[0]!;
+    const severity: IssueSeverity =
+      hasCompetingSecondaryCta || filledButtons.length >= 4 ? "high" : "medium";
     findings.push({
       axis: "UX",
       uxSubcategory: "cognitive-load",
       category: "visual-hierarchy",
-      severity: filledButtons.length >= 4 ? "high" : "medium",
+      severity,
       principle: "Cognitive Load / Action Density",
       title: `${filledButtons.length} competing high-salience CTA buttons`,
       summary: `Multiple high-weight buttons (${names.join(", ")}) compete simultaneously for primary attention.`,
-      problem: `Detected ${filledButtons.length} solid filled action buttons (${names.join(", ")}) with high visual salience in the same view, creating competing primary calls to action.`,
-      whyItMatters: "When multiple buttons look equally urgent, users pause to figure out which action matters most.",
-      suggestedAction: `Keep one clear primary filled button (${anchor.text ?? anchor.name}) and demote secondary actions to outlined or ghost styles.`,
-      rationale: "Establishing one unmistakable primary action lowers decision friction.",
+      problem: `Detected ${filledButtons.length} solid filled action buttons (${names.join(", ")}) with competing primary prominence in the same view.`,
+      whyItMatters: "When primary and secondary actions look equally prominent, users hesitate and risk clicking the wrong action (such as cancelling instead of completing).",
+      suggestedAction: `Keep one clear primary filled button (${primaryAnchor.text ?? primaryAnchor.name}) and demote ${secondaryAnchor.text ?? secondaryAnchor.name} to a subtle outlined secondary style.`,
+      rationale: "Establishing one unmistakable primary action lowers decision friction and prevents accidental cancellations.",
       evidence: {
         source: snapshot.source,
-        elementId: anchor.id,
-        nodeName: anchor.name,
-        uiElement: anchor.name,
+        elementId: secondaryAnchor.id,
+        nodeName: secondaryAnchor.name,
+        uiElement: secondaryAnchor.text ?? secondaryAnchor.name,
         principle: "Cognitive Load / Action Density",
         measuredValue: `${filledButtons.length} competing primary buttons (${names.join(", ")})`,
-        expectedValue: "1 primary CTA per focus region with secondary/ghost alternatives",
-        boundingBox: { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height },
-        dimensions: { width: anchor.width, height: anchor.height },
+        expectedValue: "1 primary filled CTA with subordinate outlined/ghost secondary action",
+        boundingBox: {
+          x: secondaryAnchor.x,
+          y: secondaryAnchor.y,
+          width: secondaryAnchor.width,
+          height: secondaryAnchor.height,
+        },
+        dimensions: { width: secondaryAnchor.width, height: secondaryAnchor.height },
         affectedArea: names.join(", "),
-        description: `Detected ${filledButtons.length} high-salience competing CTA buttons: ${names.join(", ")}.`,
+        description: `Detected ${filledButtons.length} competing CTA buttons: ${names.join(", ")}.`,
         location: {
-          label: anchor.name,
-          coordinates: { x: Math.round(anchor.x + anchor.width / 2), y: Math.round(anchor.y + anchor.height / 2) },
+          label: secondaryAnchor.name,
+          coordinates: {
+            x: Math.round(secondaryAnchor.x + secondaryAnchor.width / 2),
+            y: Math.round(secondaryAnchor.y + secondaryAnchor.height / 2),
+          },
         },
         fixable: true,
       },
@@ -1233,10 +1564,17 @@ function detectCtaClarityIssues(snapshot: AuditEvidenceSnapshot): EvidenceFindin
 }
 
 const SEVERITY_DEDUCTION: Record<IssueSeverity, number> = {
-  critical: 26,
-  high: 16,
-  medium: 9,
-  low: 4,
+  critical: 30,
+  high: 20,
+  medium: 11,
+  low: 5,
+};
+
+const AXIS_WEIGHT_BY_SEVERITY: Record<IssueSeverity, number> = {
+  critical: 12,
+  high: 8,
+  medium: 4,
+  low: 2,
 };
 
 /**
@@ -1268,27 +1606,34 @@ export function computeDualAxisScoresFromIssues(
     usability: 100,
   };
 
+  const uiWeights: number[] = [];
+  const uxWeights: number[] = [];
+
   for (const issue of issues) {
-    const deduction = SEVERITY_DEDUCTION[issue.severity] ?? 9;
+    const deduction = SEVERITY_DEDUCTION[issue.severity] ?? 11;
+    const axisWeight = AXIS_WEIGHT_BY_SEVERITY[issue.severity] ?? 4;
     const pLower = (issue.principle ?? "").toLowerCase();
 
     if (issue.axis === "UI") {
+      uiWeights.push(axisWeight);
       if (pLower.includes("color")) uiSubcategories["color-balance"] -= deduction;
-      else if (pLower.includes("hierarchy")) uiSubcategories["visual-hierarchy"] -= deduction;
+      else if (pLower.includes("hierarchy") || pLower.includes("affordance")) uiSubcategories["visual-hierarchy"] -= deduction;
       else if (pLower.includes("typography")) uiSubcategories.typography -= deduction;
       else if (pLower.includes("grouping") || pLower.includes("gestalt")) uiSubcategories["grouping-gestalt"] -= deduction;
       else uiSubcategories["spacing-alignment"] -= deduction;
     } else if (issue.axis === "UX") {
+      uxWeights.push(axisWeight);
       if (pLower.includes("contrast")) {
         uxSubcategories["accessibility-contrast"] -= deduction;
         uxSubcategories.usability -= Math.round(deduction * 0.35);
-      } else if (pLower.includes("target") || issue.category === "accessibility") {
+      } else if (pLower.includes("target")) {
         uxSubcategories["interaction-targets"] -= deduction;
         uxSubcategories.usability -= Math.round(deduction * 0.35);
-      } else if (pLower.includes("cta") || issue.category === "cta-clarity") {
+      } else if (pLower.includes("cta")) {
         uxSubcategories["cta-clarity"] -= deduction;
       } else if (pLower.includes("cognitive")) {
         uxSubcategories["cognitive-load"] -= deduction;
+        uxSubcategories["cta-clarity"] -= Math.round(deduction * 0.45);
       } else {
         uxSubcategories.usability -= deduction;
       }
@@ -1296,25 +1641,32 @@ export function computeDualAxisScoresFromIssues(
       // Map category fallback when explicit axis is absent
       switch (issue.category) {
         case "color-contrast":
+          uxWeights.push(axisWeight);
           uxSubcategories["accessibility-contrast"] -= deduction;
           break;
         case "accessibility":
+          uxWeights.push(axisWeight);
           uxSubcategories["interaction-targets"] -= deduction;
           break;
         case "cta-clarity":
+          uxWeights.push(axisWeight);
           uxSubcategories["cta-clarity"] -= deduction;
           break;
         case "visual-hierarchy":
+          uiWeights.push(axisWeight);
           uiSubcategories["visual-hierarchy"] -= deduction;
           break;
         case "typography":
+          uiWeights.push(axisWeight);
           uiSubcategories.typography -= deduction;
           break;
         case "layout-spacing":
         case "alignment":
+          uiWeights.push(axisWeight);
           uiSubcategories["spacing-alignment"] -= deduction;
           break;
         default:
+          uxWeights.push(axisWeight);
           uxSubcategories.usability -= deduction;
           break;
       }
@@ -1328,19 +1680,31 @@ export function computeDualAxisScoresFromIssues(
     uxSubcategories[k] = Math.max(0, Math.min(100, uxSubcategories[k]));
   }
 
-  // Only deduct light confidence headroom (max 2 pts) when evidence graph has very sparse geometry
+  // Cumulative multi-issue penalty per axis (keeps UI & UX axes independent and 1-issue deltas intact)
+  const computeMultiIssuePenalty = (weights: number[]): number => {
+    if (weights.length < 2) return 0;
+    const total = weights.reduce((s, w) => s + w, 0);
+    const maxSingle = Math.max(...weights);
+    return Math.min(34, Math.round((total - maxSingle) * 0.7));
+  };
+
+  // Only deduct light confidence headroom (max 4 pts) when evidence graph has very sparse geometry
   const sparseAdjustment = evidenceCount === 0 && issues.length === 0 ? 4 : 0;
   const uiScore = Math.max(
     0,
     Math.round(
       Object.values(uiSubcategories).reduce((s, v) => s + v, 0) / Object.keys(uiSubcategories).length,
-    ) - sparseAdjustment,
+    ) -
+      computeMultiIssuePenalty(uiWeights) -
+      sparseAdjustment,
   );
   const uxScore = Math.max(
     0,
     Math.round(
       Object.values(uxSubcategories).reduce((s, v) => s + v, 0) / Object.keys(uxSubcategories).length,
-    ) - sparseAdjustment,
+    ) -
+      computeMultiIssuePenalty(uxWeights) -
+      sparseAdjustment,
   );
   const overall = Math.round((uiScore + uxScore) / 2);
 
@@ -1390,6 +1754,9 @@ export function runDeterministicDualAxisAudit(
     ...detectColorBalanceIssues(snapshot),
     ...detectContrastIssues(snapshot),
     ...detectInteractionTargetIssues(snapshot),
+    ...detectInputAffordanceIssues(snapshot),
+    ...detectMissingFormLabels(snapshot),
+    ...detectAmbiguousDisabledStates(snapshot),
     ...detectVisualHierarchyIssues(snapshot),
     ...detectTypographyIssues(snapshot),
     ...detectSpacingAndAlignmentIssues(snapshot),

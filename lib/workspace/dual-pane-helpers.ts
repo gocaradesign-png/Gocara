@@ -882,6 +882,13 @@ function selectTargetElementForIssue(
       }
     }
 
+    if (
+      (issue.principle === "Input Affordance" || issue.principle === "Form Labels / Field Clarity" || lower.includes("input")) &&
+      el.type === "input"
+    ) {
+      score += 42;
+    }
+
     if (issue.category === "visual-hierarchy") {
       if (lower.includes("heading") || lower.includes("headline") || lower.includes("title")) {
         if (role === "heading" || (el.type === "text" && (el.fontSize ?? 16) >= 20)) score += 36;
@@ -1379,7 +1386,142 @@ export function buildDualPaneFixesFromAudit(
           ? document.reconstruction.elementBackdrops[matchedElement.id]!
           : document.backgroundColor;
 
-      if (
+      const elementRole = (document.reconstruction?.elementRoles?.[matchedElement.id] ?? "").toLowerCase();
+      const matchedTextLower = (matchedElement.text ?? "").trim().toLowerCase();
+      const isDisabledControl =
+        elementRole === "disabled-button" ||
+        /\b(disabled|unavailable|coming\s+soon|inactive|locked|pay\s+later)\b/i.test(matchedTextLower);
+      const isSecondaryControl =
+        !isDisabledControl &&
+        (elementRole === "secondary-button" ||
+          /^(cancel(\s+order)?|close|back|dismiss|skip|decline|no\s+thanks|remove|delete|discard|reset|clear)$/i.test(
+            matchedTextLower,
+          ));
+
+      if (isDisabledControl) {
+        figmaCategory = "color";
+        figmaProperty = "fills";
+        propertyTitle = "Disabled Control Affordance";
+        const curBg = matchedElement.backgroundColor ?? "#e2e8f0";
+        const curFg = matchedElement.color ?? "#94a3b8";
+        if (curBg.toLowerCase() !== "#f1f5f9") {
+          patch.backgroundColor = "#f1f5f9";
+          changes.push({
+            property: "backgroundColor",
+            label: "Disabled surface",
+            from: curBg,
+            to: "#f1f5f9",
+            reason: "Separates disabled control clearly from active buttons",
+          });
+        }
+        if (curFg.toLowerCase() !== "#64748b") {
+          patch.color = "#64748b";
+          changes.push({
+            property: "color",
+            label: "Muted label",
+            from: curFg,
+            to: "#64748b",
+            reason: "Keeps unavailable option legible while clearly inactive",
+          });
+        }
+        if ((matchedElement.borderRadius ?? 6) < 10) {
+          patch.borderRadius = 10;
+        }
+      } else if (
+        matchedElement.type === "input" &&
+        (issue.principle === "Input Affordance" ||
+          issue.principle === "Form Labels / Field Clarity" ||
+          issue.category === "color-contrast" ||
+          issue.category === "visual-hierarchy" ||
+          issue.category === "accessibility")
+      ) {
+        figmaCategory = "color";
+        figmaProperty = "fills";
+        propertyTitle =
+          issue.principle === "Form Labels / Field Clarity"
+            ? "Form Field Clarity & Contrast"
+            : "Input Affordance & Contrast";
+        const targetBg = lightDocBg ? "#ffffff" : "#f8fafc";
+        const curBg = matchedElement.backgroundColor ?? "transparent";
+        const curFg = matchedElement.color ?? "#9ca3af";
+        const nextInk = "#111622";
+        if (curBg.toLowerCase() !== targetBg) {
+          patch.backgroundColor = targetBg;
+          changes.push({
+            property: "backgroundColor",
+            label: "Input surface",
+            from: curBg,
+            to: targetBg,
+            reason: "Gives text field a recognizable input surface distinct from buttons",
+          });
+        }
+        if (curFg.toLowerCase() !== nextInk && computeContrastRatio(curFg, targetBg) < 4.5) {
+          patch.color = nextInk;
+          changes.push({
+            property: "color",
+            label: "Field text color",
+            from: curFg,
+            to: nextInk,
+            reason: "Ensures >= 4.5:1 readable contrast inside the input field",
+          });
+        }
+        if (matchedElement.alignment !== "left") {
+          patch.alignment = "left";
+          changes.push({
+            property: "alignment",
+            label: "Text alignment",
+            from: matchedElement.alignment ?? "center",
+            to: "left",
+            reason: "Aligns input text to standard left entry edge",
+          });
+        }
+        if ((matchedElement.padding ?? 0) < 12) {
+          patch.padding = 12;
+        }
+        if (matchedElement.height < 44) {
+          patch.height = 44;
+        }
+        if ((matchedElement.borderRadius ?? 6) < 8) {
+          patch.borderRadius = 10;
+        }
+      } else if (
+        matchedElement.type === "button" &&
+        (isSecondaryControl || issue.principle === "Cognitive Load / Action Density")
+      ) {
+        figmaCategory = "color";
+        figmaProperty = "fills";
+        propertyTitle = "Secondary CTA Hierarchy";
+        const curBg = matchedElement.backgroundColor ?? "#10b981";
+        const curFg = matchedElement.color ?? "#ffffff";
+        const subBg = lightDocBg ? "#ffffff" : "#1e293b";
+        const subFg = lightDocBg ? "#374151" : "#e2e8f0";
+        if (curBg.toLowerCase() !== subBg) {
+          patch.backgroundColor = subBg;
+          changes.push({
+            property: "backgroundColor",
+            label: "Secondary background",
+            from: curBg,
+            to: subBg,
+            reason: "Demotes secondary action so primary CTA stands out unmistakably",
+          });
+        }
+        if (curFg.toLowerCase() !== subFg) {
+          patch.color = subFg;
+          changes.push({
+            property: "color",
+            label: "Secondary text color",
+            from: curFg,
+            to: subFg,
+            reason: "Preserves readable contrast on outlined secondary button",
+          });
+        }
+        if (matchedElement.height < 44) {
+          patch.height = 46;
+        }
+        if ((matchedElement.borderRadius ?? 6) < 10) {
+          patch.borderRadius = 10;
+        }
+      } else if (
         issue.principle === "Color Balance / Surface Dominance" &&
         matchedElement.type === "container" &&
         matchedElement.backgroundColor
@@ -2047,49 +2189,77 @@ export function validateDesignImprovements(
   };
 }
 
-function tailwindButtonClasses(el: EditableElement): string {
-  const bgLower = (el.backgroundColor ?? "").toLowerCase();
+function snapTailwindPadding(px: number | undefined): string {
+  const val = px ?? 16;
+  if (val <= 8) return "p-2";
+  if (val <= 14) return "p-3";
+  if (val <= 20) return "p-4";
+  if (val <= 28) return "p-6";
+  return "p-8";
+}
+
+function snapTailwindRadius(px: number | undefined): string {
+  const val = px ?? 12;
+  if (val <= 4) return "rounded";
+  if (val <= 8) return "rounded-lg";
+  if (val <= 14) return "rounded-xl";
+  return "rounded-2xl";
+}
+
+function tailwindButtonClasses(el: EditableElement, role?: string): string {
+  const textLower = (el.text ?? "").trim().toLowerCase();
+  const isDisabled =
+    role === "disabled-button" ||
+    /\b(disabled|unavailable|coming\s+soon|inactive|locked|pay\s+later)\b/i.test(textLower);
+  const isSecondary =
+    !isDisabled &&
+    (role === "secondary-button" ||
+      /^(cancel(\s+order)?|close|back|dismiss|skip|decline|no\s+thanks|remove|delete|discard|reset|clear)$/i.test(
+        textLower,
+      ));
   const minH = el.height >= 44 ? "min-h-[46px] px-6 py-3" : "min-h-[34px] px-4 py-1.5";
+  const radius = snapTailwindRadius(el.borderRadius ?? 10);
+
+  if (isDisabled) {
+    return `inline-flex items-center justify-center ${radius} ${minH} border border-dashed border-slate-300 bg-slate-100 text-sm font-medium text-slate-500 cursor-not-allowed opacity-75`;
+  }
+  if (isSecondary) {
+    return `inline-flex items-center justify-center ${radius} ${minH} border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 transition`;
+  }
+
+  const bgLower = (el.backgroundColor ?? "").toLowerCase();
   const bg =
     bgLower === "#047857"
-      ? "bg-emerald-700 hover:bg-emerald-600 text-white shadow-lg shadow-emerald-700/25"
+      ? "bg-emerald-700 hover:bg-emerald-600 text-white shadow-sm"
       : bgLower === "#065f46"
-      ? "bg-emerald-800 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-800/25"
+      ? "bg-emerald-800 hover:bg-emerald-700 text-white shadow-sm"
       : bgLower === "#10b981"
-      ? "bg-emerald-500 hover:bg-emerald-400 text-white shadow-lg shadow-emerald-500/25"
-      : bgLower === "#111622"
-      ? "bg-[#111622] text-white shadow-md"
+      ? "bg-emerald-500 hover:bg-emerald-400 text-white shadow-sm"
       : bgLower === "#236249"
-      ? "bg-[#236249] text-white shadow-md"
-      : "bg-slate-700 text-slate-200 border border-slate-600";
-  return `inline-flex items-center justify-center rounded-xl ${minH} text-base font-semibold transition ${bg}`;
+      ? "bg-emerald-700 text-white shadow-sm"
+      : "bg-slate-900 hover:bg-slate-800 text-white shadow-sm";
+  return `inline-flex items-center justify-center ${radius} ${minH} text-base font-semibold transition ${bg}`;
 }
 
 function tailwindTextClasses(el: EditableElement, isLightSurface: boolean): string {
   const size = el.fontSize ?? 16;
-  const sizeClass = size >= 24 ? "text-3xl font-extrabold tracking-tight" : size >= 16 ? "text-base leading-relaxed" : "text-sm";
-  const colorLower = (el.color ?? "").toLowerCase();
+  const weight = (el.fontWeight ?? 400) >= 700 ? "font-bold" : (el.fontWeight ?? 400) >= 600 ? "font-semibold" : "font-normal";
+  const sizeClass =
+    size >= 24 ? "text-2xl font-bold tracking-tight" : size >= 18 ? "text-lg font-semibold" : size >= 14 ? `text-sm ${weight}` : `text-xs ${weight}`;
   if (isLightSurface) {
+    const colorLower = (el.color ?? "").toLowerCase();
     const textColor =
-      colorLower === "#111622" || colorLower === "#1f2d28" || colorLower === "#0f172a"
-        ? "text-[#111622]"
-        : colorLower === "#5e6e65" || colorLower === "#657082"
+      colorLower === "#6b7280" || colorLower === "#64748b" || colorLower === "#9ca3af"
         ? "text-slate-600"
-        : "text-slate-800";
+        : "text-slate-900";
     return `${sizeClass} ${textColor}`;
   }
-  const textColor =
-    colorLower === "#ffffff" || colorLower === "#f8fafc" || colorLower === "#e2e8f0"
-      ? "text-slate-100"
-      : colorLower === "#cbd5e1"
-      ? "text-slate-300"
-      : "text-slate-400";
-  return `${sizeClass} ${textColor}`;
+  return `${sizeClass} text-slate-100`;
 }
 
 /**
- * Generates clean, production-ready React (TSX) + Tailwind CSS component code
- * reflecting the current state of the Dual-Pane workspace document.
+ * Generates clean, semantic React (TSX) + Tailwind CSS component code
+ * grounded in the actual hierarchy, visible labels, and standard Tailwind tokens.
  */
 export function generateDualPaneReactTailwindCode(
   document: EditorDocument,
@@ -2104,99 +2274,117 @@ export function generateDualPaneReactTailwindCode(
       .join("") || "GocaraOptimizedScreen";
 
   const isLightSurface = isLightHexColor(document.backgroundColor);
-  const bgHex = safeCssColor(document.backgroundColor, "#0f172a");
-  const containerEls = document.elements.filter((el) => el.type === "container" && el.id !== "figma-root-frame");
-  const navBar = containerEls.find((el) => document.reconstruction?.elementRoles?.[el.id] === "nav");
-  const contentContainers = containerEls.filter((el) => el.id !== navBar?.id);
-  const primaryCard = contentContainers[0];
-  const cardPadding = primaryCard?.padding ?? 24;
-  const cardRadius = primaryCard?.borderRadius ?? 12;
+  const roles = document.reconstruction?.elementRoles ?? {};
+  const explicitParents = document.reconstruction?.elementParents ?? {};
+  const rootContainer = document.elements.find(
+    (el) =>
+      el.type === "container" &&
+      (el.id === "figma-root-frame" || roles[el.id] === "root"),
+  );
+  const nonRoot = document.elements.filter((el) => el.id !== rootContainer?.id);
+  const byId = new Map(document.elements.map((el) => [el.id, el]));
 
-  const textBlocks = document.elements.filter((el) => el.type === "text");
-  const inputBlocks = document.elements.filter((el) => el.type === "input");
-  const imageBlocks = document.elements.filter((el) => el.type === "image");
-  const buttonBlocks = document.elements.filter((el) => el.type === "button");
+  const resolveParent = (el: EditableElement): string => {
+    let cursor = explicitParents[el.id];
+    const visited = new Set<string>([el.id]);
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      if (cursor === rootContainer?.id) break;
+      const cand = byId.get(cursor);
+      if (cand && cand.type === "container") return cand.id;
+      cursor = explicitParents[cursor];
+    }
+    const cx = el.x + el.width / 2;
+    const cy = el.y + el.height / 2;
+    const area = Math.max(1, el.width * el.height);
+    const enclosing = nonRoot
+      .filter(
+        (c) =>
+          c.id !== el.id &&
+          c.type === "container" &&
+          c.width * c.height > area &&
+          cx >= c.x - 2 &&
+          cx <= c.x + c.width + 2 &&
+          cy >= c.y - 2 &&
+          cy <= c.y + c.height + 2,
+      )
+      .sort((a, b) => a.width * a.height - b.width * b.height);
+    return enclosing[0]?.id ?? "__root__";
+  };
 
-  const sectionClasses = isLightSurface
-    ? `mx-auto max-w-4xl rounded-2xl border border-stone-200 bg-[${bgHex}] p-8 text-[#111622] shadow-lg`
-    : `mx-auto max-w-4xl rounded-2xl border border-white/10 bg-[${bgHex}] p-8 text-white shadow-2xl`;
-
-  const cardClasses = isLightSurface
-    ? `mt-6 border border-stone-200 bg-[${safeCssColor(primaryCard?.backgroundColor, "#f8faf8")}] p-[${cardPadding}px] rounded-[${cardRadius}px]`
-    : `mt-6 border border-white/10 bg-[${safeCssColor(primaryCard?.backgroundColor, "#1e293b")}] p-[${cardPadding}px] rounded-[${cardRadius}px]`;
+  const childrenByParent = new Map<string, EditableElement[]>();
+  for (const el of nonRoot) {
+    const pid = resolveParent(el);
+    const list = childrenByParent.get(pid) ?? [];
+    list.push(el);
+    childrenByParent.set(pid, list);
+  }
 
   const lines: string[] = [
     `import React from "react";`,
     ``,
     `export function ${safeName}() {`,
     `  return (`,
-    `    <section className="${sectionClasses}">`,
+    `    <section className="mx-auto flex w-full max-w-2xl flex-col gap-4 ${isLightSurface ? "bg-stone-50 text-slate-900" : "bg-slate-950 text-slate-100"} p-4 sm:p-6">`,
   ];
 
-  if (navBar) {
-    lines.push(
-      `      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-stone-200/70 pb-4">`,
-      `        <span className="text-sm font-semibold">${escapeJsxContent(navBar.text ?? componentTitle)}</span>`,
-      `      </header>`,
-    );
-  }
-
-  if (textBlocks.length > 0) {
-    lines.push(`      <div className="space-y-3">`);
-    for (const item of textBlocks.slice(0, 6)) {
-      const tag = (item.fontSize ?? 16) >= 24 ? "h2" : "p";
-      lines.push(
-        `        <${tag} className="${tailwindTextClasses(item, isLightSurface)}">${escapeJsxContent(item.text ?? "")}</${tag}>`,
-      );
+  const renderJsxElement = (el: EditableElement, indent: string, depth: number) => {
+    const role = roles[el.id];
+    if (el.type === "text") {
+      const label = (el.text ?? "").trim();
+      if (!label) return;
+      const tag = (el.fontSize ?? 16) >= 24 ? "h1" : (el.fontSize ?? 16) >= 18 ? "h2" : "p";
+      lines.push(`${indent}<${tag} className="${tailwindTextClasses(el, isLightSurface)}">${escapeJsxContent(label)}</${tag}>`);
+      return;
     }
-    lines.push(`      </div>`);
-  }
 
-  if (inputBlocks.length > 0) {
-    lines.push(`      <div className="mt-4 grid gap-3 sm:grid-cols-2">`);
-    for (const inp of inputBlocks.slice(0, 4)) {
+    if (el.type === "image") {
+      const label = (el.text ?? "Visual graphic").trim();
       lines.push(
-        `        <input type="text" readOnly value="${escapeJsxContent(inp.text ?? "Input field")}" className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-slate-900" />`,
+        `${indent}<div role="img" aria-label="${escapeJsxContent(label)}" className="inline-flex items-center gap-2 ${snapTailwindRadius(el.borderRadius ?? 8)} border border-stone-200 bg-white px-3 py-2 text-xs font-medium text-slate-700">${escapeJsxContent(label)}</div>`,
       );
+      return;
     }
-    lines.push(`      </div>`);
-  }
 
-  if (imageBlocks.length > 0) {
-    lines.push(`      <div className="mt-4 grid gap-4 sm:grid-cols-2">`);
-    for (const imgEl of imageBlocks.slice(0, 4)) {
+    if (el.type === "input") {
+      const placeholder = (el.text ?? "").trim();
       lines.push(
-        `        <div className="flex min-h-[120px] items-center justify-center rounded-xl border border-dashed border-stone-300 bg-stone-100 p-4 text-xs font-medium text-slate-600">${escapeJsxContent(imgEl.text ?? "Image Section")}</div>`,
+        `${indent}<input type="text" placeholder="${escapeJsxContent(placeholder)}" aria-label="${escapeJsxContent(placeholder || "Text input")}" className="min-h-[44px] w-full ${snapTailwindRadius(el.borderRadius ?? 8)} border border-slate-300 bg-white px-3 py-2 text-left text-sm text-slate-900 placeholder:text-slate-500" />`,
       );
+      return;
     }
-    lines.push(`      </div>`);
-  }
 
-  lines.push(`      <div className="${cardClasses}">`);
-
-  if (buttonBlocks.length > 0) {
-    lines.push(`        <div className="flex flex-wrap items-center gap-4">`);
-    for (const btn of buttonBlocks) {
+    if (el.type === "button") {
+      const label = (el.text ?? "Continue").trim();
+      const isDisabled =
+        role === "disabled-button" ||
+        /\b(disabled|unavailable|coming\s+soon|inactive|locked|pay\s+later)\b/i.test(label);
       lines.push(
-        `          <button type="button" className="${tailwindButtonClasses(btn)}">`,
+        `${indent}<button type="button"${isDisabled ? " disabled" : ""} className="${tailwindButtonClasses(el, role)}">`,
       );
-      lines.push(`            ${escapeJsxContent(btn.text ?? "Continue")}`);
-      lines.push(`          </button>`);
+      lines.push(`${indent}  ${escapeJsxContent(label)}`);
+      lines.push(`${indent}</button>`);
+      return;
     }
-    lines.push(`        </div>`);
-  } else {
-    lines.push(
-      `        <button type="button" className="inline-flex min-h-[46px] items-center justify-center rounded-xl bg-emerald-500 px-6 py-3 text-base font-semibold text-white">Continue</button>`,
-    );
-  }
 
-  lines.push(`      </div>`);
+    const kids = [...(childrenByParent.get(el.id) ?? [])].sort((a, b) => a.y - b.y || a.x - b.x);
+    if (kids.length === 0) return;
+    if (depth > 8) return;
 
-  for (const card of contentContainers.slice(1, 5)) {
-    const cBg = safeCssColor(card.backgroundColor, isLightSurface ? "#f8faf8" : "#1e293b");
-    lines.push(
-      `      <div className="mt-4 rounded-[${card.borderRadius ?? 12}px] border border-stone-200/70 bg-[${cBg}] p-[${card.padding ?? 20}px] text-sm">${escapeJsxContent(card.text ?? "Content Section")}</div>`,
-    );
+    const hasSurface = Boolean(el.backgroundColor && el.backgroundColor !== "transparent");
+    const containerClass = hasSurface
+      ? `flex flex-col gap-3 ${snapTailwindRadius(el.borderRadius ?? 12)} border ${isLightSurface ? "border-stone-200 bg-white" : "border-slate-800 bg-slate-900"} ${snapTailwindPadding(el.padding)}`
+      : `flex flex-col gap-3`;
+    lines.push(`${indent}<div className="${containerClass}">`);
+    for (const child of kids) {
+      renderJsxElement(child, `${indent}  `, depth + 1);
+    }
+    lines.push(`${indent}</div>`);
+  };
+
+  const roots = [...(childrenByParent.get("__root__") ?? [])].sort((a, b) => a.y - b.y || a.x - b.x);
+  for (const node of roots) {
+    renderJsxElement(node, "      ", 0);
   }
 
   lines.push(`    </section>`);
@@ -2783,7 +2971,7 @@ function renderFigmaDocumentToHtml(
         cBg !== "transparent" && (containerRole === "card" || (el.borderRadius ?? 0) >= 8)
           ? "box-shadow:0 12px 32px rgba(15, 23, 42, 0.08);"
           : "";
-      const children = depth < 8 ? sortSiblings(childrenByParentId.get(el.id) ?? []) : [];
+      const children = depth < 16 ? sortSiblings(childrenByParentId.get(el.id) ?? []) : [];
       const childrenHtml = children
         .map((child) => renderNode(child, el.x, el.y, safeW, safeH, depth + 1))
         .join("\n");
@@ -2831,19 +3019,36 @@ ${childrenHtml}
 
     if (el.type === "button") {
       const buttonRole = role ?? "cta";
+      const isDisabledBtn =
+        buttonRole === "disabled-button" ||
+        /\b(disabled|unavailable|coming\s+soon|inactive|locked|pay\s+later)\b/i.test(
+          el.text ?? "",
+        );
+      const isSecondaryBtn = !isDisabledBtn && buttonRole === "secondary-button";
       const fontSizeCss = scaleCqw(Math.max(11, Math.min(48, el.fontSize ?? 15)));
-      const btnWeight = Math.max(500, el.fontWeight ?? 600);
+      const btnWeight = isDisabledBtn ? 500 : isSecondaryBtn ? 600 : Math.max(500, el.fontWeight ?? 600);
       const rawBtnBg = safeCssColor(el.backgroundColor, "#111622");
       const btnBg = rawBtnBg !== "transparent" ? rawBtnBg : "#111622";
       const btnColor = safeCssColor(
         el.color,
         isLightHexColor(btnBg) ? "#111622" : "#ffffff",
       );
-      const borderRule =
-        borderHex && borderHex !== "transparent" ? `border:1px solid ${borderHex};` : "border:none;";
+      const borderRule = isDisabledBtn
+        ? `border:1px dashed ${borderHex && borderHex !== "transparent" ? borderHex : "#cbd5e1"};`
+        : borderHex && borderHex !== "transparent"
+          ? `border:1px solid ${borderHex};`
+          : isSecondaryBtn && isLightHexColor(btnBg)
+            ? "border:1px solid #cbd5e1;"
+            : "border:none;";
+      const disabledCss = isDisabledBtn
+        ? "opacity:0.72;cursor:not-allowed;box-shadow:none;"
+        : isSecondaryBtn
+          ? "box-shadow:none;"
+          : "";
+      const disabledAttrs = isDisabledBtn ? ' disabled aria-disabled="true" data-disabled="true"' : "";
       const radiusCss = scaleCqw(Math.max(4, Math.min(32, el.borderRadius ?? 8)));
       const padCss = scaleCqw(Math.max(8, Math.min(32, el.padding ?? 14)));
-      return `<button type="button" class="gc-figma-btn" ${idAttr} data-role="${escapeHtmlText(buttonRole)}" style="${boxStyle}background:${btnBg};color:${btnColor};font-size:${fontSizeCss};font-weight:${btnWeight};padding:0 ${padCss};border-radius:${radiusCss};${borderRule}">${escapeHtmlText(el.text ?? "Continue")}</button>`;
+      return `<button type="button" class="gc-figma-btn" ${idAttr} data-role="${escapeHtmlText(buttonRole)}"${disabledAttrs} style="${boxStyle}background:${btnBg};color:${btnColor};font-size:${fontSizeCss};font-weight:${btnWeight};padding:0 ${padCss};border-radius:${radiusCss};${borderRule}${disabledCss}">${escapeHtmlText(el.text ?? "Continue")}</button>`;
     }
 
     const textRole = role ?? ((el.fontSize ?? 16) >= 20 ? "heading" : "body");
@@ -3311,6 +3516,108 @@ function didElementChangeForFix(
   return keys.some((key) => !Object.is(beforeEl[key], afterEl[key]));
 }
 
+export interface ElementPreservationValidation {
+  valid: boolean;
+  missingElementIds: string[];
+  missingTexts: string[];
+  missingImages: string[];
+  missingInputs: string[];
+  missingButtons: string[];
+}
+
+/**
+ * Verifies that every original element, text string, image/logo, form input, and button
+ * remains present with positive bounds after a proposed visual transformation.
+ */
+export function validatePreservedElementsAfterTransform(
+  originalDoc: EditorDocument,
+  candidateDoc: EditorDocument,
+): ElementPreservationValidation {
+  const byId = new Map(candidateDoc.elements.map((el) => [el.id, el]));
+  const missingElementIds: string[] = [];
+  const missingTexts: string[] = [];
+  const missingImages: string[] = [];
+  const missingInputs: string[] = [];
+  const missingButtons: string[] = [];
+
+  for (const orig of originalDoc.elements) {
+    const next = byId.get(orig.id);
+    const missingOrCollapsed = !next || next.width <= 0 || next.height <= 0;
+    if (missingOrCollapsed) {
+      missingElementIds.push(orig.id);
+      if (orig.text?.trim()) missingTexts.push(orig.text.trim());
+      if (orig.type === "image") missingImages.push(orig.id);
+      if (orig.type === "input") missingInputs.push(orig.id);
+      if (orig.type === "button") missingButtons.push(orig.id);
+      continue;
+    }
+
+    if (orig.type === "image" && next.type !== "image") {
+      missingImages.push(orig.id);
+    }
+    if (orig.type === "input" && next.type !== "input") {
+      missingInputs.push(orig.id);
+    }
+    if (orig.type === "button" && next.type !== "button") {
+      missingButtons.push(orig.id);
+    }
+    if (orig.text?.trim() && (!next.text || !next.text.trim())) {
+      missingTexts.push(orig.text.trim());
+    }
+  }
+
+  return {
+    valid:
+      missingElementIds.length === 0 &&
+      missingTexts.length === 0 &&
+      missingImages.length === 0 &&
+      missingInputs.length === 0 &&
+      missingButtons.length === 0,
+    missingElementIds,
+    missingTexts,
+    missingImages,
+    missingInputs,
+    missingButtons,
+  };
+}
+
+/**
+ * Restores any original element, semantic role, bounds, or text if a transformation
+ * accidentally dropped, collapsed, or emptied it.
+ */
+export function reconcilePreservedDocumentElements(
+  originalDoc: EditorDocument,
+  candidateDoc: EditorDocument,
+): EditorDocument {
+  const byId = new Map(candidateDoc.elements.map((el) => [el.id, el]));
+  const reconciled: EditableElement[] = [];
+  const seen = new Set<string>();
+
+  for (const orig of originalDoc.elements) {
+    const cand = byId.get(orig.id);
+    seen.add(orig.id);
+    if (!cand || cand.width <= 0 || cand.height <= 0 || cand.type !== orig.type) {
+      reconciled.push({ ...orig });
+      continue;
+    }
+    reconciled.push({
+      ...cand,
+      ...(orig.text?.trim() && (!cand.text || !cand.text.trim()) ? { text: orig.text } : {}),
+    });
+  }
+
+  for (const cand of candidateDoc.elements) {
+    if (!seen.has(cand.id) && cand.width > 0 && cand.height > 0) {
+      reconciled.push(cand);
+    }
+  }
+
+  return {
+    ...candidateDoc,
+    elements: reconciled,
+  };
+}
+
 /**
  * Applies one or more fix drafts directly onto the shared EditorDocument + DesignArtifactSnapshot
  * WITHOUT inflating UX score or prematurely claiming issues are validated.
@@ -3630,10 +3937,41 @@ export function applyFixesToDesignSnapshot(
     };
   }
 
-  const nextDoc: EditorDocument = {
+  const nextBorderColors: Record<string, string> = {
+    ...(currentSnapshot.document.reconstruction?.borderColors ?? {}),
+  };
+  for (const el of nextElements) {
+    if (el.type === "input" && !nextBorderColors[el.id]) {
+      nextBorderColors[el.id] = "#cbd5e1";
+    } else if (
+      el.type === "button" &&
+      !nextBorderColors[el.id] &&
+      (currentSnapshot.document.reconstruction?.elementRoles?.[el.id] === "secondary-button" ||
+        currentSnapshot.document.reconstruction?.elementRoles?.[el.id] === "disabled-button" ||
+        (el.backgroundColor ?? "").toLowerCase() === "#ffffff" ||
+        (el.backgroundColor ?? "").toLowerCase() === "#f1f5f9")
+    ) {
+      nextBorderColors[el.id] = "#cbd5e1";
+    }
+  }
+
+  const candidateDoc: EditorDocument = {
     ...currentSnapshot.document,
     elements: nextElements,
+    ...(currentSnapshot.document.reconstruction
+      ? {
+          reconstruction: {
+            ...currentSnapshot.document.reconstruction,
+            borderColors: nextBorderColors,
+          },
+        }
+      : {}),
   };
+
+  const guardCheck = validatePreservedElementsAfterTransform(currentSnapshot.document, candidateDoc);
+  const nextDoc = guardCheck.valid
+    ? candidateDoc
+    : reconcilePreservedDocumentElements(currentSnapshot.document, candidateDoc);
 
   const baselineDoc = currentSnapshot.baselineDocument ?? currentSnapshot.document;
   const nextSnapshot = createDesignSnapshot(

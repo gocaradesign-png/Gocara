@@ -1494,5 +1494,88 @@ describe("Step 6 Intelligent AI Fix Engine", () => {
       assert.equal(batchRes.snapshot.document.elements.find((e) => e.id === "figma-node-2_40")?.color, "#475569");
       assert.equal(batchRes.snapshot.document.elements.find((e) => e.id === "figma-node-2_31")?.color, "#334155");
     });
+
+    it("MoneyGo Pay: CTA hierarchy, preserved payment content, input affordance, semantic codegen, and preservation guard", () => {
+      const payDoc = convertFigmaExtractedFrameToEditorDocument({
+        fileKey: "MoneyGoPayRender1",
+        fileName: "MoneyGo Pay",
+        rootNodeId: "0:1",
+        rootNodeName: "MoneyGo Pay",
+        width: 1440,
+        height: 960,
+        backgroundColor: "#f3f4f6",
+        nodes: [
+          { nodeId: "0:1", nodeName: "MoneyGo Pay", nodeType: "FRAME", depth: 0, x: 0, y: 0, width: 1440, height: 960, fills: ["#f3f4f6"], strokes: [] },
+          { nodeId: "4:10", parentId: "0:1", nodeName: "Checkout Card", nodeType: "FRAME", depth: 1, x: 460, y: 60, width: 520, height: 840, fills: ["#ffffff"], strokes: ["#e5e7eb"], cornerRadius: 20 },
+          { nodeId: "4:20", parentId: "4:10", nodeName: "Payment methods", nodeType: "TEXT", depth: 2, x: 500, y: 100, width: 240, height: 28, fills: ["#111827"], strokes: [], characters: "Payment methods", fontSize: 20, fontWeight: 700, textAlignHorizontal: "LEFT" },
+          { nodeId: "4:30", parentId: "4:10", nodeName: "Saved Card Row", nodeType: "FRAME", depth: 2, x: 500, y: 146, width: 440, height: 64, fills: ["#f8fafc"], strokes: ["#e2e8f0"], cornerRadius: 12 },
+          { nodeId: "4:31", parentId: "4:30", nodeName: "Card Logo", nodeType: "VECTOR", depth: 3, x: 516, y: 164, width: 36, height: 28, fills: ["#1d4ed8"], strokes: [], isImageAsset: true },
+          { nodeId: "4:32", parentId: "4:30", nodeName: "Card Title", nodeType: "TEXT", depth: 3, x: 564, y: 154, width: 220, height: 20, fills: ["#334155"], strokes: [], characters: "Credit / Debit Card", fontSize: 13, fontWeight: 500, textAlignHorizontal: "LEFT" },
+          { nodeId: "4:33", parentId: "4:30", nodeName: "Masked Card", nodeType: "TEXT", depth: 3, x: 564, y: 178, width: 240, height: 22, fills: ["#111827"], strokes: [], characters: "HDFC Visa •••• 4821", fontSize: 15, fontWeight: 600, textAlignHorizontal: "LEFT" },
+          { nodeId: "4:40", parentId: "4:10", nodeName: "Promo Box", nodeType: "FRAME", depth: 2, x: 500, y: 230, width: 440, height: 48, fills: ["#1e293b"], strokes: [], cornerRadius: 10 },
+          { nodeId: "4:41", parentId: "4:40", nodeName: "Promo Text", nodeType: "TEXT", depth: 3, x: 520, y: 244, width: 200, height: 20, fills: ["#cbd5e1"], strokes: [], characters: "Promo Code", fontSize: 14, fontWeight: 400, textAlignHorizontal: "CENTER" },
+          { nodeId: "4:50", parentId: "4:10", nodeName: "Cancel Order", nodeType: "FRAME", depth: 2, x: 500, y: 310, width: 200, height: 48, fills: ["#10b981"], strokes: [], cornerRadius: 12 },
+          { nodeId: "4:51", parentId: "4:50", nodeName: "Cancel Text", nodeType: "TEXT", depth: 3, x: 540, y: 324, width: 120, height: 20, fills: ["#ffffff"], strokes: [], characters: "Cancel Order", fontSize: 15, fontWeight: 600, textAlignHorizontal: "CENTER" },
+          { nodeId: "4:60", parentId: "4:10", nodeName: "Pay Primary", nodeType: "FRAME", depth: 2, x: 740, y: 310, width: 200, height: 48, fills: ["#10b981"], strokes: [], cornerRadius: 12 },
+          { nodeId: "4:61", parentId: "4:60", nodeName: "Pay Text", nodeType: "TEXT", depth: 3, x: 790, y: 324, width: 100, height: 20, fills: ["#ffffff"], strokes: [], characters: "Pay ₹2,499", fontSize: 16, fontWeight: 700, textAlignHorizontal: "CENTER" },
+        ],
+      });
+
+      const vs: RecommendedVisualSystem = {
+        id: "vs-checkout-minimal",
+        visualDirection: "minimal",
+        visualDirectionSummary: "Minimal checkout clarity",
+        palette: {
+          name: "Minimal",
+          background: "#FCFBF7",
+          surface: "#FFFFFF",
+          textPrimary: "#111622",
+          textSecondary: "#4B5563",
+          primaryAccent: "#047857",
+          primaryAccentText: "#FFFFFF",
+          secondaryAccent: "#475569",
+          borderSubtle: "#CBD5E1",
+          rolesSummary: "Crisp neutral card with emerald primary CTA.",
+        },
+        typography: {
+          recommendedHeadingSize: 24,
+          recommendedBodySize: 15,
+          recommendedButtonSize: 16,
+          headingScaleRatio: 1.4,
+          headingWeight: 700,
+          bodyWeight: 400,
+          hierarchyRule: "Clear heading and CTA scale",
+        },
+        components: [
+          { targetComponent: "cta", borderRadius: 10, padding: 14, minHeightPx: 46 },
+          { targetComponent: "button", borderRadius: 10, padding: 14, minHeightPx: 46 },
+          { targetComponent: "input", borderRadius: 8, padding: 12, minHeightPx: 44 },
+          { targetComponent: "card", borderRadius: 16, padding: 24 },
+        ],
+        constraintsVerified: {
+          minBodyContrastRatio: 4.5,
+          minCtaContrastRatio: 4.5,
+          minInteractiveHeightPx: 44,
+        },
+      };
+
+      const compiled = compileVisualSystemPatches(vs, payDoc, []);
+      const afterHtml = renderEditorDocumentToHtml(compiled.document, "MoneyGo Pay", {
+        baselineDocument: payDoc,
+      });
+
+      // Pay ₹2,499 gets primaryAccent (#047857) while Cancel Order is demoted to secondary (#FFFFFF)
+      assert.match(afterHtml, /data-element-id="figma-node-4_60"[^>]*background:#047857;color:#ffffff;[^>]*>Pay ₹2,499<\/button>/i);
+      assert.match(afterHtml, /data-element-id="figma-node-4_50"[^>]*background:#FFFFFF;[^>]*>Cancel Order<\/button>/i);
+      assert.match(afterHtml, /<input type="text" readonly class="gc-figma-input" data-element-id="figma-node-4_40"[^>]*value="Promo Code"[^>]*background:#FFFFFF;[^>]*text-align:left;/);
+
+      // Generated TSX code is semantic, uses actual labels, and never emits "Content Section" or p-[34px]
+      const tsx = generateDualPaneReactTailwindCode(compiled.document, "MoneyGo Pay");
+      assert.doesNotMatch(tsx, /Content Section/);
+      assert.doesNotMatch(tsx, /p-\[\d+px\]/);
+      assert.doesNotMatch(tsx, /rounded-\[\d+px\]/);
+      assert.match(tsx, /HDFC Visa •••• 4821/);
+      assert.match(tsx, /placeholder="Promo Code"/);
+    });
   });
 });
