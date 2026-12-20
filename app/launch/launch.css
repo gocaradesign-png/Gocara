@@ -1,0 +1,195 @@
+.gc-launch-root {
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  background: #fcfbf7;
+  color: #111622;
+  font-family: var(--gc-font-sans, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(20px, 5vw, 48px);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.gc-launch-glow {
+  position: absolute;
+  inset: -15% -10%;
+  pointer-events: none;
+  background:
+    radial-gradient(42% 40% at 32% 28%, rgba(204, 243, 129, 0.34) 0%, rgba(204, 243, 129, 0) 70%),
+    radial-gradient(38% 36% at 72% 72%, rgba(16, 185, 129, 0.14) 0%, rgba(16, 185, 129, 0) 72%),
+    radial-gradient(45% 45% at 50% 50%, rgba(247, 245, 237, 0.9) 0%, rgba(252, 251, 247, 0) 75%);
+  animation: gcLaunchGlowFloat 14s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+@keyframes gcLaunchGlowFloat {
+  0% {
+    transform: translate3d(-1.5%, -1%, 0) scale(1);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(1.5%, 1.2%, 0) scale(1.04);
+    opacity: 1;
+  }
+}
+
+.gc-launch-card {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 560px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  border: 1px solid #e6e3da;
+  border-radius: 24px;
+  padding: clamp(32px, 6vw, 56px) clamp(24px, 5vw, 48px);
+  box-shadow:
+    0 24px 60px -20px rgba(17, 22, 34, 0.09),
+    0 4px 16px -4px rgba(17, 22, 34, 0.04);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: gcLaunchFadeIn 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes gcLaunchFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.gc-launch-logo-wrap {
+  margin-bottom: 28px;
+}
+
+.gc-launch-eyebrow {
+  margin: 0 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: #f7f5ed;
+  border: 1px solid #e6e3da;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #166534;
+}
+
+.gc-launch-eyebrow-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #10b981;
+  flex-shrink: 0;
+}
+
+.gc-launch-heading {
+  margin: 0 0 16px;
+  font-size: clamp(32px, 5vw, 44px);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  color: #111622;
+}
+
+.gc-launch-copy {
+  margin: 0 0 18px;
+  max-width: 38ch;
+  font-size: clamp(15.5px, 2vw, 17px);
+  font-weight: 400;
+  line-height: 1.65;
+  color: #3c4453;
+}
+
+.gc-launch-dedication {
+  margin: 0 0 32px;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: #5c6472;
+}
+
+.gc-launch-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 52px;
+  min-width: 220px;
+  padding: 14px 32px;
+  border-radius: 14px;
+  background: #111622;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  border: 1px solid #111622;
+  box-shadow:
+    0 12px 28px -8px rgba(17, 22, 34, 0.28),
+    0 0 0 1px rgba(204, 243, 129, 0.22);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gc-launch-cta:hover {
+  background: #1e2638;
+  transform: translateY(-1px);
+  box-shadow:
+    0 16px 34px -8px rgba(17, 22, 34, 0.34),
+    0 0 0 3px rgba(204, 243, 129, 0.45);
+}
+
+.gc-launch-cta:active {
+  transform: translateY(0);
+}
+
+.gc-launch-cta:focus-visible {
+  outline: 3px solid #166534;
+  outline-offset: 4px;
+}
+
+.gc-launch-cta-arrow {
+  display: inline-block;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gc-launch-cta:hover .gc-launch-cta-arrow {
+  transform: translateX(3px);
+}
+
+@media (max-width: 480px) {
+  .gc-launch-card {
+    border-radius: 20px;
+  }
+
+  .gc-launch-cta {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gc-launch-glow,
+  .gc-launch-card,
+  .gc-launch-cta,
+  .gc-launch-cta-arrow {
+    animation: none;
+    transition: none;
+  }
+}
