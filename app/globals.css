@@ -6595,3 +6595,96 @@ button, a, input, select, textarea, .nav-link, .workspace-tab, .luxury-card, .pr
     display: none;
   }
 }
+
+/* Simplified calm Gocara workspace responsive layout */
+.gc-ws-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: #fcfbf7;
+  border-bottom: 1px solid #e6e3da;
+  padding: 10px 24px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gc-ws-header-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.gc-ws-stepper {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.gc-ws-main {
+  flex: 1;
+  max-width: 1440px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 20px 24px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(350px, 430px);
+  gap: 24px;
+  align-items: start;
+}
+
+.gc-ws-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.gc-ws-lower {
+  max-width: 1440px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 0 24px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (max-width: 1080px) {
+  .gc-ws-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+}
+
+@media (max-width: 720px) {
+  .gc-ws-compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .gc-ws-header {
+    padding: 10px 12px;
+  }
+
+  .gc-ws-main {
+    padding: 14px 12px;
+    gap: 14px;
+  }
+
+  .gc-ws-lower {
+    padding: 0 12px 24px;
+  }
+
+  .gc-ws-stepper {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+}

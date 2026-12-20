@@ -4,6 +4,7 @@ import {
   FIGMA_OAUTH_STATE_COOKIE,
   FIGMA_OAUTH_STATE_TTL_MS,
   buildFigmaAuthorizationUrl,
+  buildSafeFigmaOAuthDiagnostics,
   createSignedFigmaOAuthStateCookie,
   generateFigmaStateToken,
   getFigmaOAuthConfig,
@@ -24,6 +25,10 @@ export async function GET(request: NextRequest) {
 
   const config = getFigmaOAuthConfig(request.url);
   if (!config) {
+    console.warn(
+      "[figma-oauth] OAuth start blocked: missing configuration.",
+      buildSafeFigmaOAuthDiagnostics(null),
+    );
     const returnUrl = new URL(redirectTo, request.url);
     returnUrl.searchParams.delete("figma_connected");
     returnUrl.searchParams.set("figma_error", "figma_not_configured");
@@ -44,6 +49,11 @@ export async function GET(request: NextRequest) {
     redirectUri: config.redirectUri,
     state,
   });
+
+  console.info(
+    "[figma-oauth] Redirecting to Figma authorization.",
+    buildSafeFigmaOAuthDiagnostics(config),
+  );
 
   const response = NextResponse.redirect(authorizationUrl, { status: 302 });
   response.headers.set("Cache-Control", "no-store");

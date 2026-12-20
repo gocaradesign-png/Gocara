@@ -10,11 +10,13 @@ import {
   upsertProjectInCookieList,
 } from "@/lib/projects/workspace-cookie";
 import { getSession } from "@/lib/auth/server";
+import { getDatabase } from "@/lib/db";
+import { canPerformAction, resolveProjectAccess } from "@/lib/collaboration/permissions";
 
 async function resolveProjectWithCookieFallback(
   request: Request,
   projectId: string,
-  viewerUserId?: string,
+  viewer?: { id: string; email?: string; isGuest?: boolean } | null,
 ) {
   const service = getProjectService();
   let result = await service.getProject(projectId);
@@ -23,18 +25,30 @@ async function resolveProjectWithCookieFallback(
   );
 
   if (!result) {
-    const cookieProject = findAccessibleCookieProject(cookieProjects, projectId, viewerUserId);
+    const cookieProject = findAccessibleCookieProject(cookieProjects, projectId, viewer?.id);
     if (cookieProject) {
       await service.ensureProjectExists(cookieProject);
       result = await service.getProject(projectId);
     }
   }
 
-  if (result && !isProjectAccessibleToUser(result.project, viewerUserId)) {
-    return { service, result: null, cookieProjects };
+  let role: "owner" | "editor" | "reviewer" | "viewer" | null = null;
+  if (result) {
+    if (isProjectAccessibleToUser(result.project, viewer?.id)) {
+      role = "owner";
+    } else if (viewer && !viewer.isGuest) {
+      const access = await resolveProjectAccess(getDatabase(), projectId, viewer);
+      if (access.allowed && access.role) {
+        role = access.role;
+      } else {
+        return { service, result: null, cookieProjects, role: null };
+      }
+    } else {
+      return { service, result: null, cookieProjects, role: null };
+    }
   }
 
-  return { service, result, cookieProjects };
+  return { service, result, cookieProjects, role };
 }
 
 export async function GET(
@@ -47,7 +61,7 @@ export async function GET(
     const { result } = await resolveProjectWithCookieFallback(
       request,
       projectId,
-      session?.user.id,
+      session?.user,
     );
 
     if (!result) {
@@ -77,14 +91,17 @@ export async function PATCH(
     }
 
     const session = await getSession();
-    const { service, result, cookieProjects } = await resolveProjectWithCookieFallback(
+    const { service, result, cookieProjects, role } = await resolveProjectWithCookieFallback(
       request,
       projectId,
-      session?.user.id,
+      session?.user,
     );
 
     if (!result) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+    if (!canPerformAction(role, "editDesign")) {
+      return NextResponse.json({ error: "Insufficient permissions to edit this project." }, { status: 403 });
     }
 
     const updated = await service.updateProject(projectId, body);
@@ -120,14 +137,17 @@ export async function DELETE(
     const archiveOnly = searchParams.get("archive") === "true";
 
     const session = await getSession();
-    const { service, result, cookieProjects } = await resolveProjectWithCookieFallback(
+    const { service, result, cookieProjects, role } = await resolveProjectWithCookieFallback(
       request,
       projectId,
-      session?.user.id,
+      session?.user,
     );
 
     if (!result) {
       return NextResponse.json({ error: "Project not found or could not be deleted" }, { status: 404 });
+    }
+    if (role !== "owner") {
+      return NextResponse.json({ error: "Only the project owner can archive or delete this project." }, { status: 403 });
     }
 
     const success = await service.deleteProject(projectId, archiveOnly);

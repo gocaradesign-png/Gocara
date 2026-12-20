@@ -3,32 +3,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import type { AuditIssue } from "@/lib/domain/audit";
+import type { VisualSystemCompileResult } from "@/lib/audit/visual-system-compiler";
 import type {
-  VisualSystemCompileResult,
-  VisualSystemPreviewCategory,
-} from "@/lib/audit/visual-system-compiler";
-import type {
-  AiVisualRedesignPlanResult,
-  PlannedAiRedesignChange,
-} from "@/lib/domain/ai-visual-redesign";
-import type {
-  ComponentStyleDirectionSpec,
   DesignRecommendationSet,
-  SuggestedColorPalette,
+  RecommendedVisualSystem,
+  VisualDirectionAlternative,
 } from "@/lib/domain/design-recommendation";
 import type { EditorDocument, ScreenshotSource } from "@/lib/domain";
 import type { DesignArtifactSnapshot, DualPaneFixItem } from "@/lib/workspace/dual-pane-helpers";
 import {
-  AI_REDESIGN_UI_GROUPS,
-  buildAiRedesignPreviewSnapshots,
-  buildAiVisualRedesignApiRequest,
   buildDesignDirectionViewModel,
   buildDesignRecommendationApiRequest,
   buildVisualSystemPreviewBundle,
-  COMPONENT_DISPLAY_LABELS,
-  mapAiChangeCategoryToUiGroup,
   mapWorkspaceSourceToRecommendationSource,
-  PREVIEW_CATEGORY_OPTIONS,
 } from "./design-direction-helpers";
 import "./design-direction-section.css";
 
@@ -39,101 +26,184 @@ interface DesignDirectionSectionProps {
   baselineDocument?: EditorDocument;
   currentSnapshot?: DesignArtifactSnapshot;
   screenshotUrl?: string;
+  baselineImageSrc?: string;
   issues: AuditIssue[];
   fixes?: DualPaneFixItem[];
   baselineScore?: number;
+  dualAxis?: {
+    overall: number;
+    uiScore: number;
+    uxScore: number;
+  };
   isLiveRedesignSupported?: boolean;
   inputSource?: ScreenshotSource;
   sourceLabel?: string;
   onApplyRecommendedVisualSystem?: (result: VisualSystemCompileResult) => void;
-  onApplyAiRedesignChanges?: (
-    selectedChanges: PlannedAiRedesignChange[],
-    directionLabel: string,
-  ) => void;
+  onContinueToReview?: () => void;
 }
 
-function ComponentMiniPreview({
-  spec,
-  palette,
+function BufferedDesignIframe({
+  html,
+  title,
+  testId,
+  widthPx,
+  heightPx,
+  scale,
 }: {
-  spec: ComponentStyleDirectionSpec;
-  palette?: SuggestedColorPalette;
+  html: string;
+  title: string;
+  testId: string;
+  widthPx: number;
+  heightPx: number;
+  scale: number;
 }) {
-  const accent = palette?.primaryAccent ?? "#111622";
-  const accentText = palette?.primaryAccentText ?? "#FFFFFF";
-  const border = palette?.borderSubtle ?? "#D5D1C5";
-  const radius = spec.borderRadius ?? 8;
+  const [buffer, setBuffer] = useState<{
+    activeSlot: 0 | 1;
+    activeHtml: string;
+  }>(() => ({
+    activeSlot: 0,
+    activeHtml: html,
+  }));
 
-  if (spec.targetComponent === "button" || spec.targetComponent === "cta") {
-    return (
-      <span
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          minHeight: `${Math.min(44, spec.minHeightPx ?? 36)}px`,
-          padding: `0 ${Math.max(12, spec.padding ?? 14)}px`,
-          borderRadius: `${radius}px`,
-          background: spec.targetComponent === "cta" ? accent : "#FFFFFF",
-          color: spec.targetComponent === "cta" ? accentText : "#111622",
-          border: spec.targetComponent === "cta" ? "none" : `1px solid ${border}`,
-          fontSize: "12px",
-          fontWeight: 600,
-        }}
-      >
-        {spec.targetComponent === "cta" ? "Primary Action" : "Action Button"}
-      </span>
-    );
-  }
-
-  if (spec.targetComponent === "input") {
-    return (
-      <span
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          width: "100%",
-          minHeight: "34px",
-          padding: `0 ${spec.padding ?? 10}px`,
-          borderRadius: `${radius}px`,
-          background: "#FFFFFF",
-          border: `1px solid ${border}`,
-          color: "#657082",
-          fontSize: "12px",
-        }}
-      >
-        Field preview ({radius}px radius)
-      </span>
-    );
-  }
-
-  if (spec.targetComponent === "navigation") {
-    return (
-      <div style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "12px", fontWeight: 500, color: "#111622" }}>
-        <span>Overview</span>
-        <span style={{ color: "#657082" }}>Features</span>
-        <span style={{ color: "#657082" }}>Pricing</span>
-      </div>
-    );
-  }
+  const standbySlot: 0 | 1 = buffer.activeSlot === 0 ? 1 : 0;
+  const slotHtml: [string, string] =
+    buffer.activeSlot === 0 ? [buffer.activeHtml, html] : [html, buffer.activeHtml];
 
   return (
-    <div
-      style={{
-        width: "100%",
-        padding: "10px 12px",
-        borderRadius: `${radius}px`,
-        background: palette?.surface ?? "#FFFFFF",
-        border: `1px solid ${border}`,
-        boxShadow: spec.shadowTreatment ?? "0 1px 2px rgba(17,22,34,0.04)",
-        fontSize: "12px",
-        color: palette?.textPrimary ?? "#111622",
-        fontWeight: 500,
-      }}
-    >
-      Card surface · {radius}px radius · {spec.padding ?? 20}px pad
-    </div>
+    <>
+      {([0, 1] as const).map((slot) => {
+        const isActive = buffer.activeSlot === slot;
+        const frameHtml = slotHtml[slot];
+        return (
+          <iframe
+            key={slot}
+            sandbox="allow-scripts"
+            srcDoc={frameHtml}
+            title={isActive ? title : `${title} buffer`}
+            aria-hidden={!isActive}
+            tabIndex={isActive ? 0 : -1}
+            scrolling="no"
+            onLoad={() => {
+              if (slot === standbySlot && frameHtml !== buffer.activeHtml) {
+                setBuffer({ activeSlot: standbySlot, activeHtml: frameHtml });
+              }
+            }}
+            data-testid={isActive ? testId : undefined}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: `${widthPx}px`,
+              height: `${heightPx}px`,
+              border: "none",
+              background: "transparent",
+              display: "block",
+              overflow: "hidden",
+              transform: scale < 1 ? `scale(${scale})` : undefined,
+              transformOrigin: "top left",
+              zIndex: isActive ? 2 : 1,
+              opacity: isActive ? 1 : 0,
+              pointerEvents: isActive ? "auto" : "none",
+            }}
+          />
+        );
+      })}
+    </>
   );
+}
+
+type AdvisorPresetId = "minimal" | "modern" | "high-contrast";
+
+function resolvePresetVisualSystem(
+  presetId: AdvisorPresetId,
+  alternatives: ReadonlyArray<VisualDirectionAlternative>,
+  fallbackSystem: RecommendedVisualSystem | undefined,
+): RecommendedVisualSystem | undefined {
+  const matchedAlt =
+    presetId === "minimal"
+      ? alternatives.find(
+          (alt) =>
+            alt.archetype === "minimal" || alt.archetypeLabel.toLowerCase().includes("minimal"),
+        )
+      : presetId === "modern"
+        ? alternatives.find(
+            (alt) => alt.archetype === "modern-saas" || alt.label.toLowerCase().includes("modern"),
+          )
+        : alternatives.find(
+            (alt) =>
+              alt.archetype === "premium" ||
+              alt.archetype === "luxury" ||
+              alt.label.toLowerCase().includes("high-contrast"),
+          );
+
+  if (matchedAlt) {
+    return matchedAlt.visualSystem;
+  }
+  if (!fallbackSystem) return undefined;
+
+  if (presetId === "minimal") {
+    return {
+      ...fallbackSystem,
+      id: `${fallbackSystem.id}-preset-minimal`,
+      visualDirection: "minimal",
+      visualDirectionSummary: "Minimal · Crisp off-white canvas with restrained dark CTA",
+      palette: {
+        ...fallbackSystem.palette,
+        name: "Minimal Restraint",
+        background: "#FCFBF7",
+        surface: "#FFFFFF",
+        textPrimary: "#111622",
+        textSecondary: "#4B5563",
+        primaryAccent: "#111622",
+        primaryAccentText: "#FFFFFF",
+        borderSubtle: "#E6E3DA",
+        rolesSummary: "Minimal Restraint",
+        keepCurrentPalette: false,
+      },
+    };
+  }
+
+  if (presetId === "modern") {
+    return {
+      ...fallbackSystem,
+      id: `${fallbackSystem.id}-preset-modern`,
+      visualDirection: "modern-saas",
+      visualDirectionSummary: "Modern · Slate off-white ground with cobalt CTA",
+      palette: {
+        ...fallbackSystem.palette,
+        name: "Modern Clean",
+        background: "#F8FAFC",
+        surface: "#FFFFFF",
+        textPrimary: "#0F172A",
+        textSecondary: "#475569",
+        primaryAccent: "#1D4ED8",
+        primaryAccentText: "#FFFFFF",
+        borderSubtle: "#E2E8F0",
+        rolesSummary: "Modern Clean",
+        keepCurrentPalette: false,
+      },
+    };
+  }
+
+  return {
+    ...fallbackSystem,
+    id: `${fallbackSystem.id}-preset-high-contrast`,
+    visualDirection: "premium",
+    visualDirectionSummary: "High-Contrast · Obsidian surface with crisp contrast & gold accent",
+    palette: {
+      ...fallbackSystem.palette,
+      name: "High-Contrast Executive",
+      background: "#0E1015",
+      surface: "#171A21",
+      textPrimary: "#F8FAFC",
+      textSecondary: "#CBD5E1",
+      primaryAccent: "#D4B475",
+      primaryAccentText: "#111622",
+      borderSubtle: "#2A303D",
+      rolesSummary: "High-Contrast Executive",
+      keepCurrentPalette: false,
+    },
+  };
 }
 
 export function DesignDirectionSection({
@@ -143,44 +213,29 @@ export function DesignDirectionSection({
   baselineDocument,
   currentSnapshot,
   screenshotUrl,
+  baselineImageSrc,
   issues,
   fixes = [],
   baselineScore = 0,
+  dualAxis,
   isLiveRedesignSupported = true,
   inputSource,
   sourceLabel,
   onApplyRecommendedVisualSystem,
-  onApplyAiRedesignChanges,
+  onContinueToReview,
 }: DesignDirectionSectionProps) {
   const [fetchState, setFetchState] = useState<{
     requestKey: string;
     data: DesignRecommendationSet | null;
     errorMessage: string | null;
   } | null>(null);
-  const [isDismissed, setIsDismissed] = useState<boolean>(false);
-  const [isPreviewOpen, setIsPreviewOpen] = useState<boolean>(false);
+  const [showPreviewChangesList, setShowPreviewChangesList] = useState<boolean>(false);
   const [selectedAlternativeId, setSelectedAlternativeId] = useState<string | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<VisualSystemPreviewCategory>("full-system");
+  const [selectedPresetId, setSelectedPresetId] = useState<AdvisorPresetId | null>(null);
   const [appliedBannerMessage, setAppliedBannerMessage] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState<number>(0);
   const [previewPaneWidth, setPreviewPaneWidth] = useState<number>(520);
-  const [aiRedesignState, setAiRedesignState] = useState<{
-    isOpen: boolean;
-    isGenerating: boolean;
-    error: string | null;
-    plan: AiVisualRedesignPlanResult | null;
-    keptIds: Set<string>;
-  }>({
-    isOpen: false,
-    isGenerating: false,
-    error: null,
-    plan: null,
-    keptIds: new Set(),
-  });
-  const aiCacheRef = useRef<Map<string, AiVisualRedesignPlanResult>>(new Map());
-  const aiBeforeScrollRef = useRef<HTMLDivElement | null>(null);
-  const aiAfterScrollRef = useRef<HTMLDivElement | null>(null);
-  const isSyncingAiScrollRef = useRef<boolean>(false);
+
   const previewPaneRef = useRef<HTMLDivElement | null>(null);
   const beforeScrollRef = useRef<HTMLDivElement | null>(null);
   const afterScrollRef = useRef<HTMLDivElement | null>(null);
@@ -228,7 +283,7 @@ export function DesignDirectionSection({
           const message =
             payload && "error" in payload && typeof payload.error === "string"
               ? payload.error
-              : "Unable to load design direction recommendations.";
+              : "Unable to load visual presets.";
           throw new Error(message);
         }
 
@@ -246,9 +301,7 @@ export function DesignDirectionSection({
           requestKey: requestKeyAtStart,
           data: null,
           errorMessage:
-            err instanceof Error
-              ? err.message
-              : "Unable to load design direction recommendations.",
+            err instanceof Error ? err.message : "Unable to load visual presets.",
         });
       });
 
@@ -271,29 +324,53 @@ export function DesignDirectionSection({
 
   const activeAlternative =
     vm.alternatives.find((alt) => alt.id === selectedAlternativeId) ?? vm.alternatives[0];
-  const activeVisualSystem = activeAlternative?.visualSystem ?? vm.recommendedVisualSystem;
-  const activePalette =
-    activeAlternative?.palette ?? vm.colorDirection?.card.suggestedPalette;
-  const activeRecommendedSwatches = activePalette
-    ? [
-        { role: "Background", hex: activePalette.background },
-        { role: "Surface", hex: activePalette.surface },
-        { role: "Primary Text", hex: activePalette.textPrimary },
-        { role: "Accent", hex: activePalette.primaryAccent },
-        { role: "Border", hex: activePalette.borderSubtle },
-      ]
-    : (vm.colorDirection?.recommendedSwatches ?? []);
+  const inferredPresetId: AdvisorPresetId =
+    activeAlternative?.archetype === "minimal"
+      ? "minimal"
+      : activeAlternative?.archetype === "modern-saas"
+        ? "modern"
+        : activeAlternative?.archetype === "premium" || activeAlternative?.archetype === "luxury"
+          ? "high-contrast"
+          : "minimal";
+  const effectivePresetId: AdvisorPresetId = selectedPresetId ?? inferredPresetId;
+  const activeVisualSystem =
+    selectedPresetId !== null
+      ? resolvePresetVisualSystem(selectedPresetId, vm.alternatives, vm.recommendedVisualSystem)
+      : (activeAlternative?.visualSystem ?? vm.recommendedVisualSystem);
+
+  const applyAdvisorPreset = (presetId: AdvisorPresetId) => {
+    setSelectedPresetId(presetId);
+    const matchingAlternative =
+      presetId === "minimal"
+        ? vm.alternatives.find(
+            (alt) =>
+              alt.archetype === "minimal" || alt.archetypeLabel.toLowerCase().includes("minimal"),
+          )
+        : presetId === "modern"
+          ? vm.alternatives.find(
+              (alt) =>
+                alt.archetype === "modern-saas" || alt.label.toLowerCase().includes("modern"),
+            )
+          : vm.alternatives.find(
+              (alt) =>
+                alt.archetype === "premium" ||
+                alt.archetype === "luxury" ||
+                alt.label.toLowerCase().includes("high-contrast"),
+            );
+    setSelectedAlternativeId(matchingAlternative?.id ?? null);
+  };
 
   const previewBundle = useMemo(() => {
-    if (!isPreviewOpen || !activeVisualSystem) return null;
+    if (!activeVisualSystem) return null;
     return buildVisualSystemPreviewBundle({
       visualSystem: activeVisualSystem,
       projectName,
       baseDocument: document,
       baselineDocument,
+      baselineImageSrc,
       currentSnapshot,
       existingFixes: fixes,
-      category: selectedCategory,
+      category: "full-system",
       recommendationIds: {
         ...(vm.colorDirection?.card.id ? { color: vm.colorDirection.card.id } : {}),
         ...(vm.typographyDirection?.card.id ? { typography: vm.typographyDirection.card.id } : {}),
@@ -301,7 +378,6 @@ export function DesignDirectionSection({
       },
     });
   }, [
-    isPreviewOpen,
     activeVisualSystem,
     vm.colorDirection,
     vm.typographyDirection,
@@ -309,13 +385,12 @@ export function DesignDirectionSection({
     projectName,
     document,
     baselineDocument,
+    baselineImageSrc,
     currentSnapshot,
     fixes,
-    selectedCategory,
   ]);
 
   useEffect(() => {
-    if (!isPreviewOpen) return;
     const el = previewPaneRef.current;
     if (!el) return;
 
@@ -333,7 +408,7 @@ export function DesignDirectionSection({
     const observer = new ResizeObserver(updateWidth);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [isPreviewOpen]);
+  }, [previewBundle]);
 
   function handlePreviewScrollSync(src: "before" | "after") {
     if (isSyncingScrollRef.current) return;
@@ -359,220 +434,83 @@ export function DesignDirectionSection({
       previewBundle.beforeSnapshot.revision === 0 &&
       !isWebsiteCapturedHtml,
   );
-  const activeCategoryLabel =
-    PREVIEW_CATEGORY_OPTIONS.find((opt) => opt.id === selectedCategory)?.label ?? "Full System";
 
-  const activeAiPlan = aiRedesignState.plan;
-  const aiPreview = useMemo(() => {
-    if (!aiRedesignState.isOpen || !activeAiPlan) return null;
-    return buildAiRedesignPreviewSnapshots({
-      projectName,
-      baseDocument: document,
-      baselineDocument,
-      currentSnapshot,
-      acceptedChanges: activeAiPlan.acceptedChanges,
-      keptChangeIds: aiRedesignState.keptIds,
-    });
-  }, [
-    aiRedesignState.isOpen,
-    aiRedesignState.keptIds,
-    activeAiPlan,
-    projectName,
-    document,
-    baselineDocument,
-    currentSnapshot,
-  ]);
-
-  function handleAiScrollSync(src: "before" | "after") {
-    if (isSyncingAiScrollRef.current) return;
-    const from = src === "before" ? aiBeforeScrollRef.current : aiAfterScrollRef.current;
-    const to = src === "before" ? aiAfterScrollRef.current : aiBeforeScrollRef.current;
-    if (!from || !to) return;
-    isSyncingAiScrollRef.current = true;
-    to.scrollTop = from.scrollTop;
-    requestAnimationFrame(() => {
-      isSyncingAiScrollRef.current = false;
-    });
-  }
-
-  async function handleGenerateAiRedesign() {
-    if (!activeVisualSystem) return;
-    const activeDoc = currentSnapshot?.document ?? document;
-    const rev = currentSnapshot?.revision ?? 0;
-    const dirLabel =
-      activeAlternative?.archetypeLabel ?? vm.archetypeLabel ?? activeVisualSystem.visualDirectionSummary;
-    const cacheKey = `${projectId}:${auditId}:${source}:${activeVisualSystem.id}:${rev}`;
-
-    const cached = aiCacheRef.current.get(cacheKey);
-    if (cached) {
-      setAiRedesignState({
-        isOpen: true,
-        isGenerating: false,
-        error: null,
-        plan: cached,
-        keptIds: new Set(cached.acceptedChanges.map((c) => c.id)),
-      });
-      return;
-    }
-
-    setAiRedesignState({
-      isOpen: true,
-      isGenerating: true,
-      error: null,
-      plan: null,
-      keptIds: new Set(),
-    });
-
-    try {
-      const apiBody = buildAiVisualRedesignApiRequest({
-        projectId,
-        projectName,
-        auditId,
-        inputType: source,
-        document: activeDoc,
-        issues,
-        existingFixes: fixes,
-        selectedVisualSystem: activeVisualSystem,
-        selectedDirectionLabel: dirLabel,
-        whyThisDirection: vm.whyThisDirection,
-        alternativeId: activeAlternative?.id,
-        designGoals: vm.designGoals,
-        pageTitle,
-        sourceLabel,
-      });
-
-      const res = await fetch("/api/ai-visual-redesign", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(apiBody),
-      });
-
-      const payload = (await res.json().catch(() => null)) as
-        | AiVisualRedesignPlanResult
-        | { error?: string }
-        | null;
-
-      if (!res.ok || !payload || !("acceptedChanges" in payload)) {
-        const msg =
-          payload && "error" in payload && typeof payload.error === "string"
-            ? payload.error
-            : "Some AI suggestions could not be safely applied.";
-        throw new Error(msg);
-      }
-
-      aiCacheRef.current.set(cacheKey, payload);
-      setAiRedesignState({
-        isOpen: true,
-        isGenerating: false,
-        error: null,
-        plan: payload,
-        keptIds: new Set(payload.acceptedChanges.map((c) => c.id)),
-      });
-    } catch (err) {
-      setAiRedesignState({
-        isOpen: true,
-        isGenerating: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : "Some AI suggestions could not be safely applied.",
-        plan: null,
-        keptIds: new Set(),
-      });
-    }
-  }
-
-  if (isDismissed) {
-    return (
-      <section aria-label="Design Direction" className="dd-section-wrap" data-testid="design-direction-section">
-        <div className="dd-collapsed-bar">
-          <div>
-            <strong style={{ fontSize: "13.5px", color: "#111622" }}>Design Direction</strong>
-            <span style={{ fontSize: "13px", color: "#5c6472", marginLeft: "10px" }}>
-              Keeping current design untouched.
-            </span>
-          </div>
-          <button
-            type="button"
-            className="dd-btn-secondary"
-            onClick={() => setIsDismissed(false)}
-          >
-            Show Design Direction
-          </button>
-        </div>
-      </section>
-    );
-  }
+  const overallDisplay = dualAxis?.overall ?? baselineScore;
+  const presetDisplayLabel =
+    effectivePresetId === "high-contrast"
+      ? "High-Contrast"
+      : effectivePresetId === "modern"
+        ? "Modern"
+        : "Minimal";
+  const hasApplyableChanges = Boolean(
+    isLiveRedesignSupported &&
+      previewBundle &&
+      previewBundle.compileResult.changedPropertyCount > 0,
+  );
 
   return (
     <section
       aria-labelledby="design-direction-heading"
       className="dd-section-wrap"
       data-testid="design-direction-section"
+      style={{ paddingTop: "18px" }}
     >
       <div className="dd-shell">
-        <header className="dd-header">
-          <div>
-            <p className="dd-eyebrow">Design Advisor</p>
-            <h2 id="design-direction-heading" className="dd-title">
-              {vm.status === "ready" && vm.archetypeLabel
-                ? vm.keepCurrentDesignRecommended
-                  ? `Recommended: Keep Current ${vm.archetypeLabel} System`
-                  : `Recommended visual direction: ${vm.archetypeLabel}`
-                : "Design Direction"}
-            </h2>
-            <p className="dd-subtitle">
-              Context-aware visual system guidance grounded in measured contrast, typography, structure, and brand evidence.
-            </p>
-            {vm.status === "ready" && (
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
-                <span
-                  data-testid="advisor-confidence-badge"
-                  className={`dd-pill ${vm.confidenceTier === "high" ? "dd-pill-accent" : ""}`}
+        {/* TOP: Compact score summary + 3 presets */}
+        <header
+          className="dd-header"
+          style={{ alignItems: "center", paddingBottom: "14px", marginBottom: "16px" }}
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <h2 id="design-direction-heading" className="dd-title" style={{ margin: 0, fontSize: "18px" }}>
+                Visual Preview
+              </h2>
+              {(overallDisplay > 0 || dualAxis) && (
+                <div
+                  data-testid="design-direction-score-summary"
+                  style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}
                 >
-                  Confidence:{" "}
-                  {vm.confidenceTier === "high"
-                    ? "High"
-                    : vm.confidenceTier === "medium"
-                      ? "Medium"
-                      : "Low"}{" "}
-                  ({vm.confidencePercent}%)
-                </span>
-                {vm.designGoals.map((goal) => (
-                  <span key={goal.goal} className="dd-pill" title={goal.evidence}>
-                    Goal · {goal.label} ({Math.round(goal.confidence * 100)}%)
-                  </span>
-                ))}
-              </div>
-            )}
+                  <span className="dd-pill">Overall {overallDisplay}/100</span>
+                  {dualAxis && (
+                    <>
+                      <span className="dd-pill">UI {dualAxis.uiScore}</span>
+                      <span className="dd-pill">UX {dualAxis.uxScore}</span>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+            <p className="dd-subtitle">
+              Choose a preset to preview visual styling with your original layout intact.
+            </p>
           </div>
 
-          <div className="dd-actions">
-            <button
-              type="button"
-              className="dd-btn-secondary"
-              onClick={() => {
-                setIsPreviewOpen(false);
-                setIsDismissed(true);
-              }}
+          {vm.status === "ready" && (
+            <div
+              className="dd-preset-tabs"
+              role="group"
+              aria-label="Design preset"
+              data-testid="design-preset-controls"
             >
-              Keep Current Design
-            </button>
-            <button
-              type="button"
-              className="dd-btn-primary"
-              data-testid="preview-recommended-system-btn"
-              disabled={!activeVisualSystem || vm.status !== "ready"}
-              onClick={() => {
-                if (activeVisualSystem) {
-                  setAppliedBannerMessage(null);
-                  setIsPreviewOpen(true);
-                }
-              }}
-            >
-              {isPreviewOpen ? "Visual Preview Open ✓" : "Preview Recommended System"}
-            </button>
-          </div>
+              {([
+                ["minimal", "Minimal"],
+                ["modern", "Modern"],
+                ["high-contrast", "High-Contrast"],
+              ] as const).map(([presetId, label]) => (
+                <button
+                  key={presetId}
+                  type="button"
+                  className="dd-preset-tab"
+                  data-testid={`preset-${presetId}`}
+                  aria-pressed={effectivePresetId === presetId}
+                  onClick={() => applyAdvisorPreset(presetId)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </header>
 
         {appliedBannerMessage && (
@@ -585,102 +523,65 @@ export function DesignDirectionSection({
           </div>
         )}
 
-        {isPreviewOpen && previewBundle && activeVisualSystem && (
+        {vm.status === "loading" && (
+          <div aria-busy="true" data-testid="design-direction-loading">
+            <p style={{ margin: "0 0 12px", fontSize: "13px", color: "#5c6472" }}>
+              Preparing visual preview...
+            </p>
+            <div className="dd-skeleton-grid">
+              <div className="dd-skeleton-card" />
+              <div className="dd-skeleton-card" />
+            </div>
+          </div>
+        )}
+
+        {vm.status === "error" && (
+          <div role="alert" data-testid="design-direction-error" className="dd-banner dd-banner-error">
+            <span>{vm.errorMessage}</span>
+            <button
+              type="button"
+              className="dd-btn-secondary"
+              onClick={() => setRetryNonce((n) => n + 1)}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {vm.status === "empty" && (
+          <div
+            data-testid="design-direction-empty"
+            style={{
+              background: "#fcfbf7",
+              border: "1px dashed #d5d1c5",
+              borderRadius: "12px",
+              padding: "24px",
+              textAlign: "center",
+            }}
+          >
+            <p style={{ margin: "0 0 4px", fontSize: "14px", fontWeight: 600, color: "#111622" }}>
+              Preview unavailable for this input
+            </p>
+            <p style={{ margin: 0, fontSize: "13px", color: "#5c6472" }}>
+              Import a Figma frame or structured page to preview visual presets.
+            </p>
+          </div>
+        )}
+
+        {/* MIDDLE: Side-by-side BEFORE / AFTER preview + BOTTOM: Single primary CTA */}
+        {vm.status === "ready" && previewBundle && activeVisualSystem && (
           <div
             className="dd-preview-studio"
             data-testid="design-direction-preview-studio"
+            style={{ marginBottom: 0 }}
           >
-            <div className="dd-preview-studio-top">
-              <div>
-                <p className="dd-card-kicker" style={{ color: "#166534" }}>
-                  Live Visual System Preview · Non-Destructive Draft
-                </p>
-                <h3 style={{ margin: "3px 0 4px", fontSize: "17px", fontWeight: 700, color: "#111622" }}>
-                  Before → After ({activeCategoryLabel})
-                </h3>
-                <p style={{ margin: 0, fontSize: "12.5px", color: "#5c6472", lineHeight: 1.45 }}>
-                  {previewBundle.compileResult.summaryMessage}
-                  {baselineScore > 0
-                    ? ` Audit score stays ${baselineScore}/100 until you apply, approve, and validate.`
-                    : ""}
-                </p>
-              </div>
-              <div className="dd-actions">
-                <button
-                  type="button"
-                  className="dd-btn-secondary"
-                  data-testid="preview-cancel-btn"
-                  onClick={() => setIsPreviewOpen(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="dd-btn-primary"
-                  data-testid="apply-recommended-system-btn"
-                  disabled={
-                    !isLiveRedesignSupported ||
-                    previewBundle.compileResult.changedPropertyCount === 0
-                  }
-                  onClick={() => {
-                    if (onApplyRecommendedVisualSystem) {
-                      onApplyRecommendedVisualSystem(previewBundle.compileResult);
-                    }
-                    setAppliedBannerMessage(
-                      `Staged ${previewBundle.compileResult.changedPropertyCount} ${activeCategoryLabel.toLowerCase()} change${previewBundle.compileResult.changedPropertyCount === 1 ? "" : "s"} into Updated Design. Review, approve, and validate above to update your score.`,
-                    );
-                    setIsPreviewOpen(false);
-                  }}
-                >
-                  Apply Recommended System
-                </button>
-              </div>
-            </div>
-
-            <div className="dd-preview-controls">
-              <div
-                className="dd-category-tabs"
-                role="group"
-                aria-label="Visual system preview category"
-              >
-                {PREVIEW_CATEGORY_OPTIONS.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    className="dd-category-tab"
-                    data-testid={`preview-category-${option.id}`}
-                    aria-pressed={selectedCategory === option.id}
-                    onClick={() => setSelectedCategory(option.id)}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <span className="dd-pill">
-                  {previewBundle.compileResult.changedElementCount} elements updated
-                </span>
-                <span className="dd-pill dd-pill-accent">
-                  {previewBundle.compileResult.changedPropertyCount} token changes
-                </span>
-                {previewBundle.compileResult.preservedAccessibilityFixes.length > 0 && (
-                  <span className="dd-pill dd-pill-accent">
-                    {previewBundle.compileResult.preservedAccessibilityFixes.length} accessibility fix
-                    {previewBundle.compileResult.preservedAccessibilityFixes.length === 1 ? "" : "es"} preserved
-                  </span>
-                )}
-              </div>
-            </div>
-
             <div className="dd-preview-compare-grid">
               {/* BEFORE */}
               <div className="dd-preview-pane" data-testid="design-direction-preview-before">
                 <div className="dd-preview-pane-head">
                   <span className="dd-preview-badge-before">BEFORE · Current Design</span>
                   <span style={{ fontSize: "11.5px", color: "#657082" }}>
-                    rev #{previewBundle.beforeSnapshot.revision}
-                    {baselineScore > 0 ? ` · ${baselineScore}/100` : ""}
+                    {overallDisplay > 0 ? `${overallDisplay}/100` : "Original"}
                   </span>
                 </div>
 
@@ -744,10 +645,10 @@ export function DesignDirectionSection({
               <div className="dd-preview-pane" data-testid="design-direction-preview-after">
                 <div className="dd-preview-pane-head">
                   <span className="dd-preview-badge-after">
-                    AFTER · {activeCategoryLabel} Preview
+                    AFTER · {presetDisplayLabel} Preview
                   </span>
                   <span style={{ fontSize: "11.5px", color: "#166534", fontWeight: 600 }}>
-                    Draft preview · unapplied
+                    Draft preview
                   </span>
                 </div>
 
@@ -767,945 +668,111 @@ export function DesignDirectionSection({
                       background: previewBundle.afterSnapshot.document.backgroundColor || "#ffffff",
                     }}
                   >
-                    <iframe
-                      sandbox="allow-scripts"
-                      srcDoc={previewBundle.afterSnapshot.html}
-                      title={`After preview (${activeCategoryLabel}) for ${projectName}`}
-                      scrolling="no"
-                      data-testid="design-direction-after-iframe"
-                      style={{
-                        width: `${targetIntrinsicW}px`,
-                        height: `${targetIntrinsicH}px`,
-                        border: "none",
-                        background: "#ffffff",
-                        display: "block",
-                        overflow: "hidden",
-                        transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
-                        transformOrigin: "top left",
-                      }}
+                    <BufferedDesignIframe
+                      html={previewBundle.afterSnapshot.html}
+                      title={`After preview (${presetDisplayLabel}) for ${projectName}`}
+                      testId="design-direction-after-iframe"
+                      widthPx={targetIntrinsicW}
+                      heightPx={targetIntrinsicH}
+                      scale={previewScale}
                     />
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="dd-preview-meta-row">
-              {previewBundle.compileResult.structuredChanges.length > 0 && (
-                <div className="dd-preview-change-strip" data-testid="preview-structured-changes">
-                  {previewBundle.compileResult.structuredChanges.slice(0, 8).map((change, idx) => (
-                    <span key={`${change.elementId}-${change.propertyPath}-${idx}`} className="dd-pill">
-                      {change.elementLabel.slice(0, 24)} · {change.propertyPath}:{" "}
-                      {change.originalValue} → {change.updatedValue}
-                    </span>
-                  ))}
-                  {previewBundle.compileResult.structuredChanges.length > 8 && (
-                    <span className="dd-pill">
-                      +{previewBundle.compileResult.structuredChanges.length - 8} more
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {!isLiveRedesignSupported && (
-                <div className="dd-banner dd-banner-caution" style={{ marginBottom: 0 }}>
-                  Editable reconstruction is not available for this raw raster input, so visual-system changes cannot be applied to an editable tree.
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {vm.status === "loading" && (
-          <div aria-busy="true" data-testid="design-direction-loading">
-            <p style={{ margin: "0 0 12px", fontSize: "13px", color: "#5c6472" }}>
-              Analyzing measured color, typography, component, and contextual design signals...
-            </p>
-            <div className="dd-skeleton-grid">
-              <div className="dd-skeleton-card" />
-              <div className="dd-skeleton-card" />
-            </div>
-          </div>
-        )}
-
-        {vm.status === "error" && (
-          <div role="alert" data-testid="design-direction-error" className="dd-banner dd-banner-error">
-            <span>{vm.errorMessage}</span>
-            <button
-              type="button"
-              className="dd-btn-secondary"
-              onClick={() => setRetryNonce((n) => n + 1)}
-            >
-              Retry
-            </button>
-          </div>
-        )}
-
-        {vm.status === "empty" && (
-          <div
-            data-testid="design-direction-empty"
-            style={{
-              background: "#fcfbf7",
-              border: "1px dashed #d5d1c5",
-              borderRadius: "12px",
-              padding: "24px",
-              textAlign: "center",
-            }}
-          >
-            <p style={{ margin: "0 0 4px", fontSize: "14px", fontWeight: 600, color: "#111622" }}>
-              No design direction recommendations available
-            </p>
-            <p style={{ margin: 0, fontSize: "13px", color: "#5c6472" }}>
-              Run or import a design with extractable visual structure to inspect palette, type, and style guidance.
-            </p>
-          </div>
-        )}
-
-        {vm.status === "ready" && (
-          <>
-            {vm.isLowConfidence && vm.lowConfidenceNotice && (
-              <div
-                role="status"
-                data-testid="design-direction-low-confidence"
-                className="dd-banner dd-banner-caution"
-              >
-                <strong>Conservative guidance ({vm.confidencePercent}% confidence):</strong>{" "}
-                {vm.lowConfidenceNotice}
-              </div>
-            )}
-
-            {(vm.whyThisDirection || vm.advisorRationale) && (
-              <div className="dd-advisor-overview" data-testid="advisor-why-section">
-                <div>
-                  <p className="dd-card-kicker" style={{ marginBottom: "4px" }}>
-                    Why This Direction
-                  </p>
-                  {vm.whyThisDirection && (
-                    <p style={{ margin: 0, fontSize: "13.5px", color: "#111622", lineHeight: 1.55 }}>
-                      {vm.whyThisDirection}
-                    </p>
-                  )}
-                </div>
-                {vm.advisorRationale && (
-                  <div className="dd-evidence-block" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
-                    <div>
-                      <strong>Observation:</strong> {vm.advisorRationale.observation}
-                    </div>
-                    <div>
-                      <strong>Why it matters:</strong> {vm.advisorRationale.whyItMatters}
-                    </div>
-                    <div>
-                      <strong>Direction:</strong> {vm.advisorRationale.recommendedDirection}
-                    </div>
-                    <div>
-                      <strong>Expected effect:</strong> {vm.advisorRationale.expectedEffect}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {(vm.strengths.length > 0 || vm.avoid.length > 0) && (
-              <div className="dd-advisor-pillars">
-                {vm.strengths.length > 0 && (
-                  <div className="dd-pillar-card dd-pillar-strengths" data-testid="advisor-strengths-card">
-                    <p className="dd-card-kicker" style={{ color: "#166534", marginBottom: "8px" }}>
-                      Keep These Strengths
-                    </p>
-                    <ul className="dd-list" style={{ color: "#14532d" }}>
-                      {vm.strengths.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {vm.avoid.length > 0 && (
-                  <div className="dd-pillar-card dd-pillar-avoid" data-testid="advisor-avoid-card">
-                    <p className="dd-card-kicker" style={{ color: "#92400e", marginBottom: "8px" }}>
-                      Avoid
-                    </p>
-                    <ul className="dd-list" style={{ color: "#78350f" }}>
-                      {vm.avoid.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="dd-grid">
-              {/* 1. Color Direction */}
-              {vm.colorDirection && (
-                <article
-                  className="dd-card dd-card-wide"
-                  data-testid="rec-card-color-direction"
-                >
-                  <div className="dd-card-top">
-                    <div>
-                      <p className="dd-card-kicker">01 · Color Direction</p>
-                      <h3 className="dd-card-heading">
-                        {activePalette?.rolesSummary ?? vm.colorDirection.recommendedRolesSummary}
-                      </h3>
-                    </div>
-                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                      {activePalette?.keepCurrentPalette && (
-                        <span className="dd-pill dd-pill-accent">Keep Current Palette</span>
-                      )}
-                      <span className="dd-pill dd-pill-accent">
-                        Contrast:{" "}
-                        {activeVisualSystem
-                          ? `${activeVisualSystem.constraintsVerified.minBodyContrastRatio}:1 body · ${activeVisualSystem.constraintsVerified.minCtaContrastRatio}:1 CTA`
-                          : vm.colorDirection.verifiedContrastText}
-                      </span>
-                      <span className="dd-pill">
-                        Confidence{" "}
-                        {vm.colorDirection.card.confidenceTier === "high"
-                          ? "High"
-                          : vm.colorDirection.card.confidenceTier === "medium"
-                            ? "Medium"
-                            : "Low"}{" "}
-                        ({Math.round(vm.colorDirection.card.confidence * 100)}%)
-                      </span>
-                    </div>
-                  </div>
-
-                  {vm.alternatives.length > 1 && (
-                    <div
-                      className="dd-alt-switcher"
-                      role="group"
-                      aria-label="Color and visual direction alternatives"
-                      data-testid="advisor-alternatives"
-                    >
-                      {vm.alternatives.map((alt) => {
-                        const isSelected = activeAlternative?.id === alt.id;
-                        return (
-                          <button
-                            key={alt.id}
-                            type="button"
-                            className="dd-alt-btn"
-                            aria-pressed={isSelected}
-                            data-testid={`alternative-option-${alt.id}`}
-                            onClick={() => setSelectedAlternativeId(alt.id)}
-                          >
-                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
-                              <strong style={{ fontSize: "12.5px", color: "#111622" }}>
-                                {alt.label}
-                              </strong>
-                              <div style={{ display: "inline-flex", gap: "3px" }} aria-hidden="true">
-                                {[alt.palette.background, alt.palette.surface, alt.palette.primaryAccent].map((hex, idx) => (
-                                  <span
-                                    key={`${alt.id}-dot-${idx}`}
-                                    style={{
-                                      width: "11px",
-                                      height: "11px",
-                                      borderRadius: "999px",
-                                      background: hex,
-                                      border: "1px solid rgba(17,22,34,0.2)",
-                                    }}
-                                  />
-                                ))}
-                              </div>
-                            </div>
-                            <span style={{ fontSize: "11.5px", color: "#3c4453", fontWeight: 600 }}>
-                              {alt.summary}
-                            </span>
-                            <span style={{ fontSize: "11px", color: "#5c6472", lineHeight: 1.35 }}>
-                              {alt.whenToChoose}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  <div className="dd-palette-compare">
-                    <div className="dd-palette-box" data-testid="current-palette-swatches">
-                      <p className="dd-palette-box-title">Current Measured Palette</p>
-                      <div className="dd-swatch-grid">
-                        {vm.colorDirection.currentSwatches.map((swatch) => (
-                          <div key={`cur-${swatch.role}-${swatch.hex}`} className="dd-swatch-item">
-                            <span
-                              className="dd-swatch-chip"
-                              style={{ background: swatch.hex }}
-                              aria-hidden="true"
-                            />
-                            <div>
-                              <span className="dd-swatch-role">{swatch.role}</span>
-                              <span className="dd-swatch-hex">{swatch.hex}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="dd-palette-box" data-testid="recommended-palette-swatches">
-                      <p className="dd-palette-box-title">
-                        {activeAlternative?.isPrimaryRecommended
-                          ? "Recommended Palette"
-                          : `Selected Direction (${activeAlternative?.label ?? "Alternative"})`}
-                      </p>
-                      <div className="dd-swatch-grid">
-                        {activeRecommendedSwatches.map((swatch) => (
-                          <div key={`rec-${swatch.role}-${swatch.hex}`} className="dd-swatch-item">
-                            <span
-                              className="dd-swatch-chip"
-                              style={{ background: swatch.hex }}
-                              aria-hidden="true"
-                            />
-                            <div>
-                              <span className="dd-swatch-role">{swatch.role}</span>
-                              <span className="dd-swatch-hex">{swatch.hex}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {activePalette?.tokens && activePalette.tokens.length > 0 && (
-                    <div className="dd-token-grid" data-testid="semantic-color-tokens">
-                      {activePalette.tokens.map((token) => (
-                        <div key={`tok-${token.role}`} className="dd-token-card" title={token.reason}>
-                          <span
-                            className="dd-swatch-chip"
-                            style={{ background: token.hex, width: "20px", height: "20px" }}
-                            aria-hidden="true"
-                          />
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#111622" }}>
-                              {token.role} · <span className="dd-swatch-hex" style={{ display: "inline" }}>{token.hex}</span>
-                            </div>
-                            <div style={{ fontSize: "10.5px", color: "#5c6472" }}>
-                              {token.contrastRatio !== undefined ? `${token.contrastRatio}:1 · ` : ""}
-                              {token.semanticRole}
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="dd-evidence-block">
-                    <div>
-                      <strong>Measured evidence:</strong> {vm.colorDirection.card.measuredEvidence}
-                    </div>
-                    <div style={{ marginTop: "4px" }}>
-                      <strong>Recommendation:</strong> {vm.colorDirection.card.recommendation}
-                    </div>
-                    <div style={{ marginTop: "4px" }}>
-                      <strong>Why this works:</strong> {vm.colorDirection.card.rationale}
-                    </div>
-                  </div>
-                </article>
-              )}
-
-              {/* 2. Typography Direction */}
-              {vm.typographyDirection && (
-                <article className="dd-card" data-testid="rec-card-typography-direction">
-                  <div className="dd-card-top">
-                    <div>
-                      <p className="dd-card-kicker">02 · Typography Direction</p>
-                      <h3 className="dd-card-heading">
-                        {vm.typographyDirection.spec.headingScaleRatio}× Type Hierarchy
-                      </h3>
-                    </div>
-                    <span className="dd-pill">
-                      Heading {vm.typographyDirection.spec.headingWeight} · Body{" "}
-                      {vm.typographyDirection.spec.bodyWeight}
-                    </span>
-                  </div>
-
-                  <div className="dd-type-specimen">
-                    <div
-                      style={{
-                        fontSize: `${Math.min(30, vm.typographyDirection.spec.recommendedHeadingSize)}px`,
-                        fontWeight: vm.typographyDirection.spec.headingWeight,
-                        lineHeight: 1.15,
-                        color: "#111622",
-                      }}
-                    >
-                      Heading ({vm.typographyDirection.spec.recommendedHeadingSize}px)
-                    </div>
-                    <div
-                      style={{
-                        fontSize: `${vm.typographyDirection.spec.recommendedBodySize}px`,
-                        fontWeight: vm.typographyDirection.spec.bodyWeight,
-                        lineHeight: 1.5,
-                        color: "#3c4453",
-                      }}
-                    >
-                      Body copy specimen ({vm.typographyDirection.spec.recommendedBodySize}px) — clear reading rhythm against calm neutral surfaces.
-                    </div>
-                    <div>
-                      <span
-                        style={{
-                          display: "inline-block",
-                          padding: "6px 12px",
-                          borderRadius: "7px",
-                          background: activePalette?.primaryAccent ?? "#111622",
-                          color: activePalette?.primaryAccentText ?? "#FFFFFF",
-                          fontSize: `${vm.typographyDirection.spec.recommendedButtonSize}px`,
-                          fontWeight: 600,
-                        }}
-                      >
-                        CTA ({vm.typographyDirection.spec.recommendedButtonSize}px)
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="dd-type-metrics">
-                    <span className="dd-pill">
-                      Current heading: {vm.typographyDirection.currentHeadingPx !== undefined ? `${vm.typographyDirection.currentHeadingPx}px` : "Unmeasured"}
-                    </span>
-                    <span className="dd-pill">
-                      Current body: {vm.typographyDirection.currentBodyPx !== undefined ? `${vm.typographyDirection.currentBodyPx}px` : "Unmeasured"}
-                    </span>
-                    {vm.typographyDirection.currentScaleRatio !== undefined && (
-                      <span className="dd-pill">
-                        Current ratio: {vm.typographyDirection.currentScaleRatio}×
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="dd-evidence-block">
-                    <div>
-                      <strong>Measured hierarchy:</strong> {vm.typographyDirection.card.measuredEvidence}
-                    </div>
-                    <div style={{ marginTop: "4px" }}>
-                      <strong>Direction:</strong> {vm.typographyDirection.spec.hierarchyRule}
-                    </div>
-                    {vm.typographyDirection.spec.lineHeightStrategy && (
-                      <div style={{ marginTop: "4px" }}>
-                        <strong>Line height &amp; weight:</strong> {vm.typographyDirection.spec.lineHeightStrategy} · {vm.typographyDirection.spec.weightStrategy}
-                      </div>
-                    )}
-                    {vm.typographyDirection.spec.fontPairingSuggestion && (
-                      <div style={{ marginTop: "4px" }}>
-                        <strong>Optional pairing:</strong> {vm.typographyDirection.spec.fontPairingSuggestion}
-                      </div>
-                    )}
-                    <div style={{ marginTop: "4px" }}>
-                      <strong>Why this works:</strong> {vm.typographyDirection.card.rationale}
-                    </div>
-                  </div>
-                </article>
-              )}
-
-              {/* 3. Visual Style */}
-              {vm.visualStyle && (
-                <article className="dd-card" data-testid="rec-card-visual-style">
-                  <div className="dd-card-top">
-                    <div>
-                      <p className="dd-card-kicker">03 · Visual Style</p>
-                      <h3 className="dd-card-heading">{vm.visualStyle.archetypeLabel}</h3>
-                    </div>
-                    <span className="dd-pill">
-                      Confidence {Math.round(vm.visualStyle.card.confidence * 100)}%
-                    </span>
-                  </div>
-
-                  <div
-                    style={{
-                      background: "#ffffff",
-                      border: "1px solid #e6e3da",
-                      borderRadius: "10px",
-                      padding: "12px 14px",
-                    }}
-                  >
-                    <p style={{ margin: "0 0 6px", fontSize: "12px", fontWeight: 600, color: "#111622" }}>
-                      Observed Fit Signals
-                    </p>
-                    <ul className="dd-list">
-                      {vm.visualStyle.fitSignals.map((sig) => (
-                        <li key={sig}>{sig}</li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className="dd-evidence-block">
-                    <div>
-                      <strong>Current state:</strong> {vm.visualStyle.card.currentState}
-                    </div>
-                    <div style={{ marginTop: "4px" }}>
-                      <strong>Recommendation:</strong> {vm.visualStyle.card.recommendation}
-                    </div>
-                    <div style={{ marginTop: "4px" }}>
-                      <strong>Rationale:</strong> {vm.visualStyle.card.rationale}
-                    </div>
-                  </div>
-                </article>
-              )}
-
-              {/* 4. Component Style */}
-              {vm.componentStyle && (
-                <article
-                  className={`dd-card ${vm.brandLogoDirection ? "" : "dd-card-wide"}`}
-                  data-testid="rec-card-component-style"
-                >
-                  <div className="dd-card-top">
-                    <div>
-                      <p className="dd-card-kicker">04 · Component Style</p>
-                      <h3 className="dd-card-heading">Control &amp; Surface Tokens</h3>
-                    </div>
-                    <span className="dd-pill">
-                      {vm.componentStyle.items.length} component targets
-                    </span>
-                  </div>
-
-                  <div className="dd-component-list">
-                    {vm.componentStyle.items.map((comp) => (
-                      <div key={comp.targetComponent} className="dd-component-item">
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                          <strong style={{ fontSize: "12.5px", color: "#111622" }}>
-                            {COMPONENT_DISPLAY_LABELS[comp.targetComponent]}
-                          </strong>
-                          <span className="dd-swatch-hex">
-                            {[
-                              comp.borderRadius !== undefined ? `r:${comp.borderRadius}px` : null,
-                              comp.minHeightPx !== undefined ? `h:≥${comp.minHeightPx}px` : null,
-                              comp.padding !== undefined ? `p:${comp.padding}px` : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </span>
-                        </div>
-                        <div className="dd-component-preview-stage">
-                          <ComponentMiniPreview spec={comp} palette={activePalette} />
-                        </div>
-                        {comp.spacingNote && (
-                          <p style={{ margin: 0, fontSize: "12px", color: "#5c6472", lineHeight: 1.4 }}>
-                            {comp.spacingNote}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="dd-evidence-block">
-                    <div>
-                      <strong>Measured evidence:</strong> {vm.componentStyle.card.measuredEvidence}
-                    </div>
-                    <div style={{ marginTop: "4px" }}>
-                      <strong>Why this works:</strong> {vm.componentStyle.card.rationale}
-                    </div>
-                  </div>
-                </article>
-              )}
-
-              {/* 5. Brand / Logo Direction — rendered ONLY when brandLogoDirection exists */}
-              {vm.brandLogoDirection && (
-                <article className="dd-card" data-testid="rec-card-brand-logo-direction">
-                  <div className="dd-card-top">
-                    <div>
-                      <p className="dd-card-kicker">05 · Brand / Logo Direction</p>
-                      <h3 className="dd-card-heading">Header Mark &amp; Clearspace</h3>
-                    </div>
-                    <span className="dd-pill">
-                      Surface: {vm.brandLogoDirection.spec.surfaceCompatibility}
-                    </span>
-                  </div>
-
-                  <div className="dd-type-metrics">
-                    <span className="dd-pill">
-                      Placement: {vm.brandLogoDirection.spec.detectedPlacement}
-                    </span>
-                    <span className="dd-pill">
-                      Scale: {vm.brandLogoDirection.spec.measuredScaleNote}
-                    </span>
-                    <span className="dd-pill">
-                      Contrast: {vm.brandLogoDirection.spec.contrastStatus}
-                    </span>
-                  </div>
-
-                  <div
-                    style={{
-                      background: "#ffffff",
-                      border: "1px solid #e6e3da",
-                      borderRadius: "10px",
-                      padding: "12px 14px",
-                    }}
-                  >
-                    <p style={{ margin: "0 0 6px", fontSize: "12px", fontWeight: 600, color: "#111622" }}>
-                      Clear-Space, Balance &amp; Favicon Guidance
-                    </p>
-                    <ul className="dd-list">
-                      {vm.brandLogoDirection.spec.guidance.map((tip) => (
-                        <li key={tip}>{tip}</li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className="dd-evidence-block">
-                    <div>
-                      <strong>Measured evidence:</strong> {vm.brandLogoDirection.card.measuredEvidence}
-                    </div>
-                    {vm.brandLogoDirection.spec.colorRelationship && (
-                      <div style={{ marginTop: "4px" }}>
-                        <strong>Color &amp; whitespace:</strong> {vm.brandLogoDirection.spec.colorRelationship} {vm.brandLogoDirection.spec.whitespaceNote}
-                      </div>
-                    )}
-                    <div style={{ marginTop: "4px" }}>
-                      <strong>Why this works:</strong> {vm.brandLogoDirection.card.rationale}
-                    </div>
-                  </div>
-                </article>
-              )}
-            </div>
-
-            {/* Phase 6: AI Visual Redesign Studio */}
-            <div className="dd-ai-redesign-box" data-testid="ai-redesign-section">
-              <div className="dd-card-top">
-                <div>
-                  <p className="dd-card-kicker" style={{ color: "#166534" }}>
-                    AI Redesign
-                  </p>
-                  <h3 className="dd-card-heading" style={{ fontSize: "16.5px" }}>
-                    Generate a redesign using:{" "}
-                    {activeAlternative?.archetypeLabel ?? vm.archetypeLabel ?? "Recommended"} (
-                    {vm.confidenceTier === "high"
-                      ? "High"
-                      : vm.confidenceTier === "medium"
-                        ? "Medium"
-                        : "Low"}{" "}
-                    confidence)
-                  </h3>
-                  <p style={{ margin: "2px 0 0", fontSize: "12.5px", color: "#5c6472" }}>
-                    Every proposal is validated against WCAG contrast, interactive touch targets, and your applied accessibility fixes before previewing.
-                  </p>
-                </div>
-
-                <div className="dd-actions">
-                  {aiRedesignState.isOpen && (
-                    <button
-                      type="button"
-                      className="dd-btn-secondary"
-                      onClick={() =>
-                        setAiRedesignState((prev) => ({
-                          ...prev,
-                          isOpen: false,
-                        }))
-                      }
-                    >
-                      Close AI Redesign
-                    </button>
-                  )}
+            {previewBundle.compileResult.structuredChanges.length > 0 && (
+              <div className="dd-preview-meta-row">
+                <div style={{ width: "100%" }}>
                   <button
                     type="button"
-                    className="dd-btn-primary"
-                    data-testid="generate-ai-redesign-btn"
-                    disabled={!activeVisualSystem || aiRedesignState.isGenerating}
-                    onClick={() => void handleGenerateAiRedesign()}
+                    data-testid="toggle-preview-changes-btn"
+                    aria-expanded={showPreviewChangesList}
+                    onClick={() => setShowPreviewChangesList((prev) => !prev)}
+                    className="dd-btn-secondary"
+                    style={{ fontSize: "12.5px", padding: "6px 12px" }}
                   >
-                    {aiRedesignState.isGenerating
-                      ? "Planning Safe Redesign..."
-                      : activeAiPlan
-                        ? "AI Redesign Ready"
-                        : "Generate Redesign"}
+                    {previewBundle.compileResult.structuredChanges.length} change
+                    {previewBundle.compileResult.structuredChanges.length === 1 ? "" : "s"} ready —{" "}
+                    {showPreviewChangesList ? "Hide changes ▴" : "Review changes ▾"}
                   </button>
-                </div>
-              </div>
 
-              {aiRedesignState.isOpen && aiRedesignState.isGenerating && (
-                <p style={{ margin: "12px 0 0", fontSize: "13px", color: "#5c6472" }}>
-                  Planning structured changes aligned with {activeAlternative?.label ?? "your selected direction"}...
-                </p>
-              )}
-
-              {aiRedesignState.isOpen && aiRedesignState.error && (
-                <div className="dd-banner dd-banner-caution" style={{ marginTop: "14px", marginBottom: 0 }}>
-                  {aiRedesignState.error} Your deterministic Visual System Preview above remains available.
-                </div>
-              )}
-
-              {aiRedesignState.isOpen && activeAiPlan && aiPreview && (
-                <div style={{ marginTop: "16px" }} data-testid="ai-redesign-workspace">
-                  {activeAiPlan.provider.warningMessage && (
+                  {showPreviewChangesList && (
                     <div
-                      role="status"
-                      data-testid="ai-redesign-fallback-notice"
-                      className="dd-banner dd-banner-caution"
+                      className="dd-preview-change-strip"
+                      data-testid="preview-structured-changes"
+                      style={{ marginTop: "10px" }}
                     >
-                      {activeAiPlan.provider.warningMessage} Rejected suggestions stay excluded; review safe accepted items below.
+                      {previewBundle.compileResult.structuredChanges.map((change, idx) => (
+                        <span key={`${change.elementId}-${change.propertyPath}-${idx}`} className="dd-pill">
+                          {change.elementLabel.slice(0, 28)} · {change.propertyPath}:{" "}
+                          {change.originalValue} → {change.updatedValue}
+                        </span>
+                      ))}
                     </div>
                   )}
-
-                  <div className="dd-preview-compare-grid">
-                    {/* BEFORE */}
-                    <div className="dd-preview-pane" data-testid="ai-redesign-before-pane">
-                      <div className="dd-preview-pane-head">
-                        <span className="dd-preview-badge-before">BEFORE · Current Design</span>
-                        <span style={{ fontSize: "11.5px", color: "#657082" }}>
-                          rev #{aiPreview.beforeSnapshot.revision}
-                          {baselineScore > 0 ? ` · ${baselineScore}/100` : ""}
-                        </span>
-                      </div>
-                      <div
-                        ref={aiBeforeScrollRef}
-                        onScroll={() => handleAiScrollSync("before")}
-                        className="dd-preview-viewport"
-                        style={{ height: `${previewViewportH}px` }}
-                      >
-                        <div
-                          style={{
-                            position: "relative",
-                            width: `${previewDisplayW}px`,
-                            height: `${previewScaledH}px`,
-                            flexShrink: 0,
-                            overflow: "hidden",
-                            background: aiPreview.beforeSnapshot.document.backgroundColor || "#ffffff",
-                          }}
-                        >
-                          <iframe
-                            sandbox="allow-scripts"
-                            srcDoc={aiPreview.beforeSnapshot.html}
-                            title={`AI Redesign Before preview for ${projectName}`}
-                            scrolling="no"
-                            style={{
-                              width: `${targetIntrinsicW}px`,
-                              height: `${targetIntrinsicH}px`,
-                              border: "none",
-                              background: "#ffffff",
-                              display: "block",
-                              overflow: "hidden",
-                              transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
-                              transformOrigin: "top left",
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* AFTER */}
-                    <div className="dd-preview-pane" data-testid="ai-redesign-after-pane">
-                      <div className="dd-preview-pane-head">
-                        <span className="dd-preview-badge-after">
-                          AFTER · AI Redesigned ({aiPreview.keptChanges.length} selected)
-                        </span>
-                        <span style={{ fontSize: "11.5px", color: "#166534", fontWeight: 600 }}>
-                          {baselineScore > 0 ? `Score stays ${baselineScore}/100 until validated` : "Draft preview"}
-                        </span>
-                      </div>
-                      <div
-                        ref={aiAfterScrollRef}
-                        onScroll={() => handleAiScrollSync("after")}
-                        className="dd-preview-viewport"
-                        style={{ height: `${previewViewportH}px` }}
-                      >
-                        <div
-                          style={{
-                            position: "relative",
-                            width: `${previewDisplayW}px`,
-                            height: `${previewScaledH}px`,
-                            flexShrink: 0,
-                            overflow: "hidden",
-                            background: aiPreview.afterSnapshot.document.backgroundColor || "#ffffff",
-                          }}
-                        >
-                          <iframe
-                            sandbox="allow-scripts"
-                            srcDoc={aiPreview.afterSnapshot.html}
-                            title={`AI Redesign After preview for ${projectName}`}
-                            scrolling="no"
-                            data-testid="ai-redesign-after-iframe"
-                            style={{
-                              width: `${targetIntrinsicW}px`,
-                              height: `${targetIntrinsicH}px`,
-                              border: "none",
-                              background: "#ffffff",
-                              display: "block",
-                              overflow: "hidden",
-                              transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
-                              transformOrigin: "top left",
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Individual & Grouped Change Controls */}
-                  <div className="dd-ai-changes-panel">
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
-                      <div>
-                        <h4 style={{ margin: 0, fontSize: "14.5px", fontWeight: 700, color: "#111622" }}>
-                          Changes Made ({aiPreview.keptChanges.length} of {activeAiPlan.acceptedChanges.length} kept)
-                        </h4>
-                        <span style={{ fontSize: "12px", color: "#5c6472" }}>
-                          Keep or reject individual edits before staging into Updated Design.
-                        </span>
-                      </div>
-                      <div className="dd-actions">
-                        <button
-                          type="button"
-                          className="dd-btn-secondary"
-                          onClick={() =>
-                            setAiRedesignState((prev) => ({
-                              ...prev,
-                              keptIds: new Set(activeAiPlan.acceptedChanges.map((c) => c.id)),
-                            }))
-                          }
-                        >
-                          Accept All
-                        </button>
-                        <button
-                          type="button"
-                          className="dd-btn-secondary"
-                          onClick={() =>
-                            setAiRedesignState((prev) => ({
-                              ...prev,
-                              keptIds: new Set(),
-                            }))
-                          }
-                        >
-                          Reject All
-                        </button>
-                        <button
-                          type="button"
-                          className="dd-btn-primary"
-                          data-testid="apply-ai-redesign-btn"
-                          disabled={!isLiveRedesignSupported || aiPreview.keptChanges.length === 0}
-                          onClick={() => {
-                            if (onApplyAiRedesignChanges && aiPreview.keptChanges.length > 0) {
-                              onApplyAiRedesignChanges(
-                                aiPreview.keptChanges,
-                                activeAiPlan.selectedDirectionLabel,
-                              );
-                            }
-                            setAppliedBannerMessage(
-                              `Staged ${aiPreview.keptChanges.length} AI redesign change${aiPreview.keptChanges.length === 1 ? "" : "s"} into Updated Design. Review, approve, and validate above to re-score.`,
-                            );
-                            setAiRedesignState((prev) => ({ ...prev, isOpen: false }));
-                          }}
-                        >
-                          Apply Selected Changes ({aiPreview.keptChanges.length})
-                        </button>
-                      </div>
-                    </div>
-
-                    {AI_REDESIGN_UI_GROUPS.map((grp) => {
-                      const items = activeAiPlan.acceptedChanges.filter(
-                        (c) => mapAiChangeCategoryToUiGroup(c.category) === grp.id,
-                      );
-                      if (items.length === 0) return null;
-                      const keptInGroup = items.filter((i) => aiRedesignState.keptIds.has(i.id)).length;
-
-                      return (
-                        <div key={grp.id} className="dd-ai-group-card" data-testid={`ai-group-${grp.id}`}>
-                          <div className="dd-ai-group-head">
-                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                              <strong style={{ fontSize: "13px", color: "#111622" }}>
-                                {grp.label}
-                              </strong>
-                              <span className="dd-pill">
-                                {keptInGroup}/{items.length} kept
-                              </span>
-                            </div>
-                            <div style={{ display: "flex", gap: "6px" }}>
-                              <button
-                                type="button"
-                                className="dd-toggle-mini"
-                                data-testid={`ai-group-accept-${grp.id}`}
-                                onClick={() =>
-                                  setAiRedesignState((prev) => {
-                                    const next = new Set(prev.keptIds);
-                                    for (const item of items) next.add(item.id);
-                                    return { ...prev, keptIds: next };
-                                  })
-                                }
-                              >
-                                Accept All
-                              </button>
-                              <button
-                                type="button"
-                                className="dd-toggle-mini"
-                                data-testid={`ai-group-reject-${grp.id}`}
-                                onClick={() =>
-                                  setAiRedesignState((prev) => {
-                                    const next = new Set(prev.keptIds);
-                                    for (const item of items) next.delete(item.id);
-                                    return { ...prev, keptIds: next };
-                                  })
-                                }
-                              >
-                                Reject All
-                              </button>
-                            </div>
-                          </div>
-
-                          {items.map((item) => {
-                            const kept = aiRedesignState.keptIds.has(item.id);
-                            return (
-                              <div
-                                key={item.id}
-                                className="dd-ai-change-row"
-                                data-kept={String(kept)}
-                                data-testid={`ai-change-item-${item.id}`}
-                              >
-                                <div style={{ minWidth: 0 }}>
-                                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                                    <span className="dd-pill">{item.category}</span>
-                                    <strong style={{ fontSize: "12.5px", color: "#111622" }}>
-                                      {item.targetElementLabel} · {item.property}
-                                    </strong>
-                                  </div>
-                                  <div style={{ fontSize: "12px", color: "#3c4453", marginTop: "3px" }}>
-                                    {String(item.before)} →{" "}
-                                    <strong style={{ color: "#166534" }}>{String(item.after)}</strong>
-                                  </div>
-                                  <div style={{ fontSize: "11.5px", color: "#5c6472", marginTop: "2px" }}>
-                                    Reason: {item.reason}
-                                  </div>
-                                </div>
-                                <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
-                                  <button
-                                    type="button"
-                                    className="dd-toggle-mini"
-                                    data-variant="keep"
-                                    aria-pressed={kept}
-                                    onClick={() =>
-                                      setAiRedesignState((prev) => {
-                                        const next = new Set(prev.keptIds);
-                                        next.add(item.id);
-                                        return { ...prev, keptIds: next };
-                                      })
-                                    }
-                                  >
-                                    ✓ Keep change
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="dd-toggle-mini"
-                                    data-variant="reject"
-                                    aria-pressed={!kept}
-                                    onClick={() =>
-                                      setAiRedesignState((prev) => {
-                                        const next = new Set(prev.keptIds);
-                                        next.delete(item.id);
-                                        return { ...prev, keptIds: next };
-                                      })
-                                    }
-                                  >
-                                    ✕ Reject change
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      );
-                    })}
-                  </div>
                 </div>
-              )}
-            </div>
-
-            {vm.limitations.length > 0 && (
-              <div className="dd-limitations" data-testid="design-direction-limitations">
-                <strong>Scope notes ({vm.providerLabel}):</strong>{" "}
-                {vm.limitations.join(" · ")}
               </div>
             )}
-          </>
+
+            {!isLiveRedesignSupported && (
+              <div className="dd-banner dd-banner-caution" style={{ marginTop: "12px", marginBottom: 0 }}>
+                Editable reconstruction is not available for this raw raster input, so visual-system changes cannot be applied to an editable tree.
+              </div>
+            )}
+
+            {/* BOTTOM: One clear primary action */}
+            <div
+              style={{
+                marginTop: "16px",
+                paddingTop: "14px",
+                borderTop: "1px solid #e6e3da",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+                flexWrap: "wrap",
+              }}
+            >
+              <span style={{ fontSize: "12.5px", color: "#5c6472" }}>
+                {overallDisplay > 0
+                  ? `Score stays ${overallDisplay}/100 until approved and validated.`
+                  : "Layout, spacing, and input roles remain preserved."}
+              </span>
+
+              {hasApplyableChanges ? (
+                <button
+                  type="button"
+                  className="dd-btn-primary"
+                  data-testid="apply-recommended-system-btn"
+                  onClick={() => {
+                    if (onApplyRecommendedVisualSystem) {
+                      onApplyRecommendedVisualSystem(previewBundle.compileResult);
+                    }
+                    setAppliedBannerMessage(
+                      `Staged ${previewBundle.compileResult.changedPropertyCount} style change${previewBundle.compileResult.changedPropertyCount === 1 ? "" : "s"} into Updated Design. Continue in Review to validate.`,
+                    );
+                  }}
+                >
+                  Apply System
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="dd-btn-primary"
+                  data-testid="apply-recommended-system-btn"
+                  disabled={!onContinueToReview}
+                  onClick={() => {
+                    if (onContinueToReview) {
+                      onContinueToReview();
+                    }
+                  }}
+                >
+                  Continue to Review
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </section>

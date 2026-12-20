@@ -50,6 +50,16 @@ interface MockTableStore {
   figma_syncs: Array<Record<string, unknown>>;
   code_generations: Array<Record<string, unknown>>;
   design_systems: Array<Record<string, unknown>>;
+  project_members: Array<Record<string, unknown>>;
+  project_invitations: Array<Record<string, unknown>>;
+  comment_threads: Array<Record<string, unknown>>;
+  comments: Array<Record<string, unknown>>;
+  review_requests: Array<Record<string, unknown>>;
+  review_decisions: Array<Record<string, unknown>>;
+  activity_events: Array<Record<string, unknown>>;
+  share_links: Array<Record<string, unknown>>;
+  launch_readiness_reports: Array<Record<string, unknown>>;
+  final_launch_approvals: Array<Record<string, unknown>>;
 }
 
 function cloneJsonParam(val: unknown): unknown {
@@ -91,6 +101,16 @@ function createFakePostgresExecutor(): {
     figma_syncs: [],
     code_generations: [],
     design_systems: [],
+    project_members: [],
+    project_invitations: [],
+    comment_threads: [],
+    comments: [],
+    review_requests: [],
+    review_decisions: [],
+    activity_events: [],
+    share_links: [],
+    launch_readiness_reports: [],
+    final_launch_approvals: [],
   };
 
   function runSingleQuery(
@@ -1116,6 +1136,136 @@ function createFakePostgresExecutor(): {
       const keep = new Set(params[0] as string[]);
       target.design_systems = target.design_systems.filter((d) => keep.has(String(d.id)));
       return [];
+    }
+
+    const handleSimpleTable = (
+      table: Exclude<keyof MockTableStore, "migrations">,
+      idField = "id",
+      sortField?: string,
+    ): Record<string, unknown>[] | null => {
+      if (sql.startsWith(`SELECT * FROM ${table}`)) {
+        let rows = [...target[table]];
+        if (sql.includes("WHERE project_id = $1")) {
+          rows = rows.filter((r) => r.project_id === params[0]);
+        } else if (sql.includes("WHERE id = $1")) {
+          rows = rows.filter((r) => r.id === params[0]);
+        } else if (sql.includes("WHERE token_hash = $1")) {
+          rows = rows.filter((r) => r.token_hash === params[0]);
+        } else if (sql.includes("WHERE user_id = $1")) {
+          rows = rows.filter((r) => r.user_id === params[0]);
+        }
+        if (sortField) {
+          rows.sort((a, b) => String(b[sortField] ?? "").localeCompare(String(a[sortField] ?? "")));
+        }
+        return rows.map((r) => structuredClone(r));
+      }
+      if (sql.startsWith(`DELETE FROM ${table} WHERE NOT`)) {
+        const keep = new Set(params[0] as string[]);
+        target[table] = target[table].filter((r) => keep.has(String(r[idField])));
+        return [];
+      }
+      return null;
+    };
+
+    for (const [tbl, sortKey] of [
+      ["project_members", "created_at"],
+      ["project_invitations", "created_at"],
+      ["comment_threads", "updated_at"],
+      ["comments", "created_at"],
+      ["review_requests", "updated_at"],
+      ["review_decisions", "decided_at"],
+      ["activity_events", "created_at"],
+      ["share_links", "created_at"],
+      ["launch_readiness_reports", "generated_at"],
+      ["final_launch_approvals", "approved_at"],
+    ] as const) {
+      if (sql.startsWith(`SELECT * FROM ${tbl}`) || sql.startsWith(`DELETE FROM ${tbl}`)) {
+        const res = handleSimpleTable(tbl, "id", sortKey);
+        if (res !== null) return res;
+      }
+    }
+
+    if (sql.startsWith("INSERT INTO project_members")) {
+      const row = { id: params[0], project_id: params[1], user_id: params[2], email: params[3], name: params[4], avatar_url: params[5], role: params[6], status: params[7], invited_by_user_id: params[8], joined_at: params[9], created_at: params[10], updated_at: params[11] };
+      const idx = target.project_members.findIndex((r) => r.id === row.id);
+      if (idx >= 0) target.project_members[idx] = row;
+      else target.project_members.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("INSERT INTO project_invitations")) {
+      const row = { id: params[0], project_id: params[1], email: params[2], role: params[3], token_hash: params[4], status: params[5], invited_by_user_id: params[6], invited_by_name: params[7], expires_at: params[8], accepted_at: params[9], accepted_by_user_id: params[10], created_at: params[11] };
+      const idx = target.project_invitations.findIndex((r) => r.id === row.id);
+      if (idx >= 0) target.project_invitations[idx] = row;
+      else target.project_invitations.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("UPDATE project_invitations")) {
+      const idx = target.project_invitations.findIndex((r) => r.id === params[0]);
+      if (idx < 0) return [];
+      target.project_invitations[idx] = { ...target.project_invitations[idx], status: params[1], ...(params[2] ? { accepted_at: params[2] } : {}), ...(params[3] ? { accepted_by_user_id: params[3] } : {}) };
+      return [structuredClone(target.project_invitations[idx]!)];
+    }
+    if (sql.startsWith("INSERT INTO comment_threads")) {
+      const row = { id: params[0], project_id: params[1], target_type: params[2], target_label: params[3], issue_id: params[4], element_id: params[5], page_id: params[6], version_id: params[7], is_blocking: params[8], status: params[9], created_by_user_id: params[10], created_by_name: params[11], created_at: params[12], updated_at: params[13], resolved_at: params[14], resolved_by_user_id: params[15], resolved_by_name: params[16] };
+      const idx = target.comment_threads.findIndex((r) => r.id === row.id);
+      if (idx >= 0) target.comment_threads[idx] = row;
+      else target.comment_threads.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("UPDATE comment_threads")) {
+      const idx = target.comment_threads.findIndex((r) => r.id === params[0]);
+      if (idx < 0) return [];
+      target.comment_threads[idx] = { ...target.comment_threads[idx], status: params[1], updated_at: params[2], resolved_at: params[3], resolved_by_user_id: params[4], resolved_by_name: params[5] };
+      return [structuredClone(target.comment_threads[idx]!)];
+    }
+    if (sql.startsWith("INSERT INTO comments")) {
+      const row = { id: params[0], thread_id: params[1], project_id: params[2], author_user_id: params[3], author_name: params[4], author_email: params[5], author_role: params[6], body: params[7], mentions_json: cloneJsonParam(params[8]), created_at: params[9], updated_at: params[10] };
+      target.comments.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("INSERT INTO review_requests")) {
+      const row = { id: params[0], project_id: params[1], status: params[2], title: params[3], notes: params[4], requested_by_user_id: params[5], requested_by_name: params[6], reviewer_user_id: params[7], reviewer_name: params[8], reviewer_email: params[9], target_snapshot_id: params[10], target_revision: params[11], validated_score_at_request: params[12], requested_at: params[13], updated_at: params[14], latest_decision_id: params[15] };
+      const idx = target.review_requests.findIndex((r) => r.id === row.id);
+      if (idx >= 0) target.review_requests[idx] = row;
+      else target.review_requests.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("INSERT INTO review_decisions")) {
+      const row = { id: params[0], review_request_id: params[1], project_id: params[2], decision: params[3], reviewer_user_id: params[4], reviewer_name: params[5], rationale: params[6], decided_at: params[7] };
+      target.review_decisions.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("INSERT INTO activity_events")) {
+      const row = { id: params[0], project_id: params[1], actor_user_id: params[2], actor_name: params[3], actor_role: params[4], event_type: params[5], summary: params[6], metadata_json: cloneJsonParam(params[7]), created_at: params[8] };
+      target.activity_events.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("INSERT INTO share_links")) {
+      const row = { id: params[0], project_id: params[1], token_hash: params[2], token_preview: params[3], scope: params[4], include_comments: params[5], label: params[6], created_by_user_id: params[7], created_by_name: params[8], expires_at: params[9], revoked_at: params[10], revoked_by_user_id: params[11], created_at: params[12] };
+      const idx = target.share_links.findIndex((r) => r.id === row.id);
+      if (idx >= 0) target.share_links[idx] = row;
+      else target.share_links.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("UPDATE share_links")) {
+      const idx = target.share_links.findIndex((r) => r.id === params[0]);
+      if (idx < 0) return [];
+      target.share_links[idx] = { ...target.share_links[idx], revoked_at: params[1], revoked_by_user_id: params[2] };
+      return [structuredClone(target.share_links[idx]!)];
+    }
+    if (sql.startsWith("INSERT INTO launch_readiness_reports")) {
+      const row = { id: params[0], project_id: params[1], readiness_score: params[2], report_json: cloneJsonParam(params[3]), generated_at: params[4] };
+      const idx = target.launch_readiness_reports.findIndex((r) => r.id === row.id);
+      if (idx >= 0) target.launch_readiness_reports[idx] = row;
+      else target.launch_readiness_reports.push(row);
+      return [structuredClone(row)];
+    }
+    if (sql.startsWith("INSERT INTO final_launch_approvals")) {
+      const row = { id: params[0], project_id: params[1], readiness_report_id: params[2], approved_by_user_id: params[3], approved_by_name: params[4], approved_at: params[5], approved_revision: params[6], approved_snapshot_id: params[7], decision: params[8], owner_override_reason: params[9] };
+      const idx = target.final_launch_approvals.findIndex((r) => r.project_id === row.project_id || r.id === row.id);
+      if (idx >= 0) target.final_launch_approvals[idx] = row;
+      else target.final_launch_approvals.push(row);
+      return [structuredClone(row)];
     }
 
     throw new Error(`Unhandled SQL in test mock: ${sql}`);

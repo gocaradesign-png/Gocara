@@ -123,21 +123,27 @@ export function buildVisualSystemPreviewBundle(params: {
   projectName: string;
   baseDocument: EditorDocument;
   baselineDocument?: EditorDocument;
+  baselineImageSrc?: string;
   currentSnapshot?: DesignArtifactSnapshot;
   existingFixes: ReadonlyArray<DualPaneFixItem>;
   category: VisualSystemPreviewCategory;
   recommendationIds?: RecommendationCategoryIds;
 }): VisualSystemPreviewBundle {
   const beforeSnapshot =
-    params.currentSnapshot ??
-    createDesignSnapshot(
-      params.baseDocument,
-      params.projectName,
-      [],
-      [],
-      0,
-      params.baselineDocument ?? params.baseDocument,
-    );
+    params.currentSnapshot &&
+    !(params.baselineImageSrc && params.currentSnapshot.document.source === "figma")
+      ? params.currentSnapshot
+      : createDesignSnapshot(
+          params.currentSnapshot?.document ?? params.baseDocument,
+          params.projectName,
+          params.currentSnapshot?.appliedChangeIds ?? [],
+          params.currentSnapshot?.appliedChangesSummary ?? [],
+          params.currentSnapshot?.revision ?? 0,
+          params.baselineDocument ??
+            params.currentSnapshot?.baselineDocument ??
+            params.baseDocument,
+          params.baselineImageSrc,
+        );
 
   const compileResult = compileVisualSystemPatches(
     params.visualSystem,
@@ -168,6 +174,7 @@ export function buildVisualSystemPreviewBundle(params: {
     mergedSummaries,
     beforeSnapshot.revision + 1,
     params.baselineDocument ?? beforeSnapshot.baselineDocument ?? beforeSnapshot.document,
+    params.baselineImageSrc,
   );
 
   return {
@@ -559,6 +566,7 @@ export function buildAiRedesignPreviewSnapshots(params: {
   projectName: string;
   baseDocument: EditorDocument;
   baselineDocument?: EditorDocument;
+  baselineImageSrc?: string;
   currentSnapshot?: DesignArtifactSnapshot;
   acceptedChanges: ReadonlyArray<PlannedAiRedesignChange>;
   keptChangeIds: ReadonlySet<string>;
@@ -568,15 +576,20 @@ export function buildAiRedesignPreviewSnapshots(params: {
   keptChanges: PlannedAiRedesignChange[];
 } {
   const beforeSnapshot =
-    params.currentSnapshot ??
-    createDesignSnapshot(
-      params.baseDocument,
-      params.projectName,
-      [],
-      [],
-      0,
-      params.baselineDocument ?? params.baseDocument,
-    );
+    params.currentSnapshot &&
+    !(params.baselineImageSrc && params.currentSnapshot.document.source === "figma")
+      ? params.currentSnapshot
+      : createDesignSnapshot(
+          params.currentSnapshot?.document ?? params.baseDocument,
+          params.projectName,
+          params.currentSnapshot?.appliedChangeIds ?? [],
+          params.currentSnapshot?.appliedChangesSummary ?? [],
+          params.currentSnapshot?.revision ?? 0,
+          params.baselineDocument ??
+            params.currentSnapshot?.baselineDocument ??
+            params.baseDocument,
+          params.baselineImageSrc,
+        );
 
   const keptChanges = params.acceptedChanges.filter(
     (c) => c.status === "accepted" && params.keptChangeIds.has(c.id),
@@ -607,6 +620,7 @@ export function buildAiRedesignPreviewSnapshots(params: {
     mergedSummaries,
     beforeSnapshot.revision + 1,
     params.baselineDocument ?? beforeSnapshot.baselineDocument ?? beforeSnapshot.document,
+    params.baselineImageSrc,
   );
 
   return {

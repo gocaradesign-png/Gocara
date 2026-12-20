@@ -1,5 +1,6 @@
 export * from "./audit";
 export * from "./code-generation";
+export * from "./collaboration";
 export * from "./design-input";
 export * from "./design-recommendation";
 export * from "./design-system";

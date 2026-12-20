@@ -322,6 +322,150 @@ export const POSTGRES_BOOTSTRAP_STATEMENTS: readonly string[] = [
     analyzed_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_design_systems_project_id ON design_systems (project_id, analyzed_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS project_members (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    user_id TEXT,
+    email TEXT NOT NULL,
+    name TEXT NOT NULL,
+    avatar_url TEXT,
+    role TEXT NOT NULL,
+    status TEXT NOT NULL,
+    invited_by_user_id TEXT,
+    joined_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_project_members_project_email ON project_members (project_id, LOWER(email))`,
+  `CREATE INDEX IF NOT EXISTS idx_project_members_user ON project_members (user_id)`,
+  `CREATE TABLE IF NOT EXISTS project_invitations (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    role TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL,
+    invited_by_user_id TEXT NOT NULL,
+    invited_by_name TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    accepted_at TEXT,
+    accepted_by_user_id TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_project_invitations_project ON project_invitations (project_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS comment_threads (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_label TEXT NOT NULL,
+    issue_id TEXT,
+    element_id TEXT,
+    page_id TEXT,
+    version_id TEXT,
+    is_blocking BOOLEAN NOT NULL DEFAULT FALSE,
+    status TEXT NOT NULL,
+    created_by_user_id TEXT NOT NULL,
+    created_by_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    resolved_at TEXT,
+    resolved_by_user_id TEXT,
+    resolved_by_name TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_comment_threads_project ON comment_threads (project_id, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS comments (
+    id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    author_user_id TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    author_email TEXT,
+    author_role TEXT NOT NULL,
+    body TEXT NOT NULL,
+    mentions_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_comments_project ON comments (project_id, created_at ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_comments_thread ON comments (thread_id, created_at ASC)`,
+  `CREATE TABLE IF NOT EXISTS review_requests (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    title TEXT NOT NULL,
+    notes TEXT,
+    requested_by_user_id TEXT NOT NULL,
+    requested_by_name TEXT NOT NULL,
+    reviewer_user_id TEXT,
+    reviewer_name TEXT,
+    reviewer_email TEXT,
+    target_snapshot_id TEXT,
+    target_revision INTEGER,
+    validated_score_at_request INTEGER,
+    requested_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    latest_decision_id TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_review_requests_project ON review_requests (project_id, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS review_decisions (
+    id TEXT PRIMARY KEY,
+    review_request_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    reviewer_user_id TEXT NOT NULL,
+    reviewer_name TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    decided_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_review_decisions_project ON review_decisions (project_id, decided_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS activity_events (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    actor_user_id TEXT NOT NULL,
+    actor_name TEXT NOT NULL,
+    actor_role TEXT,
+    event_type TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    metadata_json JSONB,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_activity_events_project ON activity_events (project_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS share_links (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    token_preview TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    include_comments BOOLEAN NOT NULL DEFAULT FALSE,
+    label TEXT,
+    created_by_user_id TEXT NOT NULL,
+    created_by_name TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    revoked_by_user_id TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_share_links_project ON share_links (project_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS launch_readiness_reports (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    readiness_score INTEGER NOT NULL,
+    report_json JSONB NOT NULL,
+    generated_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_launch_reports_project ON launch_readiness_reports (project_id, generated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS final_launch_approvals (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL UNIQUE,
+    readiness_report_id TEXT NOT NULL,
+    approved_by_user_id TEXT NOT NULL,
+    approved_by_name TEXT NOT NULL,
+    approved_at TEXT NOT NULL,
+    approved_revision INTEGER NOT NULL,
+    approved_snapshot_id TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    owner_override_reason TEXT
+  )`,
 ];
 
 function parseJsonValue<T>(value: unknown, fallback: T): T {
@@ -752,6 +896,194 @@ export function mapDesignSystemRow(
   };
 }
 
+export function mapProjectMemberRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["projectMembers"]>[number] {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    ...(row.user_id ? { userId: String(row.user_id) } : {}),
+    email: String(row.email),
+    name: String(row.name),
+    ...(row.avatar_url ? { avatarUrl: String(row.avatar_url) } : {}),
+    role: String(row.role) as NonNullable<DatabaseSchema["projectMembers"]>[number]["role"],
+    status: String(row.status) as NonNullable<DatabaseSchema["projectMembers"]>[number]["status"],
+    ...(row.invited_by_user_id ? { invitedByUserId: String(row.invited_by_user_id) } : {}),
+    ...(row.joined_at ? { joinedAt: String(row.joined_at) } : {}),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export function mapProjectInvitationRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["projectInvitations"]>[number] {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    email: String(row.email),
+    role: String(row.role) as NonNullable<DatabaseSchema["projectInvitations"]>[number]["role"],
+    tokenHash: String(row.token_hash),
+    status: String(row.status) as NonNullable<DatabaseSchema["projectInvitations"]>[number]["status"],
+    invitedByUserId: String(row.invited_by_user_id),
+    invitedByName: String(row.invited_by_name),
+    expiresAt: String(row.expires_at),
+    ...(row.accepted_at ? { acceptedAt: String(row.accepted_at) } : {}),
+    ...(row.accepted_by_user_id ? { acceptedByUserId: String(row.accepted_by_user_id) } : {}),
+    createdAt: String(row.created_at),
+  };
+}
+
+export function mapCommentThreadRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["commentThreads"]>[number] {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    targetType: String(row.target_type) as NonNullable<DatabaseSchema["commentThreads"]>[number]["targetType"],
+    targetLabel: String(row.target_label),
+    ...(row.issue_id ? { issueId: String(row.issue_id) } : {}),
+    ...(row.element_id ? { elementId: String(row.element_id) } : {}),
+    ...(row.page_id ? { pageId: String(row.page_id) } : {}),
+    ...(row.version_id ? { versionId: String(row.version_id) } : {}),
+    isBlocking: Boolean(row.is_blocking),
+    status: String(row.status) as NonNullable<DatabaseSchema["commentThreads"]>[number]["status"],
+    createdByUserId: String(row.created_by_user_id),
+    createdByName: String(row.created_by_name),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    ...(row.resolved_at ? { resolvedAt: String(row.resolved_at) } : {}),
+    ...(row.resolved_by_user_id ? { resolvedByUserId: String(row.resolved_by_user_id) } : {}),
+    ...(row.resolved_by_name ? { resolvedByName: String(row.resolved_by_name) } : {}),
+  };
+}
+
+export function mapProjectCommentRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["comments"]>[number] {
+  return {
+    id: String(row.id),
+    threadId: String(row.thread_id),
+    projectId: String(row.project_id),
+    authorUserId: String(row.author_user_id),
+    authorName: String(row.author_name),
+    ...(row.author_email ? { authorEmail: String(row.author_email) } : {}),
+    authorRole: String(row.author_role) as NonNullable<DatabaseSchema["comments"]>[number]["authorRole"],
+    body: String(row.body),
+    mentions: parseJsonValue(row.mentions_json, []),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export function mapReviewRequestRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["reviewRequests"]>[number] {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    status: String(row.status) as NonNullable<DatabaseSchema["reviewRequests"]>[number]["status"],
+    title: String(row.title),
+    ...(row.notes ? { notes: String(row.notes) } : {}),
+    requestedByUserId: String(row.requested_by_user_id),
+    requestedByName: String(row.requested_by_name),
+    ...(row.reviewer_user_id ? { reviewerUserId: String(row.reviewer_user_id) } : {}),
+    ...(row.reviewer_name ? { reviewerName: String(row.reviewer_name) } : {}),
+    ...(row.reviewer_email ? { reviewerEmail: String(row.reviewer_email) } : {}),
+    ...(row.target_snapshot_id ? { targetSnapshotId: String(row.target_snapshot_id) } : {}),
+    ...(row.target_revision !== null && row.target_revision !== undefined
+      ? { targetRevision: Number(row.target_revision) }
+      : {}),
+    ...(row.validated_score_at_request !== null && row.validated_score_at_request !== undefined
+      ? { validatedScoreAtRequest: Number(row.validated_score_at_request) }
+      : {}),
+    requestedAt: String(row.requested_at),
+    updatedAt: String(row.updated_at),
+    ...(row.latest_decision_id ? { latestDecisionId: String(row.latest_decision_id) } : {}),
+  };
+}
+
+export function mapReviewDecisionRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["reviewDecisions"]>[number] {
+  return {
+    id: String(row.id),
+    reviewRequestId: String(row.review_request_id),
+    projectId: String(row.project_id),
+    decision: String(row.decision) as NonNullable<DatabaseSchema["reviewDecisions"]>[number]["decision"],
+    reviewerUserId: String(row.reviewer_user_id),
+    reviewerName: String(row.reviewer_name),
+    rationale: String(row.rationale),
+    decidedAt: String(row.decided_at),
+  };
+}
+
+export function mapActivityEventRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["activityEvents"]>[number] {
+  const metadata = parseJsonValue<Record<string, string | number | boolean> | undefined>(
+    row.metadata_json,
+    undefined,
+  );
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    actorUserId: String(row.actor_user_id),
+    actorName: String(row.actor_name),
+    ...(row.actor_role ? { actorRole: String(row.actor_role) as NonNullable<DatabaseSchema["activityEvents"]>[number]["actorRole"] } : {}),
+    eventType: String(row.event_type) as NonNullable<DatabaseSchema["activityEvents"]>[number]["eventType"],
+    summary: String(row.summary),
+    ...(metadata ? { metadata } : {}),
+    createdAt: String(row.created_at),
+  };
+}
+
+export function mapShareLinkRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["shareLinks"]>[number] {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    tokenHash: String(row.token_hash),
+    tokenPreview: String(row.token_preview),
+    scope: String(row.scope) as NonNullable<DatabaseSchema["shareLinks"]>[number]["scope"],
+    includeComments: Boolean(row.include_comments),
+    ...(row.label ? { label: String(row.label) } : {}),
+    createdByUserId: String(row.created_by_user_id),
+    createdByName: String(row.created_by_name),
+    expiresAt: String(row.expires_at),
+    ...(row.revoked_at ? { revokedAt: String(row.revoked_at) } : {}),
+    ...(row.revoked_by_user_id ? { revokedByUserId: String(row.revoked_by_user_id) } : {}),
+    createdAt: String(row.created_at),
+  };
+}
+
+export function mapLaunchReadinessReportRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["launchReadinessReports"]>[number] {
+  return parseJsonValue<NonNullable<DatabaseSchema["launchReadinessReports"]>[number]>(
+    row.report_json,
+    {} as NonNullable<DatabaseSchema["launchReadinessReports"]>[number],
+  );
+}
+
+export function mapFinalLaunchApprovalRow(
+  row: Record<string, unknown>,
+): NonNullable<DatabaseSchema["finalLaunchApprovals"]>[number] {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    readinessReportId: String(row.readiness_report_id),
+    approvedByUserId: String(row.approved_by_user_id),
+    approvedByName: String(row.approved_by_name),
+    approvedAt: String(row.approved_at),
+    approvedRevision: Number(row.approved_revision),
+    approvedSnapshotId: String(row.approved_snapshot_id),
+    decision: String(row.decision) as NonNullable<DatabaseSchema["finalLaunchApprovals"]>[number]["decision"],
+    ...(row.owner_override_reason ? { ownerOverrideReason: String(row.owner_override_reason) } : {}),
+  };
+}
+
 function buildSeedQueries(
   tx: PostgresQueryTransaction,
 ): PostgresQueuedQuery<Record<string, unknown>>[] {
@@ -889,6 +1221,16 @@ export class PostgresStorageAdapter implements StorageAdapter<DatabaseSchema> {
         figmaSyncRows,
         codeGenRows,
         designSystemRows,
+        memberRows,
+        invitationRows,
+        threadRows,
+        commentRows,
+        reviewReqRows,
+        reviewDecRows,
+        activityRows,
+        shareLinkRows,
+        launchReportRows,
+        finalApprovalRows,
       ] = await Promise.all([
         this.executor.query(`SELECT * FROM users ORDER BY created_at ASC`),
         this.executor.query(`SELECT * FROM projects ORDER BY created_at ASC`),
@@ -905,6 +1247,16 @@ export class PostgresStorageAdapter implements StorageAdapter<DatabaseSchema> {
         this.executor.query(`SELECT * FROM figma_syncs ORDER BY synced_at DESC LIMIT 1000`),
         this.executor.query(`SELECT * FROM code_generations ORDER BY generated_at DESC LIMIT 1000`),
         this.executor.query(`SELECT * FROM design_systems ORDER BY analyzed_at DESC LIMIT 500`),
+        this.executor.query(`SELECT * FROM project_members ORDER BY created_at ASC LIMIT 2000`),
+        this.executor.query(`SELECT * FROM project_invitations ORDER BY created_at DESC LIMIT 1000`),
+        this.executor.query(`SELECT * FROM comment_threads ORDER BY updated_at DESC LIMIT 2000`),
+        this.executor.query(`SELECT * FROM comments ORDER BY created_at ASC LIMIT 5000`),
+        this.executor.query(`SELECT * FROM review_requests ORDER BY updated_at DESC LIMIT 1000`),
+        this.executor.query(`SELECT * FROM review_decisions ORDER BY decided_at DESC LIMIT 1000`),
+        this.executor.query(`SELECT * FROM activity_events ORDER BY created_at DESC LIMIT 2000`),
+        this.executor.query(`SELECT * FROM share_links ORDER BY created_at DESC LIMIT 1000`),
+        this.executor.query(`SELECT * FROM launch_readiness_reports ORDER BY generated_at DESC LIMIT 500`),
+        this.executor.query(`SELECT * FROM final_launch_approvals ORDER BY approved_at DESC LIMIT 500`),
       ]);
 
       return {
@@ -924,6 +1276,16 @@ export class PostgresStorageAdapter implements StorageAdapter<DatabaseSchema> {
         figmaSyncs: figmaSyncRows.map(mapFigmaSyncRow),
         codeGenerations: codeGenRows.map(mapCodeGenerationRow),
         designSystems: designSystemRows.map(mapDesignSystemRow),
+        projectMembers: memberRows.map(mapProjectMemberRow),
+        projectInvitations: invitationRows.map(mapProjectInvitationRow),
+        commentThreads: threadRows.map(mapCommentThreadRow),
+        comments: commentRows.map(mapProjectCommentRow),
+        reviewRequests: reviewReqRows.map(mapReviewRequestRow),
+        reviewDecisions: reviewDecRows.map(mapReviewDecisionRow),
+        activityEvents: activityRows.map(mapActivityEventRow),
+        shareLinks: shareLinkRows.map(mapShareLinkRow),
+        launchReadinessReports: launchReportRows.map(mapLaunchReadinessReportRow),
+        finalLaunchApprovals: finalApprovalRows.map(mapFinalLaunchApprovalRow),
       };
     } catch (err) {
       throw wrapSafeDatabaseError(err, "Failed to read state from PostgreSQL database");
@@ -946,6 +1308,36 @@ export class PostgresStorageAdapter implements StorageAdapter<DatabaseSchema> {
           ]),
           tx.query(`DELETE FROM design_systems WHERE NOT (id = ANY($1::text[]))`, [
             (data.designSystems ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM project_members WHERE NOT (id = ANY($1::text[]))`, [
+            (data.projectMembers ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM project_invitations WHERE NOT (id = ANY($1::text[]))`, [
+            (data.projectInvitations ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM comment_threads WHERE NOT (id = ANY($1::text[]))`, [
+            (data.commentThreads ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM comments WHERE NOT (id = ANY($1::text[]))`, [
+            (data.comments ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM review_requests WHERE NOT (id = ANY($1::text[]))`, [
+            (data.reviewRequests ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM review_decisions WHERE NOT (id = ANY($1::text[]))`, [
+            (data.reviewDecisions ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM activity_events WHERE NOT (id = ANY($1::text[]))`, [
+            (data.activityEvents ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM share_links WHERE NOT (id = ANY($1::text[]))`, [
+            (data.shareLinks ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM launch_readiness_reports WHERE NOT (id = ANY($1::text[]))`, [
+            (data.launchReadinessReports ?? []).map((item) => item.id),
+          ]),
+          tx.query(`DELETE FROM final_launch_approvals WHERE NOT (id = ANY($1::text[]))`, [
+            (data.finalLaunchApprovals ?? []).map((item) => item.id),
           ]),
           tx.query(`DELETE FROM user_sessions WHERE NOT (session_id = ANY($1::text[]))`, [
             (data.userSessions ?? []).map((item) => item.sessionId),
@@ -1460,6 +1852,107 @@ export class PostgresStorageAdapter implements StorageAdapter<DatabaseSchema> {
                 vis.lastSeenAt,
                 vis.bucketKey,
               ],
+            ),
+          );
+        }
+
+        for (const m of data.projectMembers ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO project_members (id, project_id, user_id, email, name, avatar_url, role, status, invited_by_user_id, joined_at, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+               ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id, name = EXCLUDED.name, role = EXCLUDED.role, status = EXCLUDED.status, joined_at = EXCLUDED.joined_at, updated_at = EXCLUDED.updated_at`,
+              [m.id, m.projectId, m.userId ?? null, m.email.toLowerCase(), m.name, m.avatarUrl ?? null, m.role, m.status, m.invitedByUserId ?? null, m.joinedAt ?? null, m.createdAt, m.updatedAt],
+            ),
+          );
+        }
+        for (const inv of data.projectInvitations ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO project_invitations (id, project_id, email, role, token_hash, status, invited_by_user_id, invited_by_name, expires_at, accepted_at, accepted_by_user_id, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+               ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, accepted_at = EXCLUDED.accepted_at, accepted_by_user_id = EXCLUDED.accepted_by_user_id`,
+              [inv.id, inv.projectId, inv.email.toLowerCase(), inv.role, inv.tokenHash, inv.status, inv.invitedByUserId, inv.invitedByName, inv.expiresAt, inv.acceptedAt ?? null, inv.acceptedByUserId ?? null, inv.createdAt],
+            ),
+          );
+        }
+        for (const t of data.commentThreads ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO comment_threads (id, project_id, target_type, target_label, issue_id, element_id, page_id, version_id, is_blocking, status, created_by_user_id, created_by_name, created_at, updated_at, resolved_at, resolved_by_user_id, resolved_by_name)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+               ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, updated_at = EXCLUDED.updated_at, resolved_at = EXCLUDED.resolved_at, resolved_by_user_id = EXCLUDED.resolved_by_user_id, resolved_by_name = EXCLUDED.resolved_by_name`,
+              [t.id, t.projectId, t.targetType, t.targetLabel, t.issueId ?? null, t.elementId ?? null, t.pageId ?? null, t.versionId ?? null, Boolean(t.isBlocking), t.status, t.createdByUserId, t.createdByName, t.createdAt, t.updatedAt, t.resolvedAt ?? null, t.resolvedByUserId ?? null, t.resolvedByName ?? null],
+            ),
+          );
+        }
+        for (const c of data.comments ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO comments (id, thread_id, project_id, author_user_id, author_name, author_email, author_role, body, mentions_json, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
+               ON CONFLICT (id) DO NOTHING`,
+              [c.id, c.threadId, c.projectId, c.authorUserId, c.authorName, c.authorEmail ?? null, c.authorRole, c.body, JSON.stringify(c.mentions ?? []), c.createdAt, c.updatedAt],
+            ),
+          );
+        }
+        for (const rr of data.reviewRequests ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO review_requests (id, project_id, status, title, notes, requested_by_user_id, requested_by_name, reviewer_user_id, reviewer_name, reviewer_email, target_snapshot_id, target_revision, validated_score_at_request, requested_at, updated_at, latest_decision_id)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+               ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, updated_at = EXCLUDED.updated_at, latest_decision_id = EXCLUDED.latest_decision_id`,
+              [rr.id, rr.projectId, rr.status, rr.title, rr.notes ?? null, rr.requestedByUserId, rr.requestedByName, rr.reviewerUserId ?? null, rr.reviewerName ?? null, rr.reviewerEmail ?? null, rr.targetSnapshotId ?? null, rr.targetRevision ?? null, rr.validatedScoreAtRequest ?? null, rr.requestedAt, rr.updatedAt, rr.latestDecisionId ?? null],
+            ),
+          );
+        }
+        for (const rd of data.reviewDecisions ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO review_decisions (id, review_request_id, project_id, decision, reviewer_user_id, reviewer_name, rationale, decided_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+               ON CONFLICT (id) DO NOTHING`,
+              [rd.id, rd.reviewRequestId, rd.projectId, rd.decision, rd.reviewerUserId, rd.reviewerName, rd.rationale, rd.decidedAt],
+            ),
+          );
+        }
+        for (const ae of data.activityEvents ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO activity_events (id, project_id, actor_user_id, actor_name, actor_role, event_type, summary, metadata_json, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+               ON CONFLICT (id) DO NOTHING`,
+              [ae.id, ae.projectId, ae.actorUserId, ae.actorName, ae.actorRole ?? null, ae.eventType, ae.summary, ae.metadata ? JSON.stringify(ae.metadata) : null, ae.createdAt],
+            ),
+          );
+        }
+        for (const sl of data.shareLinks ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO share_links (id, project_id, token_hash, token_preview, scope, include_comments, label, created_by_user_id, created_by_name, expires_at, revoked_at, revoked_by_user_id, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+               ON CONFLICT (id) DO UPDATE SET revoked_at = EXCLUDED.revoked_at, revoked_by_user_id = EXCLUDED.revoked_by_user_id`,
+              [sl.id, sl.projectId, sl.tokenHash, sl.tokenPreview, sl.scope, Boolean(sl.includeComments), sl.label ?? null, sl.createdByUserId, sl.createdByName, sl.expiresAt, sl.revokedAt ?? null, sl.revokedByUserId ?? null, sl.createdAt],
+            ),
+          );
+        }
+        for (const lr of data.launchReadinessReports ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO launch_readiness_reports (id, project_id, readiness_score, report_json, generated_at)
+               VALUES ($1, $2, $3, $4::jsonb, $5)
+               ON CONFLICT (id) DO UPDATE SET readiness_score = EXCLUDED.readiness_score, report_json = EXCLUDED.report_json`,
+              [lr.id, lr.projectId, lr.readinessScore, JSON.stringify(lr), lr.generatedAt],
+            ),
+          );
+        }
+        for (const fa of data.finalLaunchApprovals ?? []) {
+          queries.push(
+            tx.query(
+              `INSERT INTO final_launch_approvals (id, project_id, readiness_report_id, approved_by_user_id, approved_by_name, approved_at, approved_revision, approved_snapshot_id, decision, owner_override_reason)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+               ON CONFLICT (project_id) DO UPDATE SET readiness_report_id = EXCLUDED.readiness_report_id, approved_by_user_id = EXCLUDED.approved_by_user_id, approved_by_name = EXCLUDED.approved_by_name, approved_at = EXCLUDED.approved_at, approved_revision = EXCLUDED.approved_revision, approved_snapshot_id = EXCLUDED.approved_snapshot_id, decision = EXCLUDED.decision, owner_override_reason = EXCLUDED.owner_override_reason`,
+              [fa.id, fa.projectId, fa.readinessReportId, fa.approvedByUserId, fa.approvedByName, fa.approvedAt, fa.approvedRevision, fa.approvedSnapshotId, fa.decision, fa.ownerOverrideReason ?? null],
             ),
           );
         }

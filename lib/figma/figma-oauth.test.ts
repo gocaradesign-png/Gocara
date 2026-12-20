@@ -4,10 +4,12 @@ import {
   InMemoryFigmaOAuthStore,
   buildFigmaAuthorizationUrl,
   buildFigmaConnectionStatus,
+  buildSafeFigmaOAuthDiagnostics,
   clearUserFigmaOAuthCredential,
   createSignedFigmaOAuthStateCookie,
   exchangeFigmaCodeForTokens,
   generateFigmaStateToken,
+  maskFigmaClientId,
   readEncryptedFigmaTokenCookie,
   resolveUserFigmaOAuthCredential,
   sanitizeFigmaReturnPath,
@@ -281,4 +283,27 @@ test("Authenticated user Figma import uses user OAuth bearer token and does not 
     requireUserOAuth: true,
   });
   assert.equal(blockedSharedFallback.allowed, false);
+});
+
+test("Safe Figma OAuth diagnostics mask clientId and never expose secrets or tokens", () => {
+  assert.equal(maskFigmaClientId("0XT7sH4ZBfRUJ04UWvDyV2"), "0XT7...DyV2");
+  assert.equal(maskFigmaClientId("short"), "sh...");
+  assert.equal(maskFigmaClientId("   "), null);
+
+  const diagnostics = buildSafeFigmaOAuthDiagnostics({
+    clientId: "0XT7sH4ZBfRUJ04UWvDyV2",
+    clientSecret: "super-secret-figma-client-secret",
+    redirectUri: "https://gocara-pi.vercel.app/api/auth/figma/callback",
+  });
+
+  const serialized = JSON.stringify(diagnostics);
+  assert.equal(diagnostics.hasClientId, true);
+  assert.equal(diagnostics.hasClientSecret, true);
+  assert.equal(diagnostics.maskedClientId, "0XT7...DyV2");
+  assert.equal(diagnostics.redirectUri, "https://gocara-pi.vercel.app/api/auth/figma/callback");
+  assert.equal(diagnostics.authorizationEndpoint, "https://www.figma.com/oauth");
+  assert.equal(diagnostics.tokenEndpoint, "https://api.figma.com/v1/oauth/token");
+  assert.equal(diagnostics.scope, "file_content:read");
+  assert.equal(serialized.includes("super-secret-figma-client-secret"), false);
+  assert.equal(serialized.includes("0XT7sH4ZBfRUJ04UWvDyV2"), false);
 });

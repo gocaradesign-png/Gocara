@@ -6,7 +6,7 @@ import {
   GOCARA_BRAND_NAME,
   GOCARA_BRAND_NAME_UPPER,
   GOCARA_SUBTITLE,
-  GOCARA_LOGO_DARK_WORDMARK_DATA_URI,
+  GOCARA_LOGO_DATA_URI,
   GOCARA_SYMBOL_DATA_URI,
   GOCARA_SYMBOL_SVG_STRING,
   GOCARA_APERTURE_SVG_STRING,
@@ -91,8 +91,8 @@ export function GocaraIcon({
 
 /**
  * Gocara Brand Logo:
- * Uses the approved visual brand asset (folded-ribbon symbol + #111827 Gocara wordmark).
- * Proportions (656x157 ~4.178:1), gradient palette, and typography are 100% faithful to the approved identity.
+ * Uses the original approved visual brand asset (folded-ribbon symbol + Gocara wordmark).
+ * Proportions (656x157 ~4.178:1), gradient palette, and typography are 100% faithful to the original identity.
  */
 export function GocaraLogo({
   variant = "compact",
@@ -120,7 +120,7 @@ export function GocaraLogo({
       }}
     >
       <Image
-        src={GOCARA_LOGO_DARK_WORDMARK_DATA_URI}
+        src={GOCARA_LOGO_DATA_URI}
         alt="Gocara"
         width={logoWidth}
         height={pixelHeight}

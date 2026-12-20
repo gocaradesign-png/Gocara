@@ -13,6 +13,19 @@ import type {
   VersionRecord,
 } from "./schema.ts";
 import type { CodeGenerationRecord } from "../domain/code-generation.ts";
+import type {
+  ActivityEvent,
+  CommentThread,
+  FinalLaunchApproval,
+  LaunchReadinessReport,
+  ProjectComment,
+  ProjectInvitation,
+  ProjectInvitationStatus,
+  ProjectMember,
+  ReviewDecision,
+  ReviewRequest,
+  ShareLink,
+} from "../domain/collaboration.ts";
 import type { DesignSystemRecord } from "../domain/design-system.ts";
 import type { FigmaSyncRecord } from "../domain/figma.ts";
 
@@ -138,4 +151,59 @@ export interface DesignSystemRepository {
   saveSnapshot(record: DesignSystemRecord): Promise<DesignSystemRecord>;
   getLatestByProject(projectId: string): Promise<DesignSystemRecord | null>;
   listByProject(projectId: string): Promise<DesignSystemRecord[]>;
+}
+
+export interface CollaborationRepository {
+  // Members
+  upsertMember(member: ProjectMember): Promise<ProjectMember>;
+  findMemberById(projectId: string, memberId: string): Promise<ProjectMember | null>;
+  findMemberByUser(projectId: string, userId: string): Promise<ProjectMember | null>;
+  findMemberByEmail(projectId: string, email: string): Promise<ProjectMember | null>;
+  listMembersByProject(projectId: string): Promise<ProjectMember[]>;
+  listProjectsForMemberUser(userId: string): Promise<ProjectMember[]>;
+
+  // Invitations
+  createInvitation(invite: ProjectInvitation): Promise<ProjectInvitation>;
+  findInvitationByTokenHash(tokenHash: string): Promise<ProjectInvitation | null>;
+  listInvitationsByProject(projectId: string): Promise<ProjectInvitation[]>;
+  updateInvitationStatus(
+    inviteId: string,
+    updates: {
+      status: ProjectInvitationStatus;
+      acceptedAt?: string;
+      acceptedByUserId?: string;
+    },
+  ): Promise<ProjectInvitation | null>;
+
+  // Comment Threads & Comments
+  createThread(thread: CommentThread): Promise<CommentThread>;
+  findThreadById(threadId: string): Promise<CommentThread | null>;
+  listThreadsByProject(projectId: string): Promise<CommentThread[]>;
+  updateThread(thread: CommentThread): Promise<CommentThread>;
+  addComment(comment: ProjectComment): Promise<ProjectComment>;
+  listCommentsByProject(projectId: string): Promise<ProjectComment[]>;
+
+  // Review Requests & Decisions
+  saveReviewRequest(review: ReviewRequest): Promise<ReviewRequest>;
+  findReviewRequestById(reviewId: string): Promise<ReviewRequest | null>;
+  listReviewRequestsByProject(projectId: string): Promise<ReviewRequest[]>;
+  recordReviewDecision(decision: ReviewDecision): Promise<ReviewDecision>;
+  listReviewDecisionsByProject(projectId: string): Promise<ReviewDecision[]>;
+
+  // Activity Timeline (append-only)
+  appendActivity(event: ActivityEvent): Promise<ActivityEvent>;
+  listActivityByProject(projectId: string): Promise<ActivityEvent[]>;
+
+  // Share Links
+  createShareLink(link: ShareLink): Promise<ShareLink>;
+  findShareLinkByTokenHash(tokenHash: string): Promise<ShareLink | null>;
+  listShareLinksByProject(projectId: string): Promise<ShareLink[]>;
+  revokeShareLink(linkId: string, revokedByUserId: string, revokedAt: string): Promise<ShareLink | null>;
+
+  // Launch Readiness & Final Approval
+  saveLaunchReport(report: LaunchReadinessReport): Promise<LaunchReadinessReport>;
+  getLatestLaunchReportByProject(projectId: string): Promise<LaunchReadinessReport | null>;
+  listLaunchReportsByProject(projectId: string): Promise<LaunchReadinessReport[]>;
+  saveFinalApproval(approval: FinalLaunchApproval): Promise<FinalLaunchApproval>;
+  getFinalApprovalByProject(projectId: string): Promise<FinalLaunchApproval | null>;
 }

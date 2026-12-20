@@ -1,16 +1,26 @@
 import type {
+  ActivityEvent,
   AuditCategory,
   AuditEvidence,
   AuditStatus,
   CodeGenerationRecord,
+  CommentThread,
   DesignSystemRecord,
   DualAxisScoreSummary,
   EditableElement,
   FigmaSyncRecord,
+  FinalLaunchApproval,
   IssueSeverity,
+  LaunchReadinessReport,
+  ProjectComment,
+  ProjectInvitation,
+  ProjectMember,
   ProjectType,
   ProjectStatus,
   ProjectTone,
+  ReviewDecision,
+  ReviewRequest,
+  ShareLink,
   UxScore,
 } from "../domain/index.ts";
 
@@ -228,6 +238,16 @@ export interface DatabaseSchema {
   figmaSyncs?: FigmaSyncRecord[];
   codeGenerations?: CodeGenerationRecord[];
   designSystems?: DesignSystemRecord[];
+  projectMembers?: ProjectMember[];
+  projectInvitations?: ProjectInvitation[];
+  commentThreads?: CommentThread[];
+  comments?: ProjectComment[];
+  reviewRequests?: ReviewRequest[];
+  reviewDecisions?: ReviewDecision[];
+  activityEvents?: ActivityEvent[];
+  shareLinks?: ShareLink[];
+  launchReadinessReports?: LaunchReadinessReport[];
+  finalLaunchApprovals?: FinalLaunchApproval[];
 }
 
 export const INITIAL_DATABASE_SCHEMA: DatabaseSchema = {
@@ -247,4 +267,14 @@ export const INITIAL_DATABASE_SCHEMA: DatabaseSchema = {
   figmaSyncs: [],
   codeGenerations: [],
   designSystems: [],
+  projectMembers: [],
+  projectInvitations: [],
+  commentThreads: [],
+  comments: [],
+  reviewRequests: [],
+  reviewDecisions: [],
+  activityEvents: [],
+  shareLinks: [],
+  launchReadinessReports: [],
+  finalLaunchApprovals: [],
 };

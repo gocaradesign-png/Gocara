@@ -2653,6 +2653,295 @@ function renderWebsiteDomToHtml(
 </html>`;
 }
 
+function renderFigmaDocumentToHtml(
+  document: EditorDocument,
+  componentTitle: string,
+  options?: RenderEditorHtmlOptions,
+): string {
+  const docW = document.width > 0 ? document.width : 1440;
+  const docH = document.height > 0 ? document.height : 900;
+  const roles = document.reconstruction?.elementRoles ?? {};
+  const borderColors = document.reconstruction?.borderColors ?? {};
+  const explicitParents = document.reconstruction?.elementParents ?? {};
+  const safeBaseSrc = safeVisualImageSrc(options?.baselineImageSrc);
+
+  const elementById = new Map(document.elements.map((el) => [el.id, el]));
+  const rootContainer = document.elements.find(
+    (el) =>
+      el.type === "container" &&
+      (el.id === "figma-root-frame" ||
+        roles[el.id] === "root" ||
+        (el.x <= 4 && el.y <= 4 && el.width >= docW * 0.94 && el.height >= docH * 0.9)),
+  );
+
+  const baselineRoot = options?.baselineDocument?.elements.find(
+    (el) => el.id === rootContainer?.id,
+  );
+  const docBg = safeCssColor(document.backgroundColor, "transparent");
+  const rootElBg = rootContainer
+    ? safeCssColor(rootContainer.backgroundColor, "transparent")
+    : "transparent";
+  const stageBg =
+    rootContainer &&
+    baselineRoot &&
+    baselineRoot.backgroundColor !== rootContainer.backgroundColor &&
+    rootElBg !== "transparent"
+      ? rootElBg
+      : docBg !== "transparent"
+        ? docBg
+        : rootElBg !== "transparent"
+          ? rootElBg
+          : "#ffffff";
+  const defaultInk = isLightHexColor(stageBg) ? "#111622" : "#f8fafc";
+  const scaleCqw = (px: number) => `${Number(((px / docW) * 100).toFixed(4))}cqw`;
+
+  const nonRootElements = document.elements.filter((el) => el.id !== rootContainer?.id);
+  const containerCandidates = nonRootElements.filter(
+    (el) => el.type === "container" && el.width > 0 && el.height > 0,
+  );
+
+  const resolveParentContainerId = (el: EditableElement): string | null => {
+    const visited = new Set<string>([el.id]);
+    let cursor = explicitParents[el.id];
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      if (cursor === rootContainer?.id) {
+        break;
+      }
+      const candidate = elementById.get(cursor);
+      if (candidate && candidate.type === "container" && candidate.width > 0 && candidate.height > 0) {
+        return candidate.id;
+      }
+      cursor = explicitParents[cursor];
+    }
+
+    // Spatial containment fallback for persisted documents without explicit parent map.
+    const cx = el.x + el.width / 2;
+    const cy = el.y + el.height / 2;
+    const elArea = Math.max(1, el.width * el.height);
+    const enclosing = containerCandidates
+      .filter((cand) => {
+        if (cand.id === el.id) return false;
+        if (cand.width * cand.height <= elArea) return false;
+        return (
+          cx >= cand.x - 2 &&
+          cx <= cand.x + cand.width + 2 &&
+          cy >= cand.y - 2 &&
+          cy <= cand.y + cand.height + 2 &&
+          el.x >= cand.x - 4 &&
+          el.y >= cand.y - 4 &&
+          el.x + el.width <= cand.x + cand.width + 4 &&
+          el.y + el.height <= cand.y + cand.height + 4
+        );
+      })
+      .sort((a, b) => a.width * a.height - b.width * b.height);
+    return enclosing[0]?.id ?? null;
+  };
+
+  const childrenByParentId = new Map<string, EditableElement[]>();
+  const ROOT_KEY = "__stage__";
+  for (const el of nonRootElements) {
+    const parentId = resolveParentContainerId(el) ?? ROOT_KEY;
+    const list = childrenByParentId.get(parentId) ?? [];
+    list.push(el);
+    childrenByParentId.set(parentId, list);
+  }
+
+  const sortSiblings = (items: EditableElement[]): EditableElement[] =>
+    [...items].sort((a, b) => a.y - b.y || a.x - b.x);
+
+  const clampPct = (val: number, min: number, max: number) =>
+    Number(Math.max(min, Math.min(max, val)).toFixed(4));
+
+  const renderNode = (
+    el: EditableElement,
+    parentX: number,
+    parentY: number,
+    parentW: number,
+    parentH: number,
+    depth: number,
+  ): string => {
+    const safeW = Math.max(1, el.width);
+    const safeH = Math.max(1, el.height);
+    const leftPct = clampPct(((el.x - parentX) / parentW) * 100, 0, 99.5);
+    const topPct = clampPct(((el.y - parentY) / parentH) * 100, 0, 99.5);
+    const widthPct = clampPct((safeW / parentW) * 100, 0.5, 100 - leftPct);
+    const heightPct = clampPct((safeH / parentH) * 100, 0.5, 100 - topPct);
+
+    const boxStyle = `position:absolute;left:${leftPct}%;top:${topPct}%;width:${widthPct}%;height:${heightPct}%;`;
+    const idAttr = `data-element-id="${escapeHtmlText(el.id)}"`;
+    const role = roles[el.id];
+    const borderHex = safeCssColor(borderColors[el.id], "");
+
+    if (el.type === "container") {
+      const containerRole = role ?? "container";
+      const cBg = safeCssColor(el.backgroundColor, "transparent");
+      const radiusCss = scaleCqw(Math.max(0, Math.min(48, el.borderRadius ?? 0)));
+      const borderRule =
+        borderHex && borderHex !== "transparent" ? `border:1px solid ${borderHex};` : "";
+      const shadowRule =
+        cBg !== "transparent" && (containerRole === "card" || (el.borderRadius ?? 0) >= 8)
+          ? "box-shadow:0 12px 32px rgba(15, 23, 42, 0.08);"
+          : "";
+      const children = depth < 8 ? sortSiblings(childrenByParentId.get(el.id) ?? []) : [];
+      const childrenHtml = children
+        .map((child) => renderNode(child, el.x, el.y, safeW, safeH, depth + 1))
+        .join("\n");
+      return `<div class="gc-figma-container" ${idAttr} data-role="${escapeHtmlText(containerRole)}" style="${boxStyle}background:${cBg};border-radius:${radiusCss};${borderRule}${shadowRule}">
+${childrenHtml}
+</div>`;
+    }
+
+    if (el.type === "image") {
+      const imageRole = role === "logo" ? "logo" : "image";
+      const radiusCss = scaleCqw(Math.max(0, Math.min(48, el.borderRadius ?? 0)));
+      const label = el.text ?? (imageRole === "logo" ? "Brand logo" : "Image");
+      if (safeBaseSrc && docW > 0 && docH > 0) {
+        const cropLeft = Number(((-el.x / safeW) * 100).toFixed(4));
+        const cropTop = Number(((-el.y / safeH) * 100).toFixed(4));
+        const cropW = Number(((docW / safeW) * 100).toFixed(4));
+        const cropH = Number(((docH / safeH) * 100).toFixed(4));
+        return `<div class="gc-figma-image" role="img" aria-label="${escapeHtmlText(label)}" ${idAttr} data-role="${imageRole}" data-logo-preserved="true" style="${boxStyle}overflow:hidden;border-radius:${radiusCss};">
+  <img class="gc-figma-cropped-img" src="${escapeHtmlText(safeBaseSrc)}" alt="${escapeHtmlText(label)}" style="position:absolute;left:${cropLeft}%;top:${cropTop}%;width:${cropW}%;height:${cropH}%;max-width:none;display:block;pointer-events:none;" />
+</div>`;
+      }
+      const backdrop = resolveElementBackdropColor(el, document);
+      const markInk = safeCssColor(el.color, isLightHexColor(backdrop) ? "#111622" : "#f8fafc");
+      const markBg = safeCssColor(el.backgroundColor, "transparent");
+      const markPx = Math.min(28, Math.max(16, safeH * 0.72));
+      const justify = el.alignment === "center" ? "center" : el.alignment === "right" ? "flex-end" : "flex-start";
+      return `<div class="gc-figma-image gc-figma-image-mark" role="img" aria-label="${escapeHtmlText(label)}" ${idAttr} data-role="${imageRole}" data-logo-preserved="true" style="${boxStyle}background:${markBg};color:${markInk};border-radius:${radiusCss};justify-content:${justify};"><svg viewBox="0 0 24 24" aria-hidden="true" style="width:${scaleCqw(markPx)};height:${scaleCqw(markPx)};flex-shrink:0;"><rect x="2" y="2" width="20" height="20" rx="6" fill="currentColor" opacity="0.12"/><path d="M6.5 16V8l5.5 5 5.5-5v8" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`;
+    }
+
+    if (el.type === "input") {
+      const fontSizeCss = scaleCqw(Math.max(10, Math.min(36, el.fontSize ?? 14)));
+      const inpWeight = Math.min(600, Math.max(400, el.fontWeight ?? 400));
+      const rawInpBg = safeCssColor(el.backgroundColor, "#ffffff");
+      const inpBg = rawInpBg === "transparent" ? "#ffffff" : rawInpBg;
+      const inpColor = safeCssColor(
+        el.color,
+        isLightHexColor(inpBg) ? "#475569" : "#e2e8f0",
+      );
+      const inpBorder = borderHex && borderHex !== "transparent" ? borderHex : "#cbd5e1";
+      const radiusCss = scaleCqw(Math.max(4, Math.min(24, el.borderRadius ?? 8)));
+      const padCss = scaleCqw(Math.max(8, Math.min(28, el.padding ?? 12)));
+      const align = el.alignment === "center" || el.alignment === "right" ? el.alignment : "left";
+      return `<input type="text" readonly class="gc-figma-input" ${idAttr} data-role="input" value="${escapeHtmlText(el.text ?? "")}" aria-label="${escapeHtmlText(el.text ?? "Input field")}" style="${boxStyle}background:${inpBg};color:${inpColor};font-size:${fontSizeCss};font-weight:${inpWeight};text-align:${align};padding:0 ${padCss};border-radius:${radiusCss};border:1px solid ${inpBorder};box-shadow:none;" />`;
+    }
+
+    if (el.type === "button") {
+      const buttonRole = role ?? "cta";
+      const fontSizeCss = scaleCqw(Math.max(11, Math.min(48, el.fontSize ?? 15)));
+      const btnWeight = Math.max(500, el.fontWeight ?? 600);
+      const rawBtnBg = safeCssColor(el.backgroundColor, "#111622");
+      const btnBg = rawBtnBg !== "transparent" ? rawBtnBg : "#111622";
+      const btnColor = safeCssColor(
+        el.color,
+        isLightHexColor(btnBg) ? "#111622" : "#ffffff",
+      );
+      const borderRule =
+        borderHex && borderHex !== "transparent" ? `border:1px solid ${borderHex};` : "border:none;";
+      const radiusCss = scaleCqw(Math.max(4, Math.min(32, el.borderRadius ?? 8)));
+      const padCss = scaleCqw(Math.max(8, Math.min(32, el.padding ?? 14)));
+      return `<button type="button" class="gc-figma-btn" ${idAttr} data-role="${escapeHtmlText(buttonRole)}" style="${boxStyle}background:${btnBg};color:${btnColor};font-size:${fontSizeCss};font-weight:${btnWeight};padding:0 ${padCss};border-radius:${radiusCss};${borderRule}">${escapeHtmlText(el.text ?? "Continue")}</button>`;
+    }
+
+    const textRole = role ?? ((el.fontSize ?? 16) >= 20 ? "heading" : "body");
+    const fontSizeCss = scaleCqw(Math.max(10, Math.min(96, el.fontSize ?? 16)));
+    const fontWeight = el.fontWeight ?? (textRole === "heading" ? 700 : 400);
+    const backdrop = resolveElementBackdropColor(el, document);
+    const ink = safeCssColor(el.color, isLightHexColor(backdrop) ? "#111622" : "#f8fafc");
+    const surfaceBg = safeCssColor(el.backgroundColor, "transparent");
+    const align = el.alignment === "center" || el.alignment === "right" ? el.alignment : "left";
+    const justify = align === "center" ? "center" : align === "right" ? "flex-end" : "flex-start";
+    const radiusCss = scaleCqw(Math.max(0, Math.min(32, el.borderRadius ?? 0)));
+    const textPad = el.padding ? `padding:0 ${scaleCqw(Math.min(32, el.padding))};` : "";
+    const keepSingleLine =
+      el.height <= Math.max(24, (el.fontSize ?? 16) * 1.9) &&
+      (el.text?.trim().length ?? 0) > 0 &&
+      (el.text?.trim().length ?? 0) <= 32;
+    const nowrapCss = keepSingleLine ? "white-space:nowrap;" : "";
+    return `<div class="gc-figma-text" ${idAttr} data-role="${escapeHtmlText(textRole)}" style="position:absolute;left:${leftPct}%;top:${topPct}%;width:${widthPct}%;min-height:${heightPct}%;height:auto;background:${surfaceBg};color:${ink};font-size:${fontSizeCss};font-weight:${fontWeight};text-align:${align};justify-content:${justify};border-radius:${radiusCss};${textPad}${nowrapCss}">${escapeHtmlText(el.text ?? "")}</div>`;
+  };
+
+  const topLevelNodes = sortSiblings(childrenByParentId.get(ROOT_KEY) ?? []);
+  const stageHtml = topLevelNodes
+    .map((node) => renderNode(node, 0, 0, docW, docH, 0))
+    .join("\n    ");
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtmlText(componentTitle)}</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: ${stageBg};
+      color: ${defaultInk};
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .gc-figma-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: ${docW} / ${docH};
+      container-type: inline-size;
+      overflow: hidden;
+      background: ${stageBg};
+    }
+    .gc-figma-container {
+      overflow: visible;
+      z-index: 1;
+    }
+    .gc-figma-text {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      line-height: 1.28;
+      overflow-wrap: break-word;
+      z-index: 4;
+    }
+    .gc-figma-input {
+      display: block;
+      appearance: none;
+      -webkit-appearance: none;
+      font-family: inherit;
+      line-height: 1.35;
+      outline: none;
+      z-index: 5;
+    }
+    .gc-figma-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: inherit;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+      z-index: 6;
+      box-shadow: 0 4px 14px rgba(17, 22, 34, 0.14);
+    }
+    .gc-figma-image {
+      display: flex;
+      align-items: center;
+      z-index: 5;
+    }
+  </style>
+</head>
+<body>
+  <main class="gc-figma-stage" data-document-id="${escapeHtmlText(document.id)}" data-source="figma" data-layout="figma-spatial">
+    ${stageHtml}
+  </main>
+</body>
+</html>`;
+}
+
 /**
  * Renders an EditorDocument into a self-contained, sandbox-safe responsive HTML document
  * without external network assets, scripts, or baked-in annotation stickers.
@@ -2664,6 +2953,9 @@ export function renderEditorDocumentToHtml(
 ): string {
   if (document.source === "website-dom") {
     return renderWebsiteDomToHtml(document, componentTitle, options);
+  }
+  if (document.source === "figma") {
+    return renderFigmaDocumentToHtml(document, componentTitle, options);
   }
   const lightSurface = isLightHexColor(document.backgroundColor);
   const bg = safeCssColor(document.backgroundColor, "#ffffff");
@@ -2927,12 +3219,20 @@ export function createDesignSnapshot(
   appliedChangesSummary: StructuredDesignChange[] = [],
   revision = 0,
   baselineDocument?: EditorDocument,
+  baselineImageSrc?: string,
 ): DesignArtifactSnapshot {
   const effectiveBaseline = baselineDocument ?? (revision === 0 ? document : undefined);
+  const renderOptions: RenderEditorHtmlOptions | undefined =
+    effectiveBaseline || baselineImageSrc
+      ? {
+          ...(effectiveBaseline ? { baselineDocument: effectiveBaseline } : {}),
+          ...(baselineImageSrc ? { baselineImageSrc } : {}),
+        }
+      : undefined;
   const html = renderEditorDocumentToHtml(
     document,
     projectName,
-    effectiveBaseline ? { baselineDocument: effectiveBaseline } : undefined,
+    renderOptions,
   );
   const tsx = generateDualPaneReactTailwindCode(document, projectName);
   return {

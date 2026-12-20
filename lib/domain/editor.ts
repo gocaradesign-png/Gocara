@@ -30,6 +30,7 @@ export interface DesignReconstructionMeta {
   borderColors?: Record<string, string>;
   sourceTags?: Record<string, string>;
   elementBackdrops?: Record<string, string>;
+  elementParents?: Record<string, string>;
   capturedWebsiteSnapshot?: CapturedWebsiteHtmlSnapshot;
 }
 

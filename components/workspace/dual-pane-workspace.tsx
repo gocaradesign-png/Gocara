@@ -13,6 +13,23 @@ import { ScoreExplanationPanel } from "@/components/workspace/score-explanation-
 import { FigmaSyncPanel } from "@/components/workspace/figma-sync-panel";
 import { DesignSystemPanel } from "@/components/workspace/design-system-panel";
 import {
+  CollaborationPanel,
+  type CollaborationSnapshotPayload,
+  type CollaborationTabId,
+} from "@/components/workspace/collaboration-panel";
+import { LaunchReadinessPanel } from "@/components/workspace/launch-readiness-panel";
+import { getRolePermissions } from "@/lib/collaboration/permissions";
+import {
+  evaluateLaunchReadiness,
+  type HumanReviewAcknowledgementMap,
+} from "@/lib/launch/readiness";
+import type {
+  ActivityEventType,
+  FinalLaunchApproval,
+  LaunchReadinessReport,
+  ProjectRole,
+} from "@/lib/domain/collaboration";
+import {
   analyzeProjectDesignSystem,
   buildPageSnapshotsFromWorkspace,
 } from "@/lib/design-system/analyzer";
@@ -27,9 +44,8 @@ import {
   extractFigmaTargetFromDocument,
 } from "@/lib/figma/sync-status";
 import { BetaFeedbackModal } from "@/components/beta/beta-feedback-modal";
-import { CheckIcon, ThumbsDownIcon, ThumbsUpIcon } from "@/components/ui/icons";
+import { ThumbsDownIcon, ThumbsUpIcon } from "@/components/ui/icons";
 import {
-  EARLY_ACCESS_LABEL,
   hasShownSessionFeedbackPrompt,
   markSessionFeedbackPromptShown,
   trackBetaEvent,
@@ -57,12 +73,11 @@ import {
   type VisualSystemCompileResult,
 } from "@/lib/audit/visual-system-compiler";
 import { validateApprovedRecommendationChanges } from "@/lib/audit/visual-system-validation";
-import { applyAiRedesignChangesToSnapshot } from "@/lib/ai/ai-visual-redesign-planner";
-import type { PlannedAiRedesignChange } from "@/lib/domain/ai-visual-redesign";
 import { simulateAttentionHeatmap } from "@/lib/ai/attention-simulation";
 import {
   applyFixesToDesignSnapshot,
   createDesignSnapshot,
+  renderEditorDocumentToHtml,
   validateApprovedDesign,
   validateDesignImprovements,
   type DesignArtifactSnapshot,
@@ -82,7 +97,14 @@ import {
 
 export type CanvasViewMode = "original" | "heatmap" | "fixed" | "compare";
 export type InspectorTab = "ai-fixes" | "manual-editor" | "code";
-export type WorkflowStep = "audit" | "improve" | "review" | "validate" | "figma" | "export";
+export type WorkflowStep =
+  | "audit"
+  | "improve"
+  | "review"
+  | "validate"
+  | "figma"
+  | "launch"
+  | "export";
 
 const ZOOM_STEPS = [70, 80, 90, 100, 110, 125, 150, 175, 200] as const;
 const DEFAULT_FIT_ZOOM = 100;
@@ -95,6 +117,7 @@ export interface DualPaneWorkspaceProps {
   baselineScore: number;
   baselineDualAxis?: DualAxisScoreSummary;
   screenshotUrl?: string | null;
+  figmaImageDataUrl?: string;
   sourceLabel?: string;
   inputSource?: ScreenshotSource;
   canLiveRedesign?: boolean;
@@ -102,35 +125,9 @@ export interface DualPaneWorkspaceProps {
   websitePages?: WebsitePageAuditEntry[];
   activeWebsitePageId?: string;
   isDemoMode?: boolean;
+  userRole?: ProjectRole;
   onResetInput?: () => void;
 }
-
-const SEVERITY_STYLES: Record<string, { bg: string; color: string; border: string; label: string }> = {
-  critical: {
-    bg: "#fef2f2",
-    color: "#b91c1c",
-    border: "#fecaca",
-    label: "Critical",
-  },
-  high: {
-    bg: "#fff7ed",
-    color: "#c2410c",
-    border: "#fed7aa",
-    label: "High Impact",
-  },
-  medium: {
-    bg: "#fefce8",
-    color: "#a16207",
-    border: "#fde68a",
-    label: "Medium",
-  },
-  low: {
-    bg: "#f8fafc",
-    color: "#475569",
-    border: "#e2e8f0",
-    label: "Polish",
-  },
-};
 
 const TARGET_HIGHLIGHT_COLORS: Record<
   string,
@@ -176,6 +173,31 @@ const WORKFLOW_STEPS: Array<{ id: WorkflowStep; label: string; number: string }>
   { id: "figma", label: "Figma", number: "05" },
   { id: "export", label: "Export", number: "06" },
 ];
+
+function buildPlainScoreSummary(
+  score: number,
+  remainingCount: number,
+  totalCount: number,
+  isValidated: boolean,
+): string {
+  if (totalCount === 0) {
+    return "No usability issues detected in this view.";
+  }
+  if (isValidated && remainingCount === 0) {
+    return `Verified clean. All ${totalCount} ${totalCount === 1 ? "issue has" : "issues have"} been resolved.`;
+  }
+  if (remainingCount === 0) {
+    return `All ${totalCount} ${totalCount === 1 ? "issue" : "issues"} addressed. Ready to review and validate.`;
+  }
+  const issueWord = remainingCount === 1 ? "issue" : "issues";
+  if (score >= 80) {
+    return `Good foundation. ${remainingCount} usability ${issueWord} ${remainingCount === 1 ? "needs" : "need"} attention.`;
+  }
+  if (score >= 65) {
+    return `Solid start. Fixing ${remainingCount} ${issueWord} will improve clarity.`;
+  }
+  return `Needs focus. ${remainingCount} ${issueWord} ${remainingCount === 1 ? "is" : "are"} slowing users down.`;
+}
 
 function DiagnosticAnnotationPin({
   anchorXPercent,
@@ -355,6 +377,20 @@ function SandboxedAfterIframe({
   withBoxShadow?: boolean;
   children?: React.ReactNode;
 }) {
+  // Double-buffered srcDoc swap: keep the active painted iframe visible on top until
+  // the standby iframe finishes onLoad, preventing any white flash or layout blink.
+  const [buffer, setBuffer] = useState<{
+    activeSlot: 0 | 1;
+    activeHtml: string;
+  }>(() => ({
+    activeSlot: 0,
+    activeHtml: html,
+  }));
+
+  const standbySlot: 0 | 1 = buffer.activeSlot === 0 ? 1 : 0;
+  const slotHtml: [string, string] =
+    buffer.activeSlot === 0 ? [buffer.activeHtml, html] : [html, buffer.activeHtml];
+
   const targetViewportPx =
     afterViewport === "mobile"
       ? 390
@@ -381,6 +417,14 @@ function SandboxedAfterIframe({
       ? Math.max(Math.round(resolvedBoxHeight / scale), targetDesktopHeight)
       : Math.round(resolvedBoxHeight / scale);
 
+  const outerWidth = useScaledViewport
+    ? `${Math.round(targetViewportPx * scale)}px`
+    : afterViewport === "mobile"
+    ? "min(100%, 390px)"
+    : afterViewport === "tablet"
+    ? "min(100%, 768px)"
+    : "100%";
+
   return (
     <div
       ref={hostRef}
@@ -391,78 +435,60 @@ function SandboxedAfterIframe({
         justifyContent: "center",
       }}
     >
-      {useScaledViewport ? (
-        <div
-          style={{
-            position: "relative",
-            width: `${Math.round(targetViewportPx * scale)}px`,
-            maxWidth: "100%",
-            height: `${resolvedBoxHeight}px`,
-            overflow: "hidden",
-            border: "1px solid #d5d1c5",
-            borderRadius: "8px",
-            background: "#ffffff",
-            ...(withBoxShadow ? { boxShadow: "0 4px 14px rgba(17, 22, 34, 0.08)" } : {}),
-            transition: "width 0.18s ease",
-          }}
-        >
-          <iframe
-            sandbox="allow-scripts"
-            srcDoc={html}
-            title={title}
-            scrolling={scrollExternally ? "no" : "yes"}
-            data-testid="after-redesign-iframe"
-            data-after-viewport={afterViewport}
-            data-viewport-px={String(targetViewportPx)}
-            style={{
-              width: `${targetViewportPx}px`,
-              height: `${scaledIframeHeight}px`,
-              border: "none",
-              background: "#ffffff",
-              display: "block",
-              overflow: scrollExternally ? "hidden" : "auto",
-              transform: scale < 1 ? `scale(${scale})` : undefined,
-              transformOrigin: "top left",
-            }}
-          />
-          {children}
-        </div>
-      ) : (
-        <div
-          style={{
-            position: "relative",
-            width:
-              afterViewport === "mobile"
-                ? "min(100%, 390px)"
-                : afterViewport === "tablet"
-                ? "min(100%, 768px)"
-                : "100%",
-            height: `${resolvedBoxHeight}px`,
-            border: "1px solid #d5d1c5",
-            borderRadius: "8px",
-            background: "#ffffff",
-            overflow: "hidden",
-            ...(withBoxShadow ? { boxShadow: "0 4px 14px rgba(17, 22, 34, 0.08)" } : {}),
-            transition: "width 0.18s ease",
-          }}
-        >
-          <iframe
-            sandbox="allow-scripts"
-            srcDoc={html}
-            title={title}
-            scrolling={scrollExternally ? "no" : "yes"}
-            data-testid="after-redesign-iframe"
-            style={{
-              width: "100%",
-              height: "100%",
-              border: "none",
-              background: "#ffffff",
-              display: "block",
-            }}
-          />
-          {children}
-        </div>
-      )}
+      <div
+        style={{
+          position: "relative",
+          width: outerWidth,
+          maxWidth: "100%",
+          height: `${resolvedBoxHeight}px`,
+          overflow: "hidden",
+          border: "1px solid #d5d1c5",
+          borderRadius: "8px",
+          background: "#ffffff",
+          ...(withBoxShadow ? { boxShadow: "0 4px 14px rgba(17, 22, 34, 0.08)" } : {}),
+        }}
+      >
+        {([0, 1] as const).map((slot) => {
+          const isActive = buffer.activeSlot === slot;
+          const frameHtml = slotHtml[slot];
+          return (
+            <iframe
+              key={slot}
+              sandbox="allow-scripts"
+              srcDoc={frameHtml}
+              title={isActive ? title : `${title} buffer`}
+              aria-hidden={!isActive}
+              tabIndex={isActive ? 0 : -1}
+              scrolling={scrollExternally ? "no" : "yes"}
+              onLoad={() => {
+                if (slot === standbySlot && frameHtml !== buffer.activeHtml) {
+                  setBuffer({ activeSlot: standbySlot, activeHtml: frameHtml });
+                }
+              }}
+              data-testid={isActive ? "after-redesign-iframe" : undefined}
+              data-after-viewport={isActive ? afterViewport : undefined}
+              data-viewport-px={isActive && useScaledViewport ? String(targetViewportPx) : undefined}
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                width: useScaledViewport ? `${targetViewportPx}px` : "100%",
+                height: useScaledViewport ? `${scaledIframeHeight}px` : "100%",
+                border: "none",
+                background: "transparent",
+                display: "block",
+                overflow: scrollExternally ? "hidden" : "auto",
+                transform: useScaledViewport && scale < 1 ? `scale(${scale})` : undefined,
+                transformOrigin: "top left",
+                zIndex: isActive ? 2 : 1,
+                opacity: isActive ? 1 : 0,
+                pointerEvents: isActive ? "auto" : "none",
+              }}
+            />
+          );
+        })}
+        {children}
+      </div>
     </div>
   );
 }
@@ -475,6 +501,7 @@ export function DualPaneWorkspace({
   baselineScore: propBaselineScore,
   baselineDualAxis: propBaselineDualAxis,
   screenshotUrl: propScreenshotUrl,
+  figmaImageDataUrl,
   sourceLabel: propSourceLabel,
   inputSource,
   canLiveRedesign: propCanLiveRedesign,
@@ -482,8 +509,11 @@ export function DualPaneWorkspace({
   websitePages,
   activeWebsitePageId,
   isDemoMode = false,
+  userRole: propUserRole = "owner",
   onResetInput,
 }: DualPaneWorkspaceProps) {
+  const [effectiveRole, setEffectiveRole] = useState<ProjectRole>(propUserRole);
+  const permissions = useMemo(() => getRolePermissions(effectiveRole), [effectiveRole]);
   const [websitePagesState, setWebsitePagesState] = useState<WebsitePageAuditEntry[]>(
     () => websitePages ?? [],
   );
@@ -538,11 +568,21 @@ export function DualPaneWorkspace({
       ? "Imported Figma Frame"
       : "Structured Design";
 
-  // Workflow & View State
+  // Workflow & View State (calm beginner-friendly defaults)
   const [workflowStep, setWorkflowStep] = useState<WorkflowStep>("improve");
-  const [canvasMode, setCanvasMode] = useState<CanvasViewMode>("fixed");
+  const [canvasMode, setCanvasMode] = useState<CanvasViewMode>("compare");
   const [showAnnotations, setShowAnnotations] = useState(true);
+  const [showAllAnnotations, setShowAllAnnotations] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("ai-fixes");
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showScoreDetails, setShowScoreDetails] = useState(false);
+  const [showAllIssuesList, setShowAllIssuesList] = useState(false);
+  const [showIssueEvidence, setShowIssueEvidence] = useState(false);
+  const [showTechnicalDrawer, setShowTechnicalDrawer] = useState(false);
+  const [showReviewStepChangesList, setShowReviewStepChangesList] = useState(false);
+  const [showReviewModalChangesList, setShowReviewModalChangesList] = useState(false);
+  const [showDesignDirectionSection, setShowDesignDirectionSection] = useState(false);
+  const [showSystemHistorySection, setShowSystemHistorySection] = useState(false);
   const [afterViewport, setAfterViewport] = useState<SandboxViewportMode>("desktop");
   const [honestFallbackNotice, setHonestFallbackNotice] = useState(false);
   const [zoomPercent, setZoomPercent] = useState<number>(DEFAULT_FIT_ZOOM);
@@ -553,6 +593,15 @@ export function DualPaneWorkspace({
   const [naturalImageSize, setNaturalImageSize] = useState<{ width: number; height: number } | null>(null);
 
   // Canonical Shared Design State: originalDesign -> updatedDesign -> approvedDesign -> validationReport
+  const figmaBaseSrc =
+    figmaImageDataUrl ??
+    (screenshotUrl &&
+    (screenshotUrl.startsWith("data:image/") ||
+      screenshotUrl.startsWith("https://") ||
+      screenshotUrl.startsWith("http://"))
+      ? screenshotUrl
+      : undefined);
+
   const originalDesign = useMemo<DesignArtifactSnapshot>(
     () => createDesignSnapshot(initialDocument, projectName, [], [], 0),
     [initialDocument, projectName],
@@ -614,9 +663,152 @@ export function DualPaneWorkspace({
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showDesignSystemModal, setShowDesignSystemModal] = useState(false);
+  const [showCollabModal, setShowCollabModal] = useState(false);
+  const [collabModalTab, setCollabModalTab] = useState<CollaborationTabId>("comments");
+  const [collabState, setCollabState] = useState<CollaborationSnapshotPayload>({
+    members: [],
+    invitations: [],
+    threads: [],
+    comments: [],
+    reviewRequests: [],
+    reviewDecisions: [],
+    activity: [],
+    shareLinks: [],
+  });
+  const [persistedLaunchReport, setPersistedLaunchReport] = useState<LaunchReadinessReport | null>(null);
+  const [finalApprovalState, setFinalApprovalState] = useState<FinalLaunchApproval | null>(null);
+  const [humanAcknowledgements, setHumanAcknowledgements] = useState<HumanReviewAcknowledgementMap>({});
+  const [isEvaluatingLaunch, setIsEvaluatingLaunch] = useState(false);
   const [showFigmaModal, setShowFigmaModal] = useState(false);
   const [isSyncingDesignSystem, setIsSyncingDesignSystem] = useState(false);
   const syncedDesignSystemHashRef = useRef<string | null>(null);
+
+  async function refreshCollaboration() {
+    if (isDemoMode) return;
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/collaboration`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        role?: ProjectRole;
+        members?: CollaborationSnapshotPayload["members"];
+        invitations?: CollaborationSnapshotPayload["invitations"];
+        threads?: CollaborationSnapshotPayload["threads"];
+        comments?: CollaborationSnapshotPayload["comments"];
+        reviewRequests?: CollaborationSnapshotPayload["reviewRequests"];
+        reviewDecisions?: CollaborationSnapshotPayload["reviewDecisions"];
+        activity?: CollaborationSnapshotPayload["activity"];
+        shareLinks?: CollaborationSnapshotPayload["shareLinks"];
+        launchReport?: LaunchReadinessReport | null;
+        finalApproval?: FinalLaunchApproval | null;
+      };
+      if (!data.ok) return;
+      if (data.role) setEffectiveRole(data.role);
+      setCollabState({
+        members: data.members ?? [],
+        invitations: data.invitations ?? [],
+        threads: data.threads ?? [],
+        comments: data.comments ?? [],
+        reviewRequests: data.reviewRequests ?? [],
+        reviewDecisions: data.reviewDecisions ?? [],
+        activity: data.activity ?? [],
+        shareLinks: data.shareLinks ?? [],
+      });
+      if (data.launchReport) setPersistedLaunchReport(data.launchReport);
+      if (data.finalApproval) setFinalApprovalState(data.finalApproval);
+    } catch {
+      // ignore background collab hydration failure
+    }
+  }
+
+  useEffect(() => {
+    if (isDemoMode) return;
+    let cancelled = false;
+    fetch(`/api/projects/${encodeURIComponent(projectId)}/collaboration`, {
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            ok?: boolean;
+            role?: ProjectRole;
+            members?: CollaborationSnapshotPayload["members"];
+            invitations?: CollaborationSnapshotPayload["invitations"];
+            threads?: CollaborationSnapshotPayload["threads"];
+            comments?: CollaborationSnapshotPayload["comments"];
+            reviewRequests?: CollaborationSnapshotPayload["reviewRequests"];
+            reviewDecisions?: CollaborationSnapshotPayload["reviewDecisions"];
+            activity?: CollaborationSnapshotPayload["activity"];
+            shareLinks?: CollaborationSnapshotPayload["shareLinks"];
+            launchReport?: LaunchReadinessReport | null;
+            finalApproval?: FinalLaunchApproval | null;
+          } | null,
+        ) => {
+          if (cancelled || !data?.ok) return;
+          if (data.role) setEffectiveRole(data.role);
+          setCollabState({
+            members: data.members ?? [],
+            invitations: data.invitations ?? [],
+            threads: data.threads ?? [],
+            comments: data.comments ?? [],
+            reviewRequests: data.reviewRequests ?? [],
+            reviewDecisions: data.reviewDecisions ?? [],
+            activity: data.activity ?? [],
+            shareLinks: data.shareLinks ?? [],
+          });
+          if (data.launchReport) setPersistedLaunchReport(data.launchReport);
+          if (data.finalApproval) setFinalApprovalState(data.finalApproval);
+        },
+      )
+      .catch(() => {
+        // non-blocking
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemoMode, projectId]);
+
+  function recordWorkspaceActivity(
+    eventType: ActivityEventType,
+    summary: string,
+    metadata?: Record<string, string | number | boolean>,
+  ) {
+    const now = new Date().toISOString();
+    if (isDemoMode) {
+      setCollabState((prev) => ({
+        ...prev,
+        activity: [
+          {
+            id: `act-demo-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            projectId,
+            actorUserId: "demo-user",
+            actorName: "Demo Designer",
+            actorRole: effectiveRole,
+            eventType,
+            summary,
+            ...(metadata ? { metadata } : {}),
+            createdAt: now,
+          },
+          ...prev.activity,
+        ].slice(0, 200),
+      }));
+      return;
+    }
+    if (!permissions.editDesign) return;
+    void fetch(`/api/projects/${encodeURIComponent(projectId)}/collaboration`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ eventType, summary, metadata }),
+    })
+      .then(() => refreshCollaboration())
+      .catch(() => {
+        // non-blocking
+      });
+  }
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [feedbackModalPrefill, setFeedbackModalPrefill] = useState<{
     type?: BetaFeedbackType;
@@ -674,10 +866,28 @@ export function DualPaneWorkspace({
   // Canonical active snapshot & computed scores (score ONLY updates from validated results)
   const activeCanonicalDesign = approvedDesign ?? updatedDesign;
   const workingDoc = activeCanonicalDesign.document;
-  const effectiveAfterHtml =
-    proposedIssueFix?.valid && proposedIssueFix.previewHtml
+  const effectiveAfterDocument =
+    proposedIssueFix?.valid && proposedIssueFix.previewDocument
+      ? proposedIssueFix.previewDocument
+      : activeCanonicalDesign.document;
+  const effectiveAfterHtml = useMemo(() => {
+    if (effectiveAfterDocument.source === "figma") {
+      return renderEditorDocumentToHtml(effectiveAfterDocument, projectName, {
+        baselineDocument: originalDesign.document,
+        ...(figmaBaseSrc ? { baselineImageSrc: figmaBaseSrc } : {}),
+      });
+    }
+    return proposedIssueFix?.valid && proposedIssueFix.previewHtml
       ? proposedIssueFix.previewHtml
       : activeCanonicalDesign.html;
+  }, [
+    activeCanonicalDesign.html,
+    effectiveAfterDocument,
+    figmaBaseSrc,
+    originalDesign.document,
+    projectName,
+    proposedIssueFix,
+  ]);
   const issueSummary = useMemo(() => computeIssueSummaryCounts(fixes), [fixes]);
   const editingFix = useMemo(
     () => (editingIssueId ? fixes.find((f) => f.id === editingIssueId) ?? null : null),
@@ -713,7 +923,7 @@ export function DualPaneWorkspace({
     if (afterHost) observer.observe(afterHost);
     if (beforeHost) observer.observe(beforeHost);
     return () => observer.disconnect();
-  }, [canvasMode, afterViewport, activeCanonicalDesign.revision, isLiveRedesignSupported]);
+  }, [canvasMode, afterViewport, isLiveRedesignSupported]);
 
   function handleComparePaneScroll(source: "before" | "after") {
     if (isSyncingCompareScrollRef.current) return;
@@ -967,6 +1177,13 @@ export function DualPaneWorkspace({
   }
 
   function handleApplyFix(fixId: string) {
+    if (!permissions.editDesign) {
+      setFixApplicationFeedback({
+        tone: "warning",
+        message: `Role "${effectiveRole}" is read-only and cannot modify the design.`,
+      });
+      return;
+    }
     setActiveIssueId(fixId);
     setProposedIssueFix((prev) => (prev?.issueId === fixId ? null : prev));
     if (!isLiveRedesignSupported) {
@@ -997,11 +1214,18 @@ export function DualPaneWorkspace({
     setValidationReport(null);
     setValidationFailureReport(null);
     setIsApproved(false);
-    setWorkflowStep("review");
+    setWorkflowStep((prev) => (prev === "audit" ? "improve" : prev));
     setCanvasMode("compare");
   }
 
   function handleApplyAllFixes() {
+    if (!permissions.editDesign) {
+      setFixApplicationFeedback({
+        tone: "warning",
+        message: `Role "${effectiveRole}" is read-only and cannot modify the design.`,
+      });
+      return;
+    }
     setProposedIssueFix(null);
     if (!isLiveRedesignSupported) {
       setHonestFallbackNotice(true);
@@ -1031,11 +1255,11 @@ export function DualPaneWorkspace({
 
     if (updated.changedCount > 0) {
       trackBetaEvent("ai_fix_applied", { projectId, isDemo: isDemoMode });
+      recordWorkspaceActivity("ai_fix_applied", `Applied ${updated.changedCount} AI fix(es) to draft design.`);
       setApprovedDesign(null);
       setValidationReport(null);
       setValidationFailureReport(null);
       setIsApproved(false);
-      setWorkflowStep("review");
       setCanvasMode("compare");
     }
   }
@@ -1058,6 +1282,10 @@ export function DualPaneWorkspace({
     patch: Partial<EditableElement>,
     options?: { borderColor?: string; reason?: string },
   ) {
+    if (!permissions.editDesign) {
+      setManualEditError(`Role "${effectiveRole}" is read-only and cannot edit elements.`);
+      return;
+    }
     if (!isLiveRedesignSupported) {
       setHonestFallbackNotice(true);
       return;
@@ -1085,11 +1313,19 @@ export function DualPaneWorkspace({
     setValidationReport(null);
     setValidationFailureReport(null);
     setIsApproved(false);
-    setWorkflowStep("review");
+    setWorkflowStep((prev) => (prev === "audit" ? "improve" : prev));
     setCanvasMode("compare");
+    recordWorkspaceActivity("manual_fix_applied", `Applied manual edit to element "${selectedElementId}".`);
   }
 
   function handleApplyRecommendedVisualSystem(compileResult: VisualSystemCompileResult) {
+    if (!permissions.editDesign) {
+      setFixApplicationFeedback({
+        tone: "warning",
+        message: `Role "${effectiveRole}" cannot apply visual system changes.`,
+      });
+      return;
+    }
     if (!isLiveRedesignSupported) {
       setHonestFallbackNotice(true);
       setWorkflowStep("review");
@@ -1119,44 +1355,14 @@ export function DualPaneWorkspace({
     setCanvasMode("compare");
   }
 
-  function handleApplyAiRedesignChanges(
-    selectedChanges: PlannedAiRedesignChange[],
-    directionLabel: string,
-  ) {
-    if (!isLiveRedesignSupported) {
-      setHonestFallbackNotice(true);
-      setWorkflowStep("review");
-      setCanvasMode("compare");
-      return;
-    }
-
-    const applied = applyAiRedesignChangesToSnapshot(
-      updatedDesign,
-      selectedChanges,
-      directionLabel,
-    );
-    if (applied.appliedCount === 0) {
+  function handleApplyGlobalDesignSystemFix(preview: GlobalFixPreviewResult) {
+    if (!permissions.editDesign) {
       setFixApplicationFeedback({
         tone: "warning",
-        message: applied.summaryMessage,
+        message: `Role "${effectiveRole}" cannot stage global design-system fixes.`,
       });
       return;
     }
-
-    setUpdatedDesign(applied.snapshot);
-    setApprovedDesign(null);
-    setValidationReport(null);
-    setValidationFailureReport(null);
-    setIsApproved(false);
-    setFixApplicationFeedback({
-      tone: "info",
-      message: applied.summaryMessage,
-    });
-    setWorkflowStep("review");
-    setCanvasMode("compare");
-  }
-
-  function handleApplyGlobalDesignSystemFix(preview: GlobalFixPreviewResult) {
     const outcome = applyGlobalDesignSystemFixToPages({
       preview,
       websitePages: websitePagesState,
@@ -1206,6 +1412,7 @@ export function DualPaneWorkspace({
     });
     setWorkflowStep("review");
     setCanvasMode("compare");
+    recordWorkspaceActivity("design_system_fix_staged", outcome.summaryMessage);
   }
 
   const designSystemSnapshot = useMemo(() => {
@@ -1269,7 +1476,186 @@ export function DualPaneWorkspace({
     };
   }, [showDesignSystemModal, isDemoMode, designSystemSnapshot, projectId, projectName]);
 
+  const latestReviewRequest = collabState.reviewRequests[0] ?? null;
+
+  const liveLaunchReport = useMemo<LaunchReadinessReport>(() => {
+    return evaluateLaunchReadiness({
+      projectId,
+      projectName,
+      reportId: persistedLaunchReport?.id,
+      currentScore,
+      currentDualAxis,
+      fixes,
+      updatedDesign,
+      approvedDesign,
+      validationReport,
+      designSystemSnapshot:
+        designSystemSnapshot.pagesAnalyzed >= 2 ? designSystemSnapshot : null,
+      latestReview: latestReviewRequest,
+      threads: collabState.threads,
+      humanAcknowledgements,
+      finalApproval: finalApprovalState,
+    });
+  }, [
+    projectId,
+    projectName,
+    persistedLaunchReport?.id,
+    currentScore,
+    currentDualAxis,
+    fixes,
+    updatedDesign,
+    approvedDesign,
+    validationReport,
+    designSystemSnapshot,
+    latestReviewRequest,
+    collabState.threads,
+    humanAcknowledgements,
+    finalApprovalState,
+  ]);
+
+  function handleToggleHumanAcknowledgement(itemId: string) {
+    if (!permissions.acknowledgeHumanChecks) return;
+    setHumanAcknowledgements((prev) => {
+      const currentlyAcked = Boolean(prev[itemId]?.acknowledged);
+      return {
+        ...prev,
+        [itemId]: {
+          acknowledged: !currentlyAcked,
+          acknowledgedByName: effectiveRole === "owner" ? "Owner" : "Collaborator",
+          acknowledgedAt: new Date().toISOString(),
+        },
+      };
+    });
+  }
+
+  async function handleEvaluateLaunchReadiness() {
+    setIsEvaluatingLaunch(true);
+    try {
+      if (isDemoMode) {
+        setPersistedLaunchReport(liveLaunchReport);
+        recordWorkspaceActivity(
+          "launch_readiness_completed",
+          `Evaluated Launch Readiness (${liveLaunchReport.readinessScore}%).`,
+        );
+        return;
+      }
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/launch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "evaluate",
+          currentScore,
+          currentDualAxis,
+          fixes,
+          updatedDesign,
+          approvedDesign,
+          validationReport,
+          designSystemSnapshot:
+            designSystemSnapshot.pagesAnalyzed >= 2 ? designSystemSnapshot : null,
+          humanAcknowledgements,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        report?: LaunchReadinessReport;
+      };
+      if (res.ok && data.ok && data.report) {
+        setPersistedLaunchReport(data.report);
+        await refreshCollaboration();
+      }
+    } finally {
+      setIsEvaluatingLaunch(false);
+    }
+  }
+
+  async function handleGrantFinalLaunchApproval(params: {
+    ownerOverride: boolean;
+    ownerOverrideReason?: string;
+  }) {
+    if (!permissions.finalLaunchApproval) {
+      throw new Error("Only the project owner can grant final launch approval.");
+    }
+    if (isDemoMode) {
+      if (!approvedDesign || !liveLaunchReport) {
+        throw new Error("Approved validated design required.");
+      }
+      if (!liveLaunchReport.canApproveLaunch) {
+        if (
+          !(
+            params.ownerOverride &&
+            liveLaunchReport.canApproveWithOwnerOverride &&
+            (params.ownerOverrideReason?.trim().length ?? 0) >= 6
+          )
+        ) {
+          throw new Error(
+            liveLaunchReport.blockers[0]?.title ?? "Launch blockers remain unresolved.",
+          );
+        }
+      }
+      const approval: FinalLaunchApproval = {
+        id: `fla-demo-${Date.now()}`,
+        projectId,
+        readinessReportId: liveLaunchReport.id,
+        approvedByUserId: "demo-user",
+        approvedByName: "Demo Owner",
+        approvedAt: new Date().toISOString(),
+        approvedRevision: approvedDesign.revision,
+        approvedSnapshotId: approvedDesign.id,
+        decision: params.ownerOverride
+          ? "approved-with-owner-override"
+          : "approved",
+        ...(params.ownerOverride ? { ownerOverrideReason: params.ownerOverrideReason } : {}),
+      };
+      setFinalApprovalState(approval);
+      setPersistedLaunchReport({ ...liveLaunchReport, finalApproval: approval });
+      recordWorkspaceActivity(
+        "final_approval_completed",
+        `Granted final launch approval at rev #${approval.approvedRevision}.`,
+      );
+      return;
+    }
+
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/launch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "final-approval",
+        currentScore,
+        currentDualAxis,
+        fixes,
+        updatedDesign,
+        approvedDesign,
+        validationReport,
+        designSystemSnapshot:
+          designSystemSnapshot.pagesAnalyzed >= 2 ? designSystemSnapshot : null,
+        humanAcknowledgements,
+        ownerOverride: params.ownerOverride,
+        ownerOverrideReason: params.ownerOverrideReason,
+      }),
+    });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      error?: string;
+      report?: LaunchReadinessReport;
+      finalApproval?: FinalLaunchApproval;
+    };
+    if (!res.ok || !data.ok || !data.finalApproval) {
+      throw new Error(data.error ?? "Unable to grant final launch approval.");
+    }
+    setFinalApprovalState(data.finalApproval);
+    if (data.report) setPersistedLaunchReport(data.report);
+    await refreshCollaboration();
+  }
+
   function handleApproveChanges() {
+    if (!permissions.approveDesign) {
+      setFixApplicationFeedback({
+        tone: "warning",
+        message: `Role "${effectiveRole}" cannot approve canonical design snapshots.`,
+      });
+      setShowReviewModal(false);
+      return;
+    }
     if (!isLiveRedesignSupported) {
       setHonestFallbackNotice(true);
       setShowReviewModal(false);
@@ -1285,6 +1671,7 @@ export function DualPaneWorkspace({
     setIsReauditing(false);
     setWorkflowStep("validate");
     setShowReviewModal(false);
+    recordWorkspaceActivity("design_approved", `Approved canonical design snapshot rev #${updatedDesign.revision}.`);
   }
 
   async function handleRunValidation() {
@@ -1354,6 +1741,10 @@ export function DualPaneWorkspace({
       setValidationReport(data.report);
       setFixes(data.verifiedFixes);
       trackBetaEvent("validation_completed", { projectId, isDemo: isDemoMode });
+      recordWorkspaceActivity(
+        "validation_passed",
+        `Validated rev #${targetApproved.revision} (${data.report.validatedScore}/100).`,
+      );
       maybeTriggerSessionFeedbackPrompt();
     } catch (error) {
       setReauditError(
@@ -1646,6 +2037,67 @@ export function DualPaneWorkspace({
   const appliedFixesForAfter = fixes.filter(
     (fix) => fix.applied === true && fix.applyStatus !== "failed",
   );
+  const activeIssueIndex = Math.max(
+    0,
+    fixes.findIndex((f) => f.id === activeIssueId),
+  );
+  const activeFix = fixes[activeIssueIndex] ?? fixes[0] ?? null;
+  const highlightedIssueId = hoveredIssueId ?? activeFix?.id ?? activeIssueId;
+  const visibleBeforeFixes = useMemo(
+    () =>
+      showAllAnnotations
+        ? fixes
+        : fixes.filter((f) => f.id === highlightedIssueId),
+    [showAllAnnotations, fixes, highlightedIssueId],
+  );
+  const visibleAfterFixes = useMemo(
+    () =>
+      showAllAnnotations
+        ? appliedFixesForAfter
+        : appliedFixesForAfter.filter((f) => f.id === highlightedIssueId),
+    [showAllAnnotations, appliedFixesForAfter, highlightedIssueId],
+  );
+  const plainScoreSummary = useMemo(
+    () =>
+      buildPlainScoreSummary(
+        currentScore,
+        issueSummary.remaining,
+        fixes.length,
+        Boolean(validationReport),
+      ),
+    [currentScore, issueSummary.remaining, fixes.length, validationReport],
+  );
+
+  function handleSelectAdjacentIssue(delta: -1 | 1) {
+    if (fixes.length === 0) return;
+    const nextIdx = (activeIssueIndex + delta + fixes.length) % fixes.length;
+    const nextFix = fixes[nextIdx];
+    if (!nextFix) return;
+    setProposedIssueFix((prev) => (prev?.issueId === nextFix.id ? prev : null));
+    setShowIssueEvidence(false);
+    handleSelectIssueFromCard(nextFix.id);
+  }
+
+  function handleWorkspacePrimaryCta() {
+    if (isApproved) {
+      handleOpenExportModal();
+      return;
+    }
+    if (workflowStep === "review") {
+      handleApproveChanges();
+      return;
+    }
+    if (workflowStep === "validate") {
+      if (approvedDesign && !validationReport) {
+        void handleRunValidation();
+      } else {
+        handleOpenExportModal();
+      }
+      return;
+    }
+    setWorkflowStep("review");
+    setCanvasMode("compare");
+  }
 
   return (
     <div
@@ -1656,182 +2108,73 @@ export function DualPaneWorkspace({
         display: "flex",
         flexDirection: "column",
         fontFamily: "var(--gc-font-sans, Inter, -apple-system, BlinkMacSystemFont, sans-serif)",
+        overflowX: "clip",
       }}
     >
-      {/* 1. TOP WORKSPACE HEADER & BRAND BAR */}
-      <header
-        style={{
-          position: "sticky",
-          top: 0,
-          zIndex: 40,
-          background: "#fcfbf7",
-          borderBottom: "1px solid #e6e3da",
-          padding: "12px 24px",
-          fontVariantNumeric: "tabular-nums",
-        }}
-      >
-        <div
-          style={{
-            maxWidth: "1440px",
-            margin: "0 auto",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: "12px",
-          }}
-        >
-          {/* Brand + Breadcrumb */}
-          <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-            <Link href="/" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
-              <GocaraLogo variant="compact" size={26} inverted idSuffix="dual-pane-header" />
+      {/* 1. CALM COMPACT WORKSPACE HEADER */}
+      <header className="gc-ws-header">
+        <div className="gc-ws-header-inner">
+          {/* Left: Logo + Breadcrumb + Optional Page Switcher */}
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", minWidth: 0 }}>
+            <Link
+              href="/"
+              aria-label="Gocara home"
+              style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
+            >
+              <GocaraLogo variant="compact" size={26} idSuffix="dual-pane-header" />
             </Link>
-            <span style={{ color: "#d5d1c5", fontSize: "16px" }} aria-hidden="true">/</span>
+            <span style={{ color: "#d5d1c5", fontSize: "15px" }} aria-hidden="true">/</span>
             <Link
               href="/projects"
               style={{
-                fontSize: "14px",
+                fontSize: "13.5px",
                 fontWeight: 500,
                 color: "#657082",
                 textDecoration: "none",
+                whiteSpace: "nowrap",
               }}
             >
               Projects
             </Link>
-            <span style={{ color: "#d5d1c5", fontSize: "16px" }} aria-hidden="true">/</span>
-            <span style={{ fontSize: "14px", fontWeight: 500, color: "#111622" }}>
+            <span style={{ color: "#d5d1c5", fontSize: "15px" }} aria-hidden="true">/</span>
+            <span
+              style={{
+                fontSize: "14px",
+                fontWeight: 600,
+                color: "#111622",
+                maxWidth: "220px",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+              title={projectName}
+            >
               {projectName}
             </span>
-            {isDemoMode ? (
+            {isDemoMode && (
               <span
                 className="beta-demo-badge"
                 data-testid="demo-mode-badge"
                 title="Interactive sample project — isolated from real user projects and exports."
               >
-                Demo sample
-              </span>
-            ) : (
-              <span
-                className="early-access-pill"
-                data-testid="early-access-badge"
-                title="You're using Gocara Early Access."
-              >
-                {EARLY_ACCESS_LABEL}
+                Demo
               </span>
             )}
-            {sourceLabel && (
-              <span
-                style={{
-                  fontFamily: "var(--gc-font-mono)",
-                  fontSize: "12px",
-                  fontWeight: 400,
-                  padding: "4px 8px",
-                  borderRadius: "6px",
-                  background: "#f7f5ed",
-                  border: "1px solid #e6e3da",
-                  color: "#3c4453",
-                }}
-              >
-                {sourceLabel}
-              </span>
-            )}
-          </div>
-
-          {/* Center: Conditional Workflow Progress Indicator */}
-          <nav aria-label="Workflow progress" style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", maxWidth: "100%" }}>
-            {visibleWorkflowSteps.map((step, idx) => {
-              const isCurrent = workflowStep === step.id;
-              const isPast =
-                visibleWorkflowSteps.findIndex((s) => s.id === workflowStep) > idx ||
-                (step.id === "audit" && appliedCount > 0) ||
-                (step.id === "improve" && appliedCount > 0) ||
-                (step.id === "validate" && Boolean(validationReport)) ||
-                ((step.id === "review" || step.id === "figma") && isApproved);
-
-              return (
-                <div key={step.id} style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                  <button
-                    type="button"
-                    data-testid={`workflow-step-${step.id}`}
-                    onClick={() => {
-                      if (step.id === "review") {
-                        setWorkflowStep("review");
-                        setCanvasMode("compare");
-                      } else if (step.id === "validate") {
-                        setWorkflowStep("validate");
-                      } else if (step.id === "figma") {
-                        setWorkflowStep("figma");
-                      } else if (step.id === "export") {
-                        handleOpenExportModal();
-                      } else {
-                        setWorkflowStep(step.id);
-                      }
-                    }}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      padding: "6px 12px",
-                      borderRadius: "8px",
-                      border: isCurrent
-                        ? "1px solid #111622"
-                        : isPast
-                        ? "1px solid #e6e3da"
-                        : "1px solid transparent",
-                      background: isCurrent
-                        ? "#ffffff"
-                        : isPast
-                        ? "#f7f5ed"
-                        : "transparent",
-                      color: isCurrent ? "#111622" : isPast ? "#3c4453" : "#657082",
-                      boxShadow: isCurrent ? "0 1px 4px rgba(17, 22, 34, 0.08)" : "none",
-                      fontSize: "13px",
-                      fontWeight: isCurrent ? 500 : 400,
-                      cursor: "pointer",
-                      transition: "background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1)",
-                    }}
-                  >
-                    <span
-                      style={{
-                        fontFamily: "var(--gc-font-mono, monospace)",
-                        fontSize: "11px",
-                        fontWeight: 700,
-                        opacity: isCurrent ? 1 : 0.65,
-                      }}
-                    >
-                      {step.number}
-                    </span>
-                    <span>{step.label}</span>
-                    {isPast && !isCurrent && (
-                      <span style={{ color: "#166534", fontSize: "12px", fontWeight: 700 }}>✓</span>
-                    )}
-                  </button>
-                  {idx < WORKFLOW_STEPS.length - 1 && (
-                    <span style={{ color: "#d5d1c5", fontSize: "12px" }}>→</span>
-                  )}
-                </div>
-              );
-            })}
-          </nav>
-
-          {/* Right: Live UX Score + Page Switcher + Actions */}
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
             {websitePagesState.length > 0 && (
               <label
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
-                  gap: "6px",
-                  padding: "6px 10px",
-                  borderRadius: "10px",
+                  gap: "4px",
+                  padding: "3px 8px",
+                  borderRadius: "7px",
                   background: "#ffffff",
                   border: "1px solid #e6e3da",
-                  fontSize: "13px",
-                  color: "#3c4453",
-                  fontWeight: 600,
+                  fontSize: "12px",
+                  color: "#657082",
+                  fontWeight: 500,
                 }}
               >
-                <span style={{ color: "#657082" }}>Page:</span>
                 <select
                   aria-label="Select website page"
                   data-testid="website-page-switcher"
@@ -1869,28 +2212,28 @@ export function DualPaneWorkspace({
                       targetPage.initialDocument.elements[0]?.id ?? "audit-primary-cta",
                     );
                     setHoveredIssueId(null);
+                    setProposedIssueFix(null);
                     setFixApplicationFeedback(null);
                     setFigmaSyncData(null);
                     setNaturalImageSize(null);
+                    setCanvasMode("compare");
                     if (targetPage.isApproved) {
                       setWorkflowStep("validate");
-                      setCanvasMode("compare");
                     } else if (targetPage.updatedDesign.appliedChangeIds.length > 0) {
                       setWorkflowStep("review");
-                      setCanvasMode("compare");
                     } else {
                       setWorkflowStep("improve");
-                      setCanvasMode("fixed");
                     }
                   }}
                   style={{
                     border: "none",
                     background: "transparent",
                     color: "#111622",
-                    fontSize: "13px",
-                    fontWeight: 700,
+                    fontSize: "12px",
+                    fontWeight: 600,
                     cursor: "pointer",
                     outline: "none",
+                    maxWidth: "150px",
                   }}
                 >
                   {websitePagesState.map((pg) => {
@@ -1900,8 +2243,8 @@ export function DualPaneWorkspace({
                         : getPageEffectiveScore(pg);
                     const label =
                       pg.status === "failed"
-                        ? `${pg.title} — ⚠ Capture failed`
-                        : `${pg.title} — ${liveScore ?? 0}/100`;
+                        ? `${pg.title} — ⚠ Failed`
+                        : `${pg.title} (${liveScore ?? 0})`;
                     return (
                       <option
                         key={pg.id}
@@ -1915,220 +2258,319 @@ export function DualPaneWorkspace({
                 </select>
               </label>
             )}
+          </div>
 
-            {websitePagesState.length > 1 && (() => {
-              const livePagesForScore = websitePagesState.map((pg) =>
-                pg.id === selectedWebsitePageId
-                  ? { ...pg, updatedDesign, approvedDesign, validationReport, fixes }
-                  : pg,
-              );
-              const overallScore = computeOverallWebsiteScore(livePagesForScore);
-              if (overallScore === null) return null;
+          {/* Center: Quiet Workflow Stepper */}
+          <nav aria-label="Workflow progress" className="gc-ws-stepper">
+            {visibleWorkflowSteps.map((step, idx) => {
+              const isCurrent =
+                workflowStep === step.id ||
+                (workflowStep === "launch" && step.id === "validate");
+              const isPast =
+                visibleWorkflowSteps.findIndex((s) => s.id === workflowStep) > idx ||
+                (step.id === "audit" && fixes.length >= 0) ||
+                (step.id === "improve" && appliedCount > 0) ||
+                (step.id === "validate" && Boolean(validationReport)) ||
+                ((step.id === "review" || step.id === "figma") && isApproved);
+
               return (
-                <div
-                  data-testid="website-overall-score"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "8px",
-                    padding: "6px 12px",
-                    borderRadius: "8px",
-                    background: "#f7f5ed",
-                    border: "1px solid #e6e3da",
-                    fontSize: "13px",
-                    fontWeight: 500,
-                    color: "#111622",
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  <span style={{ color: "#657082" }}>Website Score</span>
-                  <strong style={{ color: overallScore >= 80 ? "#166534" : "#b45309", fontWeight: 600 }}>
-                    {overallScore}/100
-                  </strong>
+                <div key={step.id} style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    data-testid={`workflow-step-${step.id}`}
+                    onClick={() => {
+                      setInspectorTab("ai-fixes");
+                      if (step.id === "review") {
+                        setWorkflowStep("review");
+                        setCanvasMode("compare");
+                      } else if (step.id === "validate") {
+                        setWorkflowStep("validate");
+                      } else if (step.id === "figma") {
+                        setWorkflowStep("figma");
+                      } else if (step.id === "export") {
+                        handleOpenExportModal();
+                      } else {
+                        setWorkflowStep(step.id);
+                      }
+                    }}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: "5px 8px",
+                      borderRadius: "7px",
+                      border: "none",
+                      borderBottom: isCurrent ? "2px solid #111622" : "2px solid transparent",
+                      background: isCurrent ? "#f7f5ed" : "transparent",
+                      color: isCurrent ? "#111622" : isPast ? "#4f4e48" : "#8b92a1",
+                      fontSize: "12.5px",
+                      fontWeight: isCurrent ? 600 : isPast ? 500 : 400,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    <span>{step.label}</span>
+                    {isPast && !isCurrent && (
+                      <span style={{ color: "#166534", fontSize: "11px", fontWeight: 700 }} aria-hidden="true">✓</span>
+                    )}
+                  </button>
+                  {idx < visibleWorkflowSteps.length - 1 && (
+                    <span style={{ color: "#d5d1c5", fontSize: "11px" }} aria-hidden="true">→</span>
+                  )}
                 </div>
               );
-            })()}
+            })}
+          </nav>
 
-            <button
-              type="button"
-              data-testid="open-design-system-btn"
-              onClick={() => setShowDesignSystemModal(true)}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "6px 12px",
-                borderRadius: "8px",
-                background: designSystemSnapshot.pagesAnalyzed >= 2 ? "#f7f5ed" : "#ffffff",
-                border: "1px solid #d5d1c5",
-                color: "#111622",
-                fontSize: "12.5px",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              <span>Design System</span>
-              {designSystemSnapshot.pagesAnalyzed >= 2 && (
-                <span
-                  data-testid="header-consistency-pill"
-                  style={{
-                    fontSize: "11px",
-                    fontWeight: 700,
-                    padding: "1px 6px",
-                    borderRadius: "5px",
-                    background: "#edf5ef",
-                    color: "#166534",
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {designSystemSnapshot.consistency.overall}/100
-                </span>
-              )}
-            </button>
-
+          {/* Right: Quiet Secondary Scores + More Menu + One Primary Action */}
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", position: "relative" }}>
             <div
               style={{
                 display: "inline-flex",
                 alignItems: "center",
                 gap: "8px",
-                padding: "6px 12px",
-                borderRadius: "8px",
-                background: "#ffffff",
-                border: "1px solid #e6e3da",
-                fontSize: "13px",
-                fontWeight: 500,
-                color: "#111622",
+                fontSize: "12.5px",
+                color: "#657082",
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              <span style={{ color: "#657082" }}>Overall</span>
-              <span
-                data-testid="workspace-ux-score"
-                style={{
-                  color: currentScore >= 80 ? "#166534" : currentScore >= 65 ? "#b45309" : "#b91c1c",
-                  fontWeight: 600,
-                  fontSize: "14px",
-                }}
-              >
-                {currentScore}/100
+              <span>
+                UX Score{" "}
+                <strong data-testid="workspace-ux-score" style={{ color: "#111622", fontWeight: 600 }}>
+                  {currentScore}
+                </strong>
               </span>
-              {currentScore > baselineScore && (
-                <span style={{ color: "#166534", fontSize: "13px", fontWeight: 600 }}>
-                  (+{currentScore - baselineScore})
-                </span>
-              )}
-              <span style={{ color: "#d5d1c5" }}>|</span>
-              <span
-                data-testid="workspace-ui-score"
-                style={{ fontSize: "12px", color: "#3c4453", fontWeight: 500 }}
-                title="UI Visual Craft Score"
-              >
-                UI {currentDualAxis.uiScore}
-              </span>
+              <span style={{ color: "#d5d1c5" }} aria-hidden="true">·</span>
+              <span data-testid="workspace-ui-score">UI Score {currentDualAxis.uiScore}</span>
               <span
                 data-testid="workspace-ux-subscore"
-                style={{ fontSize: "12px", color: "#3c4453", fontWeight: 500 }}
-                title="UX Usability Score"
+                style={{ display: "none" }}
+                aria-hidden="true"
               >
                 UX {currentDualAxis.uxScore}
               </span>
+              {websitePagesState.length > 1 && (() => {
+                const livePagesForScore = websitePagesState.map((pg) =>
+                  pg.id === selectedWebsitePageId
+                    ? { ...pg, updatedDesign, approvedDesign, validationReport, fixes }
+                    : pg,
+                );
+                const overallScore = computeOverallWebsiteScore(livePagesForScore);
+                if (overallScore === null) return null;
+                return (
+                  <span data-testid="website-overall-score" style={{ color: "#657082" }}>
+                    · Site {overallScore}
+                  </span>
+                );
+              })()}
             </div>
 
-            {onResetInput && (
+            <div style={{ position: "relative" }}>
               <button
                 type="button"
-                onClick={onResetInput}
+                data-testid="workspace-more-btn"
+                aria-expanded={showMoreMenu}
+                aria-haspopup="menu"
+                onClick={() => setShowMoreMenu((prev) => !prev)}
                 style={{
-                  padding: "8px 14px",
+                  padding: "7px 11px",
                   borderRadius: "8px",
                   background: "#ffffff",
                   border: "1px solid #e6e3da",
                   color: "#3c4453",
-                  fontSize: "13px",
-                  fontWeight: 600,
+                  fontSize: "12.5px",
+                  fontWeight: 500,
                   cursor: "pointer",
+                  whiteSpace: "nowrap",
                 }}
               >
-                Switch Input
+                More ▾
               </button>
-            )}
+
+              {showMoreMenu && (
+                <div
+                  role="menu"
+                  style={{
+                    position: "absolute",
+                    right: 0,
+                    top: "calc(100% + 6px)",
+                    minWidth: "210px",
+                    background: "#ffffff",
+                    border: "1px solid #e6e3da",
+                    borderRadius: "12px",
+                    boxShadow: "0 12px 32px rgba(17, 22, 34, 0.12)",
+                    padding: "6px",
+                    zIndex: 80,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "2px",
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="open-design-system-btn"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowDesignSystemModal(true);
+                    }}
+                    style={{
+                      textAlign: "left",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "transparent",
+                      color: "#111622",
+                      fontSize: "13px",
+                      fontWeight: 500,
+                      cursor: "pointer",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                    }}
+                  >
+                    <span>Design System</span>
+                    {designSystemSnapshot.pagesAnalyzed >= 2 && (
+                      <span data-testid="header-consistency-pill" style={{ fontSize: "11px", color: "#166534", fontWeight: 600 }}>
+                        {designSystemSnapshot.consistency.overall}/100
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="open-collaboration-btn"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setCollabModalTab("comments");
+                      setShowCollabModal(true);
+                    }}
+                    style={{
+                      textAlign: "left",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "transparent",
+                      color: "#111622",
+                      fontSize: "13px",
+                      fontWeight: 500,
+                      cursor: "pointer",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                    }}
+                  >
+                    <span>Comments &amp; Team</span>
+                    {collabState.threads.filter((t) => t.status === "open").length > 0 && (
+                      <span data-testid="header-open-comments-count" style={{ fontSize: "11px", color: "#b45309", fontWeight: 600 }}>
+                        {collabState.threads.filter((t) => t.status === "open").length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setWorkflowStep("launch");
+                    }}
+                    style={{
+                      textAlign: "left",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "transparent",
+                      color: "#111622",
+                      fontSize: "13px",
+                      fontWeight: 500,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Launch Readiness
+                  </button>
+                  {onResetInput && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        onResetInput();
+                      }}
+                      style={{
+                        textAlign: "left",
+                        padding: "8px 10px",
+                        borderRadius: "8px",
+                        border: "none",
+                        background: "transparent",
+                        color: "#3c4453",
+                        fontSize: "13px",
+                        fontWeight: 500,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Switch Input
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="workspace-feedback-btn"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setFeedbackModalPrefill({});
+                      setShowFeedbackModal(true);
+                    }}
+                    style={{
+                      textAlign: "left",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "transparent",
+                      color: "#3c4453",
+                      fontSize: "13px",
+                      fontWeight: 500,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Give Feedback
+                  </button>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
-              className="beta-topbar-feedback-btn"
-              data-testid="workspace-feedback-btn"
-              onClick={() => {
-                setFeedbackModalPrefill({});
-                setShowFeedbackModal(true);
+              data-testid="workspace-primary-cta"
+              onClick={handleWorkspacePrimaryCta}
+              style={{
+                padding: "8px 16px",
+                borderRadius: "8px",
+                background: "#111622",
+                border: "none",
+                color: "#ffffff",
+                fontSize: "13px",
+                fontWeight: 600,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
               }}
             >
-              Give Feedback
+              {isApproved
+                ? "Export & Sync →"
+                : workflowStep === "review"
+                ? "Approve & Continue →"
+                : workflowStep === "validate" && approvedDesign && !validationReport
+                ? "Validate Design →"
+                : appliedCount > 0
+                ? `Review Changes (${appliedCount}) →`
+                : "Review Design →"}
             </button>
-
-            {!isApproved ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkflowStep("review");
-                  setCanvasMode("compare");
-                }}
-                style={{
-                  padding: "9px 18px",
-                  borderRadius: "8px",
-                  background: "#111622",
-                  border: "1px solid #111622",
-                  color: "#ffffff",
-                  fontSize: "14px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  boxShadow: "0 2px 10px rgba(17, 22, 34, 0.14)",
-                }}
-              >
-                Review Changes ({appliedCount}/{fixes.length}) →
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleOpenExportModal}
-                style={{
-                  padding: "9px 20px",
-                  borderRadius: "8px",
-                  background: "#111622",
-                  border: "1px solid #111622",
-                  color: "#ffffff",
-                  fontSize: "14px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  boxShadow: "0 2px 12px rgba(17, 22, 34, 0.18)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                }}
-              >
-                <span>Export &amp; Sync</span>
-                <span>→</span>
-              </button>
-            )}
           </div>
         </div>
       </header>
 
-      {/* 2. MAIN 2-PANE WORKSPACE: LEFT CANVAS + RIGHT INSPECTOR */}
-      <main
-        style={{
-          flex: 1,
-          maxWidth: "1440px",
-          width: "100%",
-          boxSizing: "border-box",
-          margin: "0 auto",
-          padding: "clamp(14px, 2.5vw, 24px) clamp(12px, 3vw, 28px)",
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))",
-          gap: "24px",
-          alignItems: "start",
-        }}
-      >
-        {/* LEFT PANE: VISUAL DESIGN CANVAS */}
+      {/* 2. MAIN 2-PANE WORKSPACE: CURRENT/IMPROVED DESIGN + UX ASSISTANT */}
+      <main className="gc-ws-main">
+        {/* LEFT PANE: CURRENT & IMPROVED VISUAL DESIGNS */}
         <section
           aria-label="Visual Design Canvas"
           style={{
@@ -2137,43 +2579,12 @@ export function DualPaneWorkspace({
             boxSizing: "border-box",
             background: "#ffffff",
             border: "1px solid #e6e3da",
-            borderRadius: "18px",
-            padding: "12px 14px 14px",
-            boxShadow: "0 12px 32px -8px rgba(17, 22, 34, 0.06)",
+            borderRadius: "16px",
+            padding: "16px",
+            boxShadow: "0 8px 24px -12px rgba(17, 22, 34, 0.06)",
           }}
         >
-          {/* Compact Canvas Title Line */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "baseline",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: "6px 12px",
-              marginBottom: "8px",
-            }}
-          >
-            <h2 style={{ margin: 0, fontSize: "16px", fontWeight: 600, letterSpacing: "-0.015em", color: "#111622" }}>
-              {canvasMode === "original"
-                ? "Original Design (Baseline)"
-                : canvasMode === "heatmap"
-                ? "Cognitive Attention Heatmap"
-                : canvasMode === "compare"
-                ? "Before / After Comparison"
-                : "Redesigned Preview"}
-            </h2>
-            <span style={{ fontSize: "12px", color: "#657082" }}>
-              {!isLiveRedesignSupported && (canvasMode === "fixed" || canvasMode === "compare")
-                ? "Editable reconstruction unavailable · original capture active"
-                : canvasMode === "fixed" && appliedCount > 0
-                ? `${reconstructionSourceLabel} · ${appliedCount} staged (rev #${activeCanonicalDesign.revision})`
-                : canvasMode === "compare"
-                ? `${reconstructionSourceLabel} · Original vs live output`
-                : `${reconstructionSourceLabel} · Friction pins`}
-            </span>
-          </div>
-
-          {/* Single Consolidated Compact Canvas Toolbar: VIEW · COMPARE · ZOOM */}
+          {/* Quiet Canvas Controls */}
           <div
             data-testid="canvas-controls-toolbar"
             style={{
@@ -2181,275 +2592,147 @@ export function DualPaneWorkspace({
               alignItems: "center",
               justifyContent: "space-between",
               flexWrap: "wrap",
-              gap: "4px",
-              maxWidth: "100%",
-              boxSizing: "border-box",
-              background: "#f7f5ed",
-              border: "1px solid #e6e3da",
-              borderRadius: "9px",
-              padding: "3px 4px",
-              marginBottom: "10px",
+              gap: "8px",
+              marginBottom: "12px",
             }}
           >
-            {/* VIEW Group */}
             <div
-              role="group"
-              aria-label="View controls"
+              role="tablist"
+              aria-label="Canvas View Mode"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
                 flexWrap: "wrap",
-                gap: "2px",
-                maxWidth: "100%",
+                gap: "4px",
+                background: "#f7f5ed",
+                border: "1px solid #e6e3da",
+                borderRadius: "8px",
+                padding: "3px",
               }}
             >
-              <span
-                style={{
-                  fontSize: "8.5px",
-                  fontWeight: 700,
-                  letterSpacing: "0.02em",
-                  color: "#657082",
-                  textTransform: "uppercase",
-                  fontFamily: "var(--gc-font-mono, monospace)",
-                }}
-              >
-                VIEW
-              </span>
-              <div
-                role="tablist"
-                aria-label="Canvas View Mode"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: "1px",
-                  background: "rgba(255, 255, 255, 0.55)",
-                  border: "1px solid #e6e3da",
-                  borderRadius: "6px",
-                  padding: "1px",
-                }}
-              >
-                {(
-                  [
-                    { id: "original", label: "Original" },
-                    { id: "heatmap", label: "Heatmap" },
-                    { id: "fixed", label: "Updated Preview" },
-                  ] as const
-                ).map((tab) => {
-                  const active = canvasMode === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setCanvasMode(tab.id)}
-                      className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                      style={{
-                        padding: "3px 4.5px",
-                        borderRadius: "4px",
-                        border: active ? "1px solid #d5d1c5" : "1px solid transparent",
-                        cursor: "pointer",
-                        fontSize: "10.5px",
-                        fontWeight: 600,
-                        lineHeight: 1.2,
-                        whiteSpace: "nowrap",
-                        background: active ? "#ffffff" : "transparent",
-                        color: active ? "#111622" : "#657082",
-                        boxShadow: active ? "0 1px 2px rgba(17, 22, 34, 0.06)" : "none",
-                        transition: "background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease",
-                      }}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
+              {(
+                [
+                  { id: "compare", label: "Current & Improved" },
+                  { id: "original", label: "Current" },
+                  { id: "fixed", label: "Improved" },
+                  { id: "heatmap", label: "Attention" },
+                ] as const
+              ).map((tab) => {
+                const active = canvasMode === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setCanvasMode(tab.id)}
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: "6px",
+                      border: "none",
+                      cursor: "pointer",
+                      fontSize: "12px",
+                      fontWeight: active ? 600 : 500,
+                      whiteSpace: "nowrap",
+                      background: active ? "#ffffff" : "transparent",
+                      color: active ? "#111622" : "#657082",
+                      boxShadow: active ? "0 1px 2px rgba(17, 22, 34, 0.06)" : "none",
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
 
-            {/* COMPARE Group */}
-            <div
-              role="group"
-              aria-label="Compare controls"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: "2px",
-                maxWidth: "100%",
-                paddingLeft: "4px",
-                borderLeft: "1px solid #dedad0",
-              }}
-            >
-              <span
-                style={{
-                  fontSize: "8.5px",
-                  fontWeight: 700,
-                  letterSpacing: "0.02em",
-                  color: "#657082",
-                  textTransform: "uppercase",
-                  fontFamily: "var(--gc-font-mono, monospace)",
-                }}
-              >
-                COMPARE
-              </span>
-              <button
-                type="button"
-                aria-pressed={canvasMode === "compare"}
-                onClick={() => setCanvasMode("compare")}
-                className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                style={{
-                  padding: "3px 5px",
-                  borderRadius: "5px",
-                  border: canvasMode === "compare" ? "1px solid #d5d1c5" : "1px solid #e6e3da",
-                  cursor: "pointer",
-                  fontSize: "10.5px",
-                  fontWeight: 600,
-                  lineHeight: 1.2,
-                  whiteSpace: "nowrap",
-                  background: canvasMode === "compare" ? "#ffffff" : "rgba(255, 255, 255, 0.55)",
-                  color: canvasMode === "compare" ? "#111622" : "#657082",
-                  boxShadow: canvasMode === "compare" ? "0 1px 2px rgba(17, 22, 34, 0.06)" : "none",
-                  transition: "background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease",
-                }}
-              >
-                Before / After
-              </button>
-
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
               <button
                 type="button"
                 aria-pressed={showAnnotations}
                 onClick={() => setShowAnnotations((prev) => !prev)}
-                className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
                 style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  padding: "3px 5.5px",
-                  borderRadius: "5px",
-                  border: showAnnotations ? "1px solid #111622" : "1px solid #e6e3da",
-                  background: showAnnotations ? "#111622" : "#ffffff",
-                  color: showAnnotations ? "#ffffff" : "#657082",
-                  fontSize: "10.5px",
-                  fontWeight: 600,
-                  lineHeight: 1.2,
-                  whiteSpace: "nowrap",
-                  cursor: "pointer",
-                  transition: "background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease",
-                }}
-              >
-                <span>Show Annotations</span>
-              </button>
-            </div>
-
-            {/* ZOOM Group */}
-            <div
-              role="group"
-              aria-label="Canvas Zoom Controls"
-              data-testid="canvas-zoom-toolbar"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: "2px",
-                maxWidth: "100%",
-                paddingLeft: "4px",
-                borderLeft: "1px solid #dedad0",
-              }}
-            >
-              <span
-                style={{
-                  fontSize: "8.5px",
-                  fontWeight: 700,
-                  letterSpacing: "0.02em",
-                  color: "#657082",
-                  textTransform: "uppercase",
-                  fontFamily: "var(--gc-font-mono, monospace)",
-                }}
-              >
-                ZOOM
-              </span>
-              <div
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  background: "rgba(255, 255, 255, 0.7)",
+                  padding: "4px 10px",
+                  borderRadius: "7px",
                   border: "1px solid #e6e3da",
-                  borderRadius: "6px",
-                  padding: "1px",
-                  gap: "1px",
+                  background: showAnnotations ? "#f7f5ed" : "#ffffff",
+                  color: showAnnotations ? "#111622" : "#657082",
+                  fontSize: "12px",
+                  fontWeight: 500,
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
                 }}
               >
+                {showAnnotations ? "Highlight: Selected" : "Highlight: Off"}
+              </button>
+
+              {showAnnotations && fixes.length > 1 && (
                 <button
                   type="button"
-                  data-testid="canvas-zoom-level"
-                  aria-label={`Reset zoom to 100% (current ${zoomPercent}%)`}
-                  aria-pressed={!isFitWidth && zoomPercent === 100}
-                  onClick={handleZoomReset100}
-                  className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                  aria-pressed={showAllAnnotations}
+                  onClick={() => setShowAllAnnotations((prev) => !prev)}
                   style={{
-                    height: "21px",
-                    minWidth: "30px",
-                    padding: "0 4px",
-                    borderRadius: "4px",
-                    border: !isFitWidth && zoomPercent === 100 ? "1px solid #d5d1c5" : "1px solid transparent",
-                    background: !isFitWidth && zoomPercent === 100 ? "#ffffff" : "transparent",
-                    color: "#111622",
-                    fontSize: "10.5px",
-                    fontWeight: 700,
-                    fontVariantNumeric: "tabular-nums",
+                    padding: "4px 8px",
+                    borderRadius: "7px",
+                    border: "1px solid transparent",
+                    background: showAllAnnotations ? "#f7f5ed" : "transparent",
+                    color: "#657082",
+                    fontSize: "11.5px",
+                    fontWeight: 500,
                     cursor: "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
+                    whiteSpace: "nowrap",
                   }}
                 >
-                  {zoomPercent}%
+                  {showAllAnnotations ? "Show selected only" : "Show all pins"}
                 </button>
-                <button
-                  type="button"
-                  data-testid="canvas-zoom-fit"
-                  aria-label="Fit width"
-                  aria-pressed={isFitWidth}
-                  onClick={handleZoomFit}
-                  className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                  style={{
-                    height: "21px",
-                    padding: "0 4.5px",
-                    borderRadius: "4px",
-                    border: isFitWidth ? "1px solid #d5d1c5" : "1px solid transparent",
-                    background: isFitWidth ? "#ffffff" : "transparent",
-                    color: isFitWidth ? "#111622" : "#657082",
-                    fontSize: "10.5px",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    boxShadow: isFitWidth ? "0 1px 2px rgba(17, 22, 34, 0.06)" : "none",
-                  }}
-                >
-                  Fit
-                </button>
+              )}
+
+              <div
+                role="group"
+                aria-label="Canvas Zoom Controls"
+                data-testid="canvas-zoom-toolbar"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "2px",
+                  paddingLeft: "6px",
+                  borderLeft: "1px solid #e6e3da",
+                }}
+              >
                 <button
                   type="button"
                   data-testid="canvas-zoom-out"
                   aria-label="Zoom out"
                   disabled={!canZoomOut}
                   onClick={handleZoomOut}
-                  className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
                   style={{
-                    width: "18px",
-                    height: "21px",
-                    borderRadius: "4px",
-                    border: "1px solid transparent",
-                    background: "transparent",
-                    color: canZoomOut ? "#111622" : "#a3aab6",
-                    fontSize: "12.5px",
-                    fontWeight: 700,
+                    width: "24px",
+                    height: "24px",
+                    borderRadius: "5px",
+                    border: "1px solid #e6e3da",
+                    background: "#ffffff",
+                    color: canZoomOut ? "#111622" : "#a1a8b5",
+                    fontSize: "13px",
                     cursor: canZoomOut ? "pointer" : "not-allowed",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
                   }}
                 >
                   −
+                </button>
+                <button
+                  type="button"
+                  data-testid="canvas-zoom-level"
+                  onClick={handleZoomReset100}
+                  style={{
+                    padding: "2px 6px",
+                    borderRadius: "5px",
+                    border: "none",
+                    background: "transparent",
+                    color: "#3c4453",
+                    fontSize: "11.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {zoomPercent}%
                 </button>
                 <button
                   type="button"
@@ -2457,215 +2740,93 @@ export function DualPaneWorkspace({
                   aria-label="Zoom in"
                   disabled={!canZoomIn}
                   onClick={handleZoomIn}
-                  className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
                   style={{
-                    width: "18px",
-                    height: "21px",
-                    borderRadius: "4px",
-                    border: "1px solid transparent",
-                    background: "transparent",
-                    color: canZoomIn ? "#111622" : "#a3aab6",
-                    fontSize: "12.5px",
-                    fontWeight: 700,
+                    width: "24px",
+                    height: "24px",
+                    borderRadius: "5px",
+                    border: "1px solid #e6e3da",
+                    background: "#ffffff",
+                    color: canZoomIn ? "#111622" : "#a1a8b5",
+                    fontSize: "13px",
                     cursor: canZoomIn ? "pointer" : "not-allowed",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
                   }}
                 >
                   +
+                </button>
+                <button
+                  type="button"
+                  data-testid="canvas-zoom-fit"
+                  aria-pressed={isFitWidth}
+                  onClick={handleZoomFit}
+                  style={{
+                    padding: "2px 7px",
+                    borderRadius: "5px",
+                    border: "1px solid #e6e3da",
+                    background: isFitWidth ? "#f7f5ed" : "#ffffff",
+                    color: "#3c4453",
+                    fontSize: "11.5px",
+                    fontWeight: 500,
+                    cursor: "pointer",
+                  }}
+                >
+                  Fit
                 </button>
               </div>
             </div>
           </div>
 
-          {/* Compact Single-Line Step 03 · Review Before/After Approval Bar */}
-          {workflowStep === "review" && (
-            <div
-              data-testid="review-step-banner"
-              style={{
-                marginBottom: "10px",
-                padding: "6px 10px",
-                borderRadius: "9px",
-                background: "#f7f5ed",
-                border: "1px solid #d5d1c5",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: "8px",
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  minWidth: 0,
-                  flex: "1 1 240px",
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: "10.5px",
-                    fontWeight: 700,
-                    color: "#111622",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.05em",
-                    fontFamily: "var(--gc-font-mono, monospace)",
-                    background: "#ffffff",
-                    border: "1px solid #d5d1c5",
-                    borderRadius: "5px",
-                    padding: "2px 6px",
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                  }}
-                >
-                  Step 03
-                </span>
-                <span
-                  style={{
-                    fontSize: "12px",
-                    color: "#3c4453",
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                  title={
-                    isLiveRedesignSupported
-                      ? `Comparing Original Design against Updated Design (rev #${updatedDesign.revision} · ${appliedCount} staged edit${appliedCount === 1 ? "" : "s"}). Score remains ${baselineScore}/100 until validated.`
-                      : "Editable reconstruction is not available for this input yet. Original capture remains unchanged."
-                  }
-                >
-                  {isLiveRedesignSupported
-                    ? `Review Before & After · rev #${updatedDesign.revision} · ${Math.max(appliedCount, updatedDesign.appliedChangesSummary.length)} staged · ${baselineScore}/100 until validated`
-                    : "Review Original · Editable reconstruction unavailable"}
-                </span>
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-                {updatedDesign.appliedChangesSummary.length > 0 && (
-                  <button
-                    type="button"
-                    data-testid="open-review-details-btn"
-                    onClick={() => setShowReviewModal(true)}
-                    className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                    style={{
-                      padding: "4px 10px",
-                      borderRadius: "6px",
-                      background: "#ffffff",
-                      border: "1px solid #d5d1c5",
-                      color: "#111622",
-                      fontSize: "11.5px",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    Review Changes ({Math.max(appliedCount, updatedDesign.appliedChangesSummary.length)})
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setWorkflowStep("improve")}
-                  className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                  style={{
-                    padding: "4px 10px",
-                    borderRadius: "6px",
-                    background: "#ffffff",
-                    border: "1px solid #d5d1c5",
-                    color: "#111622",
-                    fontSize: "11.5px",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  Back to Edit
-                </button>
-                {isLiveRedesignSupported && (
-                  <button
-                    type="button"
-                    data-testid="approve-next-btn"
-                    onClick={handleApproveChanges}
-                    className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                    style={{
-                      padding: "5px 11px",
-                      borderRadius: "6px",
-                      background: "#111622",
-                      border: "none",
-                      color: "#ffffff",
-                      fontSize: "12px",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    Approve &amp; Next →
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* Honest Fallback Notice when raster input cannot generate editable UI */}
-          {!isLiveRedesignSupported && honestFallbackNotice && workflowStep !== "review" && (
+          {!isLiveRedesignSupported && honestFallbackNotice && (
             <div
               data-testid="live-redesign-fallback-banner"
               style={{
-                marginBottom: "14px",
-                padding: "12px 16px",
-                borderRadius: "12px",
+                marginBottom: "12px",
+                padding: "10px 14px",
+                borderRadius: "10px",
                 background: "#fff7ed",
                 border: "1px solid #fed7aa",
                 color: "#9a3412",
                 fontSize: "13px",
-                fontWeight: 500,
               }}
             >
-              <strong>Editable reconstruction is not available for this input yet.</strong> Original capture stays intact; issues remain unresolved until an editable structure is available.
+              Editable preview is unavailable for this image upload. The original capture stays intact.
             </div>
           )}
 
-          {/* Interactive Canvas Surface (Single Scroll Viewport for Long Pages & Zoom) */}
+          {/* Interactive Canvas Surface */}
           <div
             ref={canvasScrollRef}
             data-testid="canvas-scroll-container"
             style={{
               position: "relative",
-              borderRadius: "14px",
+              borderRadius: "12px",
               overflowY: "auto",
               overflowX: zoomPercent > 100 ? "auto" : "hidden",
               background: "#f7f5ed",
-              border:
-                canvasMode === "fixed" && appliedCount > 0
-                  ? "1px solid #d5d1c5"
-                  : "1px solid #e6e3da",
-              minHeight: "500px",
-              maxHeight: "72vh",
+              border: "1px solid #e6e3da",
+              minHeight: "440px",
+              maxHeight: "70vh",
               padding: "12px",
               boxSizing: "border-box",
             }}
           >
-            {/* COMPARE MODE: Side-by-Side Split */}
+            {/* COMPARE MODE: LEFT = CURRENT DESIGN, RIGHT = IMPROVED DESIGN */}
             {canvasMode === "compare" ? (
                 <div
                   data-testid="before-after-compare-grid"
+                  className="gc-ws-compare-grid"
                   style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))",
-                    gap: "12px",
                     width: stageWidthCss,
                     margin: zoomPercent <= 100 ? "0 auto" : "0",
-                    alignItems: "start",
                   }}
                 >
-                  {/* Left: Original (BEFORE) */}
+                  {/* Left: Current Design */}
                   <div
                     data-testid="compare-before-pane"
                     style={{
                       position: "relative",
                       minWidth: 0,
-                      background: "#fcfbf7",
+                      background: "#ffffff",
                       borderRadius: "10px",
                       padding: "10px",
                       border: "1px solid #e6e3da",
@@ -2677,28 +2838,16 @@ export function DualPaneWorkspace({
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
-                        minHeight: "28px",
+                        minHeight: "26px",
                         marginBottom: "8px",
                         gap: "6px",
                       }}
                     >
-                      <span
-                        style={{
-                          display: "inline-block",
-                          padding: "3px 8px",
-                          borderRadius: "6px",
-                          background: "#fef2f2",
-                          border: "1px solid #fecaca",
-                          color: "#b91c1c",
-                          fontSize: "11.5px",
-                          fontWeight: 700,
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        BEFORE ({baselineScore}/100)
+                      <span style={{ fontSize: "13px", fontWeight: 600, color: "#111622" }}>
+                        Current Design
                       </span>
-                      <span style={{ fontSize: "11px", color: "#657082", whiteSpace: "nowrap" }}>
-                        {fixes.length} issue{fixes.length === 1 ? "" : "s"}
+                      <span style={{ fontSize: "12px", color: "#657082" }}>
+                        {fixes.length} {fixes.length === 1 ? "issue" : "issues"}
                       </span>
                     </div>
 
@@ -2728,20 +2877,29 @@ export function DualPaneWorkspace({
                             width: `${compareDisplayWidth}px`,
                             height: `${compareScaledHeight}px`,
                             flexShrink: 0,
-                            border: "1px solid #d5d1c5",
+                            border: "1px solid #e6e3da",
                             borderRadius: "8px",
                             overflow: screenshotUrl ? "visible" : "hidden",
                             background: "#ffffff",
-                            boxShadow: "0 4px 14px rgba(17, 22, 34, 0.08)",
                           }}
                         >
                           {screenshotUrl ? (
                             <Image
                               src={screenshotUrl}
-                              alt="Original capture"
+                              alt="Current design capture"
                               width={compareIntrinsicWidth}
                               height={compareIntrinsicHeight}
                               unoptimized
+                              onLoad={(e) => {
+                                const img = e.currentTarget;
+                                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                                  setNaturalImageSize((prev) =>
+                                    prev?.width === img.naturalWidth && prev?.height === img.naturalHeight
+                                      ? prev
+                                      : { width: img.naturalWidth, height: img.naturalHeight },
+                                  );
+                                }
+                              }}
                               style={{
                                 width: "100%",
                                 height: "100%",
@@ -2754,7 +2912,7 @@ export function DualPaneWorkspace({
                             <iframe
                               sandbox="allow-scripts"
                               srcDoc={originalDesign.html}
-                              title={`Original baseline design for ${projectName}`}
+                              title={`Current design for ${projectName}`}
                               scrolling="no"
                               data-testid="before-design-iframe"
                               style={{
@@ -2770,10 +2928,10 @@ export function DualPaneWorkspace({
                             />
                           )}
                           {showAnnotations &&
-                            fixes.map((fix) => {
+                            visibleBeforeFixes.map((fix) => {
                               const isActive = activeIssueId === fix.id;
                               const isHovered = hoveredIssueId === fix.id;
-                              const isQuiet = activeIssueId !== null && !isActive && !isHovered;
+                              const isQuiet = showAllAnnotations && activeIssueId !== null && !isActive && !isHovered;
                               const palette =
                                 TARGET_HIGHLIGHT_COLORS[fix.severity] ??
                                 TARGET_HIGHLIGHT_COLORS.medium;
@@ -2814,7 +2972,7 @@ export function DualPaneWorkspace({
                                         top: `${box.topPercent}%`,
                                         width: `${box.widthPercent}%`,
                                         height: `${box.heightPercent}%`,
-                                        border: `${isActive || isHovered ? 1.5 : 1}px solid ${palette.stroke}`,
+                                        border: `${isActive || isHovered ? 2 : 1}px solid ${palette.stroke}`,
                                         background:
                                           isActive || isHovered
                                             ? palette.activeTint
@@ -2861,13 +3019,13 @@ export function DualPaneWorkspace({
                     </div>
                   </div>
 
-                  {/* Right: Live Sandboxed Redesigned UI (AFTER) */}
+                  {/* Right: Improved Design */}
                   <div
                     data-testid="compare-after-pane"
                     style={{
                       position: "relative",
                       minWidth: 0,
-                      background: "#fcfbf7",
+                      background: "#ffffff",
                       borderRadius: "10px",
                       padding: "10px",
                       border: "1px solid #e6e3da",
@@ -2879,33 +3037,33 @@ export function DualPaneWorkspace({
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
+                        flexWrap: "wrap",
                         gap: "6px",
-                        minHeight: "28px",
+                        minHeight: "26px",
                         marginBottom: "8px",
                       }}
                     >
                       <div
                         style={{
-                          display: "inline-block",
-                          padding: "3px 8px",
-                          borderRadius: "6px",
-                          background: isLiveRedesignSupported ? "#f0fdf4" : "#fff7ed",
-                          border: isLiveRedesignSupported ? "1px solid #bbf7d0" : "1px solid #fed7aa",
-                          color: isLiveRedesignSupported ? "#166534" : "#9a3412",
-                          fontSize: "11.5px",
-                          fontWeight: 700,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          fontSize: "13px",
+                          fontWeight: 600,
+                          color: "#111622",
                           whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
                         }}
                       >
-                        {isLiveRedesignSupported
-                          ? proposedIssueFix?.valid
-                            ? `AFTER PREVIEW · Proposed AI Fix #${proposedIssueFix.issueNumber}`
-                            : validationReport
-                            ? `AFTER · ${currentScore}/100 · ${currentScore >= baselineScore ? `+${currentScore - baselineScore}` : `${currentScore - baselineScore}`}`
-                            : `AFTER · rev #${activeCanonicalDesign.revision} (${appliedCount} staged)`
-                          : "AFTER · Unavailable"}
+                        <span>Improved Design</span>
+                        <span style={{ fontSize: "12px", fontWeight: 500, color: "#166534" }}>
+                          {!isLiveRedesignSupported
+                            ? ""
+                            : proposedIssueFix?.valid
+                            ? "· Previewing fix"
+                            : appliedCount > 0
+                            ? `· ${appliedCount} updated`
+                            : "· Ready"}
+                        </span>
                       </div>
 
                       {isLiveRedesignSupported && (
@@ -2963,7 +3121,7 @@ export function DualPaneWorkspace({
                         <SandboxedAfterIframe
                           hostRef={afterHostRef}
                           html={effectiveAfterHtml}
-                          title={`Live redesigned UI for ${projectName}`}
+                          title={`Improved design for ${projectName}`}
                           afterViewport={afterViewport}
                           isWebsiteCapturedHtml={isWebsiteCapturedHtml}
                           forceProportionalScale
@@ -2977,10 +3135,10 @@ export function DualPaneWorkspace({
                           withBoxShadow
                         >
                           {showAnnotations &&
-                            appliedFixesForAfter.map((fix) => {
+                            visibleAfterFixes.map((fix) => {
                               const isActive = activeIssueId === fix.id;
                               const isHovered = hoveredIssueId === fix.id;
-                              const isQuiet = activeIssueId !== null && !isActive && !isHovered;
+                              const isQuiet = showAllAnnotations && activeIssueId !== null && !isActive && !isHovered;
                               const hasBox = Boolean(
                                 fix.hasReliableTarget && fix.targetBoxPercent,
                               );
@@ -3074,18 +3232,12 @@ export function DualPaneWorkspace({
                           boxSizing: "border-box",
                         }}
                       >
-                        <span style={{ fontSize: "12px", fontWeight: 700, color: "#9a3412", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                          No Editable Source Tree
-                        </span>
-                        <h3 style={{ margin: 0, fontSize: "17px", fontWeight: 700, color: "#111622" }}>
-                          Editable reconstruction is not available for this input yet.
+                        <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 600, color: "#111622" }}>
+                          Live preview unavailable for this image
                         </h3>
                         <p style={{ margin: 0, fontSize: "13px", color: "#657082", lineHeight: 1.55 }}>
-                          Structural confidence was too low to reconstruct reliable UI components cleanly without inventing content. Your original capture stays visible with zero unresolved changes faked.
+                          This screenshot could not be safely turned into editable layers, so your original design stays unchanged.
                         </p>
-                        <div style={{ fontSize: "12px", fontWeight: 600, color: "#3c4453" }}>
-                          Score unchanged: {baselineScore}/100 · Resolved: 0/{fixes.length}
-                        </div>
                       </div>
                     )}
                   </div>
@@ -3147,10 +3299,10 @@ export function DualPaneWorkspace({
                 >
                   {showAnnotations && initialDocument.source !== "website-dom" && (
                     <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-                      {fixes.map((fix) => {
+                      {visibleBeforeFixes.map((fix) => {
                         const isActive = activeIssueId === fix.id;
                         const isHovered = hoveredIssueId === fix.id;
-                        const isQuiet = activeIssueId !== null && !isActive && !isHovered;
+                        const isQuiet = showAllAnnotations && activeIssueId !== null && !isActive && !isHovered;
                         const isAppliedClean = fix.applied && fix.applyStatus !== "failed";
                         const palette =
                           TARGET_HIGHLIGHT_COLORS[
@@ -3287,13 +3439,13 @@ export function DualPaneWorkspace({
                     </div>
                   )}
 
-                  {/* TARGET BOUNDING BOXES & DIAGNOSTIC LEADER PINS (Hidden when Show Annotations is OFF) */}
+                  {/* TARGET BOUNDING BOXES & DIAGNOSTIC LEADER PINS (Only selected/hovered by default) */}
                   {showAnnotations &&
                     canvasMode !== "heatmap" &&
-                    fixes.map((fix) => {
+                    visibleBeforeFixes.map((fix) => {
                       const isActive = activeIssueId === fix.id;
                       const isHovered = hoveredIssueId === fix.id;
-                      const isQuiet = activeIssueId !== null && !isActive && !isHovered;
+                      const isQuiet = showAllAnnotations && activeIssueId !== null && !isActive && !isHovered;
                       const isAppliedClean = fix.applied && fix.applyStatus !== "failed";
                       const palette =
                         TARGET_HIGHLIGHT_COLORS[isAppliedClean ? "resolved" : fix.severity] ??
@@ -3575,78 +3727,211 @@ export function DualPaneWorkspace({
             )}
           </div>
 
-          {/* Non-overlapping Bottom Canvas Status Bar */}
-          {isLiveRedesignSupported && canvasMode === "fixed" && appliedCount > 0 && (
-            <div
-              data-testid="canvas-status-bar"
-              style={{
-                marginTop: "14px",
-                background: "#f7f5ed",
-                border: "1px solid #d5d1c5",
-                borderRadius: "12px",
-                padding: "12px 16px",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: "12px",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <span style={{ color: "#166534", display: "inline-flex" }}>
-                  <CheckIcon size={16} />
-                </span>
-                <div>
-                  <span style={{ fontSize: "14px", fontWeight: 500, color: "#111622" }}>
-                    {validationReport
-                      ? `${resolvedCount} of ${fixes.length} issues verified resolved (rev #${activeCanonicalDesign.revision})`
-                      : `${appliedCount} change${appliedCount === 1 ? "" : "s"} staged in Updated Design (rev #${updatedDesign.revision})`}
-                  </span>
-                  <span style={{ fontSize: "13px", color: "#657082", display: "block" }}>
-                    {validationReport
-                      ? `Validated UX Score: ${currentScore}/100 (+${currentScore - baselineScore} pts)`
-                      : `UX Score: ${baselineScore}/100 · Approve & Validate to verify issue resolution`}
-                  </span>
+          {/* Clean 3-Item Summary Strip Under the Designs */}
+          <div
+            data-testid="canvas-summary-footer"
+            style={{
+              marginTop: "12px",
+              padding: "12px 14px",
+              borderRadius: "10px",
+              background: "#fcfbf7",
+              border: "1px solid #e6e3da",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "12px 20px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "20px", flexWrap: "wrap" }}>
+              <div>
+                <div style={{ fontSize: "11px", color: "#657082", fontWeight: 500 }}>
+                  Issues found
+                </div>
+                <div style={{ fontSize: "14px", fontWeight: 600, color: "#111622" }}>
+                  {fixes.length}
+                  {validationReport ? ` (${resolvedCount} verified)` : ""}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
+              <div style={{ width: "1px", height: "26px", background: "#e6e3da" }} aria-hidden="true" />
+              <div>
+                <div style={{ fontSize: "11px", color: "#657082", fontWeight: 500 }}>
+                  Changes proposed
+                </div>
+                <div style={{ fontSize: "14px", fontWeight: 600, color: "#111622" }}>
+                  {proposedIssueFix?.valid
+                    ? "1 previewing"
+                    : `${appliedCount} ${appliedCount === 1 ? "improvement" : "improvements"}`}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (appliedCount > 0 && !isApproved && workflowStep !== "review") {
                   setWorkflowStep("review");
                   setCanvasMode("compare");
-                }}
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: "8px",
-                  background: "#111622",
-                  border: "none",
-                  color: "#ffffff",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                Review Before &amp; After →
-              </button>
-            </div>
-          )}
+                } else if (activeFix && !activeFix.applied && (workflowStep === "audit" || workflowStep === "improve")) {
+                  if (proposedIssueFix?.issueId === activeFix.id && proposedIssueFix.valid) {
+                    handleApplyFix(activeFix.id);
+                  } else {
+                    handleProposeAiFix(activeFix.id);
+                  }
+                } else {
+                  handleWorkspacePrimaryCta();
+                }
+              }}
+              style={{
+                padding: "8px 16px",
+                borderRadius: "8px",
+                background: "#111622",
+                border: "none",
+                color: "#ffffff",
+                fontSize: "13px",
+                fontWeight: 600,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {appliedCount > 0 && !isApproved && workflowStep !== "review"
+                ? "Review Changes →"
+                : activeFix && !activeFix.applied && (workflowStep === "audit" || workflowStep === "improve")
+                ? proposedIssueFix?.issueId === activeFix.id && proposedIssueFix.valid
+                  ? "Apply Change"
+                  : "Fix this issue"
+                : workflowStep === "review"
+                ? "Approve & Continue →"
+                : isApproved
+                ? "Export Design →"
+                : "Continue →"}
+            </button>
+          </div>
         </section>
 
-        {/* RIGHT PANE: INSPECTOR & REMEDIATION ENGINE */}
+        {/* RIGHT PANE: CALM UX ASSISTANT */}
         <section
-          aria-label="Inspector & Remediation Engine"
+          aria-label="UX Assistant"
           style={{
             minWidth: 0,
             background: "#ffffff",
             border: "1px solid #e6e3da",
-            borderRadius: "18px",
-            padding: "20px",
-            boxShadow: "0 12px 32px -8px rgba(17, 22, 34, 0.06)",
+            borderRadius: "16px",
+            padding: "18px",
+            boxShadow: "0 8px 24px -12px rgba(17, 22, 34, 0.06)",
             display: "flex",
             flexDirection: "column",
-            gap: "20px",
+            gap: "16px",
           }}
         >
+          {/* Simple Score Summary Card */}
+          <div
+            data-testid="score-summary-card"
+            style={{
+              padding: "14px 16px",
+              borderRadius: "12px",
+              background: "#fcfbf7",
+              border: "1px solid #e6e3da",
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+              <div>
+                <div style={{ fontSize: "12px", fontWeight: 500, color: "#657082" }}>
+                  UX Score
+                </div>
+                <div style={{ display: "flex", alignItems: "baseline", gap: "8px" }}>
+                  <span style={{ fontSize: "26px", fontWeight: 700, color: "#111622", letterSpacing: "-0.02em", fontVariantNumeric: "tabular-nums" }}>
+                    {currentScore} / 100
+                  </span>
+                  {currentScore > baselineScore && (
+                    <span style={{ fontSize: "13px", fontWeight: 600, color: "#166534" }}>
+                      +{currentScore - baselineScore}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div style={{ fontSize: "12px", color: "#657082", fontVariantNumeric: "tabular-nums" }}>
+                UX {currentDualAxis.uxScore} · UI {currentDualAxis.uiScore}
+              </div>
+            </div>
+
+            <p style={{ margin: 0, fontSize: "13.5px", color: "#3c4453", lineHeight: 1.45 }}>
+              {plainScoreSummary}
+            </p>
+
+            <div>
+              <button
+                type="button"
+                data-testid="toggle-score-details-btn"
+                aria-expanded={showScoreDetails}
+                onClick={() => setShowScoreDetails((prev) => !prev)}
+                style={{
+                  padding: "2px 0",
+                  border: "none",
+                  background: "transparent",
+                  color: "#4f4e48",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {showScoreDetails ? "Hide score details ▾" : "See score details ▸"}
+              </button>
+            </div>
+
+            {showScoreDetails && (
+              <div
+                style={{
+                  marginTop: "6px",
+                  paddingTop: "10px",
+                  borderTop: "1px solid #e6e3da",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "10px",
+                }}
+              >
+                <div
+                  data-testid="dual-axis-breakdown"
+                  style={{
+                    fontSize: "12px",
+                    color: "#3c4453",
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: "10px",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, color: "#111622", marginBottom: "4px" }}>
+                      UI Visual Craft ({currentDualAxis.uiScore}/100)
+                    </div>
+                    {(Object.keys(uiSubcategoryLabels) as UiSubcategory[]).map((key) => (
+                      <div key={key} style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                        <span>{uiSubcategoryLabels[key]}</span>
+                        <strong style={{ color: "#111622" }}>{currentDualAxis.uiSubcategories[key]}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 600, color: "#111622", marginBottom: "4px" }}>
+                      UX Usability ({currentDualAxis.uxScore}/100)
+                    </div>
+                    {(Object.keys(uxSubcategoryLabels) as UxSubcategory[]).map((key) => (
+                      <div key={key} style={{ display: "flex", justifyContent: "space-between", padding: "2px 0" }}>
+                        <span>{uxSubcategoryLabels[key]}</span>
+                        <strong style={{ color: "#111622" }}>{currentDualAxis.uxSubcategories[key]}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {validationReport?.scoreExplanation && (
+                  <ScoreExplanationPanel explanation={validationReport.scoreExplanation} />
+                )}
+              </div>
+            )}
+          </div>
           {/* Step 05 · Controlled Figma Sync Panel (Figma workflow only) */}
           {isFigmaWorkflow && workflowStep === "figma" && (
             <FigmaSyncPanel
@@ -3661,6 +3946,47 @@ export function DualPaneWorkspace({
               onReimportFromFigma={onResetInput}
               onGoToValidate={() => setWorkflowStep("validate")}
             />
+          )}
+
+          {/* Launch Readiness Panel */}
+          {workflowStep === "launch" && (
+            <LaunchReadinessPanel
+              report={liveLaunchReport}
+              userRole={effectiveRole}
+              permissions={permissions}
+              isDemoMode={isDemoMode}
+              isEvaluating={isEvaluatingLaunch}
+              humanAcknowledgements={humanAcknowledgements}
+              onToggleHumanAcknowledgement={handleToggleHumanAcknowledgement}
+              onEvaluateReadiness={handleEvaluateLaunchReadiness}
+              onGrantFinalApproval={handleGrantFinalLaunchApproval}
+              onJumpToStep={(target) => {
+                if (target === "review") {
+                  setWorkflowStep("review");
+                  setCanvasMode("compare");
+                } else if (target === "export") {
+                  handleOpenExportModal();
+                } else {
+                  setWorkflowStep(target);
+                }
+              }}
+            />
+          )}
+
+          {!permissions.editDesign && (
+            <div
+              data-testid="role-readonly-banner"
+              style={{
+                padding: "10px 12px",
+                borderRadius: "10px",
+                background: "#f7f5ed",
+                border: "1px solid #d5d1c5",
+                color: "#3c4453",
+                fontSize: "12.5px",
+              }}
+            >
+              Signed in as <strong style={{ textTransform: "capitalize" }}>{effectiveRole}</strong>. Canonical design edits are disabled for this role{permissions.addComment ? "; use Comments & Team to review or discuss." : "."}
+            </div>
           )}
 
           {/* Step 04 · Validate Approved Design Panel */}
@@ -3922,6 +4248,23 @@ export function DualPaneWorkspace({
                     )}
                     <button
                       type="button"
+                      data-testid="continue-to-launch-btn"
+                      onClick={() => setWorkflowStep("launch")}
+                      style={{
+                        padding: "7px 14px",
+                        borderRadius: "8px",
+                        background: "#ffffff",
+                        border: "1px solid #d5d1c5",
+                        color: "#111622",
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Launch Readiness →
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleOpenExportModal}
                       style={{
                         padding: "7px 14px",
@@ -3941,146 +4284,183 @@ export function DualPaneWorkspace({
               )}
             </div>
           )}
-          {/* Inspector Tabs: Path A vs Path B vs Code */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              borderBottom: "1px solid #e6e3da",
-              paddingBottom: "14px",
-              gap: "8px",
-              flexWrap: "wrap",
-            }}
-          >
-            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-              <button
-                type="button"
-                onClick={() => setInspectorTab("ai-fixes")}
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: "8px",
-                  border: inspectorTab === "ai-fixes" ? "1px solid #111622" : "1px solid transparent",
-                  background: inspectorTab === "ai-fixes" ? "#111622" : "#f7f5ed",
-                  color: inspectorTab === "ai-fixes" ? "#ffffff" : "#3c4453",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                AI Fixes ({fixes.filter((f) => !f.applied).length} open)
-              </button>
-              <button
-                type="button"
-                onClick={() => setInspectorTab("manual-editor")}
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: "8px",
-                  border: inspectorTab === "manual-editor" ? "1px solid #111622" : "1px solid transparent",
-                  background: inspectorTab === "manual-editor" ? "#111622" : "#f7f5ed",
-                  color: inspectorTab === "manual-editor" ? "#ffffff" : "#3c4453",
-                  fontSize: "13px",
-                  fontWeight: 500,
-                  cursor: "pointer",
-                }}
-              >
-                Manual Editor
-              </button>
-              <button
-                type="button"
-                onClick={() => setInspectorTab("code")}
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: "8px",
-                  border: inspectorTab === "code" ? "1px solid #111622" : "1px solid transparent",
-                  background: inspectorTab === "code" ? "#111622" : "#f7f5ed",
-                  color: inspectorTab === "code" ? "#ffffff" : "#3c4453",
-                  fontSize: "13px",
-                  fontWeight: 500,
-                  cursor: "pointer",
-                }}
-              >
-                Updated TSX
-              </button>
-            </div>
-
-            {inspectorTab === "ai-fixes" && fixes.some((f) => !f.applied) && (
-              <button
-                type="button"
-                onClick={handleApplyAllFixes}
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: "8px",
-                  border: "1px solid #b9ec61",
-                  background: "#ccf381",
-                  color: "#111622",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                Apply All AI Fixes
-              </button>
-            )}
-          </div>
-
-          {/* TAB 1: PATH A — AI FIXES LIST */}
-          {inspectorTab === "ai-fixes" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "14px", maxHeight: "640px", overflowY: "auto", paddingRight: "4px" }}>
-              {/* Real Dynamic Issue Summary Counters */}
-              <div
-                data-testid="issue-summary-strip"
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
-                  gap: "6px",
-                  padding: "10px",
-                  borderRadius: "10px",
-                  background: "#fcfbf7",
-                  border: "1px solid #e6e3da",
-                }}
-              >
-                <div style={{ textAlign: "center" }}>
-                  <div data-testid="summary-issues-found" style={{ fontSize: "15px", fontWeight: 700, color: "#111622" }}>
-                    {issueSummary.found}
-                  </div>
-                  <div style={{ fontSize: "10.5px", color: "#657082", fontWeight: 600 }}>Found</div>
-                </div>
-                <div style={{ textAlign: "center" }}>
-                  <div data-testid="summary-issues-resolved" style={{ fontSize: "15px", fontWeight: 700, color: "#166534" }}>
-                    {issueSummary.resolved}
-                  </div>
-                  <div style={{ fontSize: "10.5px", color: "#657082", fontWeight: 600 }}>Resolved</div>
-                </div>
-                <div style={{ textAlign: "center" }}>
-                  <div data-testid="summary-ai-fixed" style={{ fontSize: "15px", fontWeight: 700, color: "#3730a3" }}>
-                    {issueSummary.aiFixed}
-                  </div>
-                  <div style={{ fontSize: "10.5px", color: "#657082", fontWeight: 600 }}>AI Fixed</div>
-                </div>
-                <div style={{ textAlign: "center" }}>
-                  <div data-testid="summary-manually-fixed" style={{ fontSize: "15px", fontWeight: 700, color: "#0f766e" }}>
-                    {issueSummary.manuallyFixed}
-                  </div>
-                  <div style={{ fontSize: "10.5px", color: "#657082", fontWeight: 600 }}>Manual</div>
-                </div>
-                <div style={{ textAlign: "center" }}>
-                  <div data-testid="summary-issues-remaining" style={{ fontSize: "15px", fontWeight: 700, color: "#c2410c" }}>
-                    {issueSummary.remaining}
-                  </div>
-                  <div style={{ fontSize: "10.5px", color: "#657082", fontWeight: 600 }}>Remaining</div>
-                </div>
+          {/* RIGHT PANEL BODY: CALM SINGLE-ISSUE FOCUS OR ACTIVE WORKFLOW STEP */}
+          {inspectorTab === "ai-fixes" && workflowStep === "review" && (
+            <div
+              data-testid="review-step-banner"
+              style={{
+                borderRadius: "12px",
+                background: "#fcfbf7",
+                border: "1px solid #e6e3da",
+                padding: "16px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "12px",
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: "17px", fontWeight: 600, color: "#111622" }}>
+                  {appliedCount > 0
+                    ? `${appliedCount} improvement${appliedCount === 1 ? "" : "s"} ready to review`
+                    : "Review design changes"}
+                </h3>
+                <p style={{ margin: "4px 0 0 0", fontSize: "13.5px", color: "#657082", lineHeight: 1.5 }}>
+                  {isLiveRedesignSupported
+                    ? "Compare Current Design and Improved Design side by side, then approve when ready."
+                    : "Live preview is unavailable for this upload. Your original design stays unchanged."}
+                </p>
               </div>
 
+              {updatedDesign.appliedChangesSummary.length > 0 && (
+                <div>
+                  <button
+                    type="button"
+                    data-testid="toggle-review-step-changes-btn"
+                    aria-expanded={showReviewStepChangesList}
+                    onClick={() => setShowReviewStepChangesList((prev) => !prev)}
+                    style={{
+                      width: "100%",
+                      padding: "9px 12px",
+                      borderRadius: "10px",
+                      background: "#ffffff",
+                      border: "1px solid #e6e3da",
+                      fontSize: "13px",
+                      fontWeight: 600,
+                      color: "#111622",
+                      textAlign: "left",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span>
+                      {updatedDesign.appliedChangesSummary.length} change
+                      {updatedDesign.appliedChangesSummary.length === 1 ? "" : "s"} ready — Review changes
+                    </span>
+                    <span style={{ color: "#657082", fontSize: "12px" }}>
+                      {showReviewStepChangesList ? "Hide ▴" : "Show ▾"}
+                    </span>
+                  </button>
+
+                  {showReviewStepChangesList && (
+                    <ul
+                      data-testid="review-step-changes-list"
+                      style={{
+                        margin: "8px 0 0 0",
+                        padding: "10px 12px 10px 28px",
+                        borderRadius: "10px",
+                        background: "#ffffff",
+                        border: "1px solid #e6e3da",
+                        fontSize: "13px",
+                        color: "#3c4453",
+                        lineHeight: 1.6,
+                        maxHeight: "240px",
+                        overflowY: "auto",
+                      }}
+                    >
+                      {updatedDesign.appliedChangesSummary.map((chg, idx) => (
+                        <li key={`rev-item-${chg.elementId}-${idx}`}>
+                          <strong style={{ color: "#111622" }}>{chg.elementLabel}:</strong>{" "}
+                          {chg.originalValue} → {chg.updatedValue}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+                {isLiveRedesignSupported && (
+                  <button
+                    type="button"
+                    data-testid="approve-next-btn"
+                    onClick={handleApproveChanges}
+                    style={{
+                      padding: "9px 16px",
+                      borderRadius: "8px",
+                      background: "#111622",
+                      border: "none",
+                      color: "#ffffff",
+                      fontSize: "13.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Approve &amp; Continue →
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setWorkflowStep("improve")}
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: "8px",
+                    background: "#ffffff",
+                    border: "1px solid #e6e3da",
+                    color: "#3c4453",
+                    fontSize: "13px",
+                    fontWeight: 500,
+                    cursor: "pointer",
+                  }}
+                >
+                  Back to issues
+                </button>
+                {updatedDesign.appliedChangesSummary.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="open-review-details-btn"
+                    onClick={() => setShowReviewModal(true)}
+                    style={{
+                      padding: "8px 12px",
+                      borderRadius: "8px",
+                      background: "transparent",
+                      border: "none",
+                      color: "#4f4e48",
+                      fontSize: "13px",
+                      fontWeight: 500,
+                      cursor: "pointer",
+                      textDecoration: "underline",
+                    }}
+                  >
+                    Full details
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="open-review-center-btn"
+                  onClick={() => {
+                    setCollabModalTab("review");
+                    setShowCollabModal(true);
+                  }}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: "8px",
+                    background: "transparent",
+                    border: "none",
+                    color: "#657082",
+                    fontSize: "12.5px",
+                    fontWeight: 500,
+                    cursor: "pointer",
+                  }}
+                >
+                  Team review
+                </button>
+              </div>
+            </div>
+          )}
+
+          {inspectorTab === "ai-fixes" && (workflowStep === "audit" || workflowStep === "improve") && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               {fixApplicationFeedback && (
                 <div
                   data-testid="fix-engine-feedback"
                   style={{
                     borderRadius: "10px",
                     padding: "10px 12px",
-                    fontSize: "12.5px",
+                    fontSize: "13px",
                     lineHeight: 1.45,
-                    fontWeight: 600,
+                    fontWeight: 500,
                     background:
                       fixApplicationFeedback.tone === "error"
                         ? "#fef2f2"
@@ -4105,575 +4485,585 @@ export function DualPaneWorkspace({
                 </div>
               )}
 
-              {fixes.map((fix) => {
-                const isActive = activeIssueId === fix.id;
-                const isHovered = hoveredIssueId === fix.id;
-                const isQuiet = activeIssueId !== null && !isActive && !isHovered;
-                const severity = SEVERITY_STYLES[fix.severity] ?? SEVERITY_STYLES.medium;
-                const targetColors =
-                  TARGET_HIGHLIGHT_COLORS[fix.applied ? "resolved" : fix.severity] ??
-                  TARGET_HIGHLIGHT_COLORS.medium;
-
-                return (
+              {fixes.length === 0 || !activeFix ? (
+                <div
+                  style={{
+                    borderRadius: "12px",
+                    background: "#fcfbf7",
+                    border: "1px solid #e6e3da",
+                    padding: "18px",
+                    fontSize: "14px",
+                    color: "#3c4453",
+                  }}
+                >
+                  No usability issues detected in this view.
+                </div>
+              ) : (
+                <>
+                  {/* Issue Stepper Header + Collapsible All-Issues Access */}
                   <div
-                    key={fix.id}
-                    ref={(node) => {
-                      issueCardRefs.current[fix.id] = node;
-                    }}
-                    data-testid={`issue-card-${fix.number}`}
-                    data-active={String(isActive)}
-                    data-hovered={String(isHovered)}
-                    onClick={() => handleSelectIssueFromCard(fix.id)}
-                    onMouseEnter={() => handleHoverIssueStart(fix.id)}
-                    onMouseLeave={() => handleHoverIssueEnd(fix.id)}
                     style={{
-                      borderRadius: "14px",
-                      background: isActive ? "#f4f1e6" : isHovered ? "#f7f5ed" : "#fcfbf7",
-                      border: isActive
-                        ? "2px solid #111622"
-                        : isHovered
-                        ? "1.5px solid #475569"
-                        : "1px solid #e6e3da",
-                      boxShadow: isActive
-                        ? "0 8px 22px rgba(17, 22, 34, 0.09)"
-                        : isHovered
-                        ? "0 4px 12px rgba(17, 22, 34, 0.05)"
-                        : "none",
-                      opacity: isQuiet ? 0.86 : 1,
-                      padding: "16px",
-                      cursor: "pointer",
-                      transition: "all 0.16s ease",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "8px",
+                      flexWrap: "wrap",
                     }}
                   >
-                    {/* Card Top: Number + Title + Badges */}
-                    <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "12px", marginBottom: "10px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                        <span
-                          style={{
-                            width: "26px",
-                            height: "26px",
-                            borderRadius: "50%",
-                            background: isActive ? "#111622" : targetColors.stroke,
-                            color: "#ffffff",
-                            fontSize: "12px",
-                            fontWeight: 700,
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            flexShrink: 0,
-                            boxShadow: isActive ? targetColors.glow : "none",
-                          }}
-                        >
-                          {fix.applied ? "✓" : fix.number}
-                        </span>
-                        <div>
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginBottom: "2px" }}>
-                            <span
-                              style={{
-                                fontSize: "10.5px",
-                                fontWeight: 700,
-                                padding: "2px 6px",
-                                borderRadius: "5px",
-                                background: fix.axis === "UI" ? "#f4f1e6" : "#edf5ef",
-                                border: fix.axis === "UI" ? "1px solid #dfd9c7" : "1px solid #c5decb",
-                                color: fix.axis === "UI" ? "#4f4e48" : "#166534",
-                              }}
-                            >
-                              [{fix.axis ?? "UX"}]
-                            </span>
-                            <span style={{ fontSize: "11.5px", fontWeight: 600, color: "#4f4e48" }}>
-                              {fix.principle ?? fix.categoryLabel}
-                            </span>
-                          </div>
-                          <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 600, color: "#111622" }}>
-                            {fix.title}
-                          </h3>
-                          <span style={{ fontSize: "12px", color: "#657082" }}>
-                            {fix.categoryLabel} · Issue #{fix.number}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                        <span
-                          style={{
-                            fontSize: "11px",
-                            fontWeight: 700,
-                            padding: "3px 8px",
-                            borderRadius: "6px",
-                            background: severity.bg,
-                            color: severity.color,
-                            border: `1px solid ${severity.border}`,
-                          }}
-                        >
-                          {severity.label}
-                        </span>
-                        <span
-                          data-testid={`issue-status-${fix.number}`}
-                          style={{
-                            fontSize: "11px",
-                            fontWeight: 700,
-                            padding: "3px 8px",
-                            borderRadius: "999px",
-                            background:
-                              proposedIssueFix?.issueId === fix.id && proposedIssueFix.valid
-                                ? "#eef2ff"
-                                : fix.status === "validated"
-                                ? "#f0fdf4"
-                                : fix.status === "fixed"
-                                ? fix.fixOrigin === "manual-fix"
-                                  ? "#f0fdfa"
-                                  : "#eef2ff"
-                                : fix.applyStatus === "failed"
-                                ? "#fef2f2"
-                                : "#fff7ed",
-                            color:
-                              proposedIssueFix?.issueId === fix.id && proposedIssueFix.valid
-                                ? "#4338ca"
-                                : fix.status === "validated"
-                                ? "#166534"
-                                : fix.status === "fixed"
-                                ? fix.fixOrigin === "manual-fix"
-                                  ? "#0f766e"
-                                  : "#3730a3"
-                                : fix.applyStatus === "failed"
-                                ? "#b91c1c"
-                                : "#c2410c",
-                            border:
-                              proposedIssueFix?.issueId === fix.id && proposedIssueFix.valid
-                                ? "1px solid #c7d2fe"
-                                : fix.status === "validated"
-                                ? "1px solid #bbf7d0"
-                                : fix.status === "fixed"
-                                ? fix.fixOrigin === "manual-fix"
-                                  ? "1px solid #99f6e4"
-                                  : "1px solid #c7d2fe"
-                                : fix.applyStatus === "failed"
-                                ? "1px solid #fecaca"
-                                : "1px solid #fed7aa",
-                          }}
-                        >
-                          {proposedIssueFix?.issueId === fix.id && proposedIssueFix.valid
-                            ? "Proposed"
-                            : fix.status === "validated"
-                            ? fix.fixOrigin === "manual-fix"
-                              ? "Resolved by Manual Fix"
-                              : "Resolved by AI Fix"
-                            : fix.status === "fixed"
-                            ? `Applied · Needs Validation (${fix.fixOrigin === "manual-fix" ? "Manual" : "AI"})`
-                            : fix.applyStatus === "failed"
-                            ? "Not Applied"
-                            : "Unresolved"}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Evidence & Location Context */}
-                    {(fix.affectedElementName || fix.measuredValue || fix.locationLabel || fix.evidenceSummary) && (
-                      <div
-                        data-testid={`issue-location-${fix.number}`}
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <span style={{ fontSize: "13px", fontWeight: 600, color: "#111622" }}>
+                        Issue {activeIssueIndex + 1} of {fixes.length}
+                      </span>
+                      <span
+                        data-testid={`issue-status-${activeFix.number}`}
                         style={{
-                          marginBottom: "10px",
-                          padding: "8px 10px",
-                          borderRadius: "8px",
-                          background: "#ffffff",
-                          border: "1px solid #e6e3da",
-                          fontSize: "12px",
-                          color: "#475569",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: "3px",
+                          fontSize: "11.5px",
+                          fontWeight: 600,
+                          padding: "2px 8px",
+                          borderRadius: "999px",
+                          background:
+                            proposedIssueFix?.issueId === activeFix.id && proposedIssueFix.valid
+                              ? "#eef2ff"
+                              : activeFix.status === "validated" || activeFix.applied
+                              ? "#f0fdf4"
+                              : activeFix.applyStatus === "failed"
+                              ? "#fef2f2"
+                              : "#f7f5ed",
+                          color:
+                            proposedIssueFix?.issueId === activeFix.id && proposedIssueFix.valid
+                              ? "#3730a3"
+                              : activeFix.status === "validated" || activeFix.applied
+                              ? "#166534"
+                              : activeFix.applyStatus === "failed"
+                              ? "#b91c1c"
+                              : "#4f4e48",
                         }}
                       >
-                        {(fix.affectedElementName || fix.locationLabel) && (
-                          <div>
-                            <strong style={{ color: "#111622" }}>Affected: </strong>
-                            <span>{fix.affectedElementName ?? fix.locationLabel}</span>
-                          </div>
-                        )}
-                        {fix.measuredValue && (
-                          <div>
-                            <strong style={{ color: "#111622" }}>Measured: </strong>
-                            <span>{fix.measuredValue}</span>
-                          </div>
-                        )}
-                        {fix.evidenceSummary && (
-                          <div>
-                            <strong style={{ color: "#111622" }}>Evidence: </strong>
-                            <span>{fix.evidenceSummary}</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Problem Description */}
-                    <div style={{ marginBottom: "8px" }}>
-                      <span style={{ fontSize: "11px", fontWeight: 700, color: "#b91c1c", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                        Problem:
+                        {proposedIssueFix?.issueId === activeFix.id && proposedIssueFix.valid
+                          ? "Preview ready"
+                          : activeFix.status === "validated"
+                          ? "Verified"
+                          : activeFix.applied
+                          ? "Applied"
+                          : activeFix.applyStatus === "failed"
+                          ? "Needs attention"
+                          : "Open"}
                       </span>
-                      <p style={{ margin: "2px 0 0 0", fontSize: "13px", color: "#3c4453", lineHeight: 1.5 }}>
-                        {fix.whatIsWrong}
-                      </p>
                     </div>
 
-                    {/* Why It Matters */}
-                    <div style={{ marginBottom: "8px" }}>
-                      <span style={{ fontSize: "11px", fontWeight: 700, color: "#a16207", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                        Why it matters:
-                      </span>
-                      <p style={{ margin: "2px 0 0 0", fontSize: "13px", color: "#657082", lineHeight: 1.5 }}>
-                        {fix.whyItHurtsConversion}
-                      </p>
-                    </div>
+                    <button
+                      type="button"
+                      data-testid="toggle-all-issues-btn"
+                      aria-expanded={showAllIssuesList}
+                      onClick={() => setShowAllIssuesList((prev) => !prev)}
+                      style={{
+                        padding: "4px 9px",
+                        borderRadius: "7px",
+                        border: "1px solid #e6e3da",
+                        background: showAllIssuesList ? "#f7f5ed" : "#ffffff",
+                        color: "#3c4453",
+                        fontSize: "12px",
+                        fontWeight: 500,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {showAllIssuesList ? "Hide list ▴" : `All issues (${fixes.length}) ▾`}
+                    </button>
+                  </div>
 
-                    {/* How to Fix */}
-                    {fix.recommendation && (
-                      <div style={{ marginBottom: "10px" }}>
-                        <span style={{ fontSize: "11px", fontWeight: 700, color: "#166534", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                          How to Fix:
-                        </span>
-                        <p style={{ margin: "2px 0 0 0", fontSize: "13px", color: "#111622", lineHeight: 1.5 }}>
-                          {fix.recommendation}
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Actual Design Changes (Before -> After from EditorDocument) */}
-                    {fix.changes && fix.changes.length > 0 ? (
-                      <div
-                        data-testid={`issue-changes-${fix.number}`}
-                        style={{
-                          marginBottom: "10px",
-                          padding: "9px 12px",
-                          borderRadius: "8px",
-                          background: "#ffffff",
-                          border: "1px solid #e6e3da",
-                          fontSize: "12px",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: "5px",
-                        }}
-                      >
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                          <span style={{ fontWeight: 700, color: "#111622", fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                            Actual Change (Before → After)
-                          </span>
-                          {fix.structuredChange && (
-                            <code style={{ color: "#4338ca", fontSize: "11px", fontFamily: "var(--gc-font-mono, monospace)" }}>
-                              {fix.structuredChange.propertyPath}
-                            </code>
-                          )}
-                        </div>
-                        {fix.changes.map((chg, chgIdx) => (
-                          <div
-                            key={`${fix.id}-chg-${chgIdx}`}
+                  {showAllIssuesList && (
+                    <div
+                      data-testid="all-issues-drawer"
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "4px",
+                        padding: "8px",
+                        borderRadius: "10px",
+                        background: "#fcfbf7",
+                        border: "1px solid #e6e3da",
+                        maxHeight: "220px",
+                        overflowY: "auto",
+                      }}
+                    >
+                      {fixes.map((item, idx) => {
+                        const selected = item.id === activeFix.id;
+                        return (
+                          <button
+                            key={`jump-${item.id}`}
+                            type="button"
+                            onClick={() => {
+                              setProposedIssueFix((prev) => (prev?.issueId === item.id ? prev : null));
+                              setShowIssueEvidence(false);
+                              handleSelectIssueFromCard(item.id);
+                              setShowAllIssuesList(false);
+                            }}
                             style={{
                               display: "flex",
-                              flexWrap: "wrap",
-                              alignItems: "baseline",
+                              alignItems: "center",
                               justifyContent: "space-between",
-                              gap: "6px",
-                              color: "#3c4453",
+                              gap: "8px",
+                              padding: "7px 10px",
+                              borderRadius: "7px",
+                              border: "none",
+                              background: selected ? "#ffffff" : "transparent",
+                              boxShadow: selected ? "0 1px 3px rgba(17, 22, 34, 0.08)" : "none",
+                              color: "#111622",
+                              fontSize: "12.5px",
+                              fontWeight: selected ? 600 : 400,
+                              textAlign: "left",
+                              cursor: "pointer",
                             }}
                           >
-                            <span style={{ fontWeight: 600, color: "#475569" }}>{chg.label}:</span>
-                            <span>
-                              <span style={{ color: "#b91c1c" }}>{chg.from}</span>
-                              {" → "}
-                              <span style={{ color: "#166534", fontWeight: 700 }}>{chg.to}</span>
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {idx + 1}. {item.title}
                             </span>
+                            <span style={{ fontSize: "11.5px", color: item.applied ? "#166534" : "#8b92a1", flexShrink: 0 }}>
+                              {item.applied ? "✓" : "Open"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Single Focused Issue Card */}
+                  <div
+                    ref={(node) => {
+                      issueCardRefs.current[activeFix.id] = node;
+                    }}
+                    data-testid={`issue-card-${activeFix.number}`}
+                    data-active="true"
+                    style={{
+                      borderRadius: "14px",
+                      background: "#ffffff",
+                      border: "1px solid #e6e3da",
+                      padding: "18px",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "14px",
+                    }}
+                  >
+                    <h3 style={{ margin: 0, fontSize: "17px", fontWeight: 600, color: "#111622", lineHeight: 1.35 }}>
+                      {activeFix.title}
+                    </h3>
+
+                    <div
+                      data-testid={`issue-impact-${activeFix.number}`}
+                      style={{ fontSize: "12.5px", color: "#5c6472" }}
+                    >
+                      <strong style={{ color: "#111622", textTransform: "capitalize" }}>
+                        {activeFix.severity} impact
+                      </strong>
+                      {activeFix.scoreBoost > 0 ? ` · Potential +${activeFix.scoreBoost} pts` : ""}
+                    </div>
+
+                    {showIssueEvidence && (
+                      <>
+                        <div>
+                          <div style={{ fontSize: "12px", fontWeight: 600, color: "#657082", marginBottom: "3px" }}>
+                            Problem
                           </div>
-                        ))}
-                      </div>
-                    ) : (
-                      fix.structuredChange && (
-                        <div
-                          style={{
-                            marginBottom: "10px",
-                            padding: "8px 12px",
-                            borderRadius: "8px",
-                            background: "#ffffff",
-                            border: "1px solid #e6e3da",
-                            fontSize: "12px",
-                          }}
-                        >
-                          <span style={{ color: "#657082" }}>Figma Property: </span>
-                          <code style={{ color: "#4338ca", fontFamily: "var(--gc-font-mono, monospace)" }}>{fix.structuredChange.propertyPath}</code>
-                          <div style={{ marginTop: "3px", color: "#3c4453" }}>
-                            <span style={{ color: "#b91c1c" }}>{fix.structuredChange.originalValue}</span>
-                            {" → "}
-                            <span style={{ color: "#166534", fontWeight: 600 }}>{fix.structuredChange.updatedValue}</span>
-                          </div>
+                          <p style={{ margin: 0, fontSize: "13.5px", color: "#3c4453", lineHeight: 1.55 }}>
+                            {activeFix.whatIsWrong}
+                          </p>
                         </div>
-                      )
+
+                        <div>
+                          <div style={{ fontSize: "12px", fontWeight: 600, color: "#657082", marginBottom: "3px" }}>
+                            Why It Matters
+                          </div>
+                          <p style={{ margin: 0, fontSize: "13.5px", color: "#3c4453", lineHeight: 1.55 }}>
+                            {activeFix.whyItHurtsConversion}
+                          </p>
+                        </div>
+
+                        {activeFix.recommendation && (
+                          <div>
+                            <div style={{ fontSize: "12px", fontWeight: 600, color: "#657082", marginBottom: "3px" }}>
+                              Recommended Fix
+                            </div>
+                            <p style={{ margin: 0, fontSize: "13.5px", color: "#111622", lineHeight: 1.55 }}>
+                              {activeFix.recommendation}
+                            </p>
+                          </div>
+                        )}
+                      </>
                     )}
 
-                    {/* Expected Impact Badges (Qualitative Only) */}
-                    {fix.expectedImpact && fix.expectedImpact.length > 0 && (
+                    {(activeFix.applyError || (activeFix.conflicts && activeFix.conflicts.length > 0)) && (
                       <div
-                        data-testid={`issue-impact-${fix.number}`}
+                        data-testid={`issue-error-${activeFix.number}`}
                         style={{
-                          display: "flex",
-                          flexWrap: "wrap",
-                          alignItems: "center",
-                          gap: "6px",
-                          marginBottom: "12px",
-                        }}
-                      >
-                        <span style={{ fontSize: "11px", fontWeight: 700, color: "#657082", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                          Expected impact:
-                        </span>
-                        {fix.expectedImpact.map((tag) => (
-                          <span
-                            key={tag}
-                            style={{
-                              fontSize: "11px",
-                              fontWeight: 600,
-                              padding: "2px 8px",
-                              borderRadius: "999px",
-                              background: "#f3f6f0",
-                              color: "#166534",
-                              border: "1px solid #d7e6cf",
-                            }}
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Failure or Conflict Notice */}
-                    {(fix.applyError || (fix.conflicts && fix.conflicts.length > 0)) && (
-                      <div
-                        data-testid={`issue-error-${fix.number}`}
-                        style={{
-                          marginBottom: "10px",
-                          padding: "8px 10px",
-                          borderRadius: "8px",
-                          fontSize: "12px",
-                          lineHeight: 1.4,
-                          background: fix.applyError ? "#fef2f2" : "#fffbeb",
-                          color: fix.applyError ? "#b91c1c" : "#92400e",
-                          border: fix.applyError ? "1px solid #fecaca" : "1px solid #fde68a",
-                        }}
-                      >
-                        {fix.applyError ?? fix.conflicts?.[0]?.resolution}
-                      </div>
-                    )}
-
-                    {/* Inline Proposed AI Fix Preview Panel (Non-destructive Before -> After) */}
-                    {proposedIssueFix?.issueId === fix.id && (
-                      <div
-                        data-testid={`proposed-ai-fix-${fix.number}`}
-                        onClick={(e) => e.stopPropagation()}
-                        style={{
-                          marginBottom: "12px",
                           padding: "10px 12px",
+                          borderRadius: "8px",
+                          fontSize: "12.5px",
+                          lineHeight: 1.45,
+                          background: activeFix.applyError ? "#fef2f2" : "#fffbeb",
+                          color: activeFix.applyError ? "#b91c1c" : "#92400e",
+                          border: activeFix.applyError ? "1px solid #fecaca" : "1px solid #fde68a",
+                        }}
+                      >
+                        {activeFix.applyError ?? activeFix.conflicts?.[0]?.resolution}
+                      </div>
+                    )}
+
+                    {/* Proposed Before -> After Preview after clicking "Fix this issue" */}
+                    {proposedIssueFix?.issueId === activeFix.id && (
+                      <div
+                        data-testid={`proposed-ai-fix-${activeFix.number}`}
+                        style={{
+                          padding: "12px",
                           borderRadius: "10px",
-                          background: proposedIssueFix.valid ? "#eef2ff" : "#fef2f2",
-                          border: proposedIssueFix.valid ? "1px solid #c7d2fe" : "1px solid #fecaca",
+                          background: proposedIssueFix.valid ? "#f7f5ed" : "#fef2f2",
+                          border: proposedIssueFix.valid ? "1px solid #d5d1c5" : "1px solid #fecaca",
                           display: "flex",
                           flexDirection: "column",
-                          gap: "8px",
+                          gap: "10px",
                         }}
                       >
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                          <span style={{ fontSize: "11.5px", fontWeight: 700, color: proposedIssueFix.valid ? "#3730a3" : "#b91c1c", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                            {proposedIssueFix.valid ? "Proposed AI Fix Preview" : "AI Fix Safety Check Blocked"}
-                          </span>
-                          <span style={{ fontSize: "11px", color: "#475569", fontWeight: 600 }}>
-                            Target: {proposedIssueFix.targetElementLabel}
-                          </span>
-                        </div>
-
                         {proposedIssueFix.valid ? (
                           <>
-                            <div style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px", background: "#ffffff", border: "1px solid #e0e7ff", borderRadius: "8px", padding: "8px 10px" }}>
+                            <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#111622" }}>
+                              Previewing improvement on {proposedIssueFix.targetElementLabel}
+                            </div>
+                            <div style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "12.5px", background: "#ffffff", border: "1px solid #e6e3da", borderRadius: "8px", padding: "8px 10px" }}>
                               {proposedIssueFix.changes.map((pc, pcIdx) => (
                                 <div key={`proposal-chg-${pcIdx}`} style={{ display: "flex", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
-                                  <span style={{ fontWeight: 600, color: "#334155" }}>{pc.label}:</span>
+                                  <span style={{ color: "#657082" }}>{pc.label}</span>
                                   <span>
-                                    <span style={{ color: "#b91c1c" }}>{pc.from}</span>
+                                    <span style={{ color: "#9a3412" }}>{pc.from}</span>
                                     {" → "}
-                                    <span style={{ color: "#166534", fontWeight: 700 }}>{pc.to}</span>
+                                    <strong style={{ color: "#166534" }}>{pc.to}</strong>
                                   </span>
                                 </div>
                               ))}
-                              {proposedIssueFix.structuredChange?.reason && (
-                                <div style={{ fontSize: "11.5px", color: "#475569", marginTop: "2px" }}>
-                                  {proposedIssueFix.structuredChange.reason}
-                                </div>
-                              )}
                             </div>
-                            <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
                               <button
                                 type="button"
-                                data-testid={`reject-proposed-ai-fix-${fix.number}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleRejectProposedAiFix();
-                                }}
+                                data-testid={`apply-proposed-ai-fix-${activeFix.number}`}
+                                onClick={() => handleApplyFix(activeFix.id)}
                                 style={{
-                                  padding: "7px 12px",
-                                  borderRadius: "8px",
-                                  background: "#ffffff",
-                                  border: "1px solid #cbd5e1",
-                                  color: "#334155",
-                                  fontSize: "12.5px",
-                                  fontWeight: 600,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                Reject
-                              </button>
-                              <button
-                                type="button"
-                                data-testid={`apply-proposed-ai-fix-${fix.number}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleApplyFix(fix.id);
-                                }}
-                                style={{
-                                  padding: "7px 14px",
+                                  padding: "9px 16px",
                                   borderRadius: "8px",
                                   background: "#111622",
                                   border: "none",
                                   color: "#ffffff",
-                                  fontSize: "12.5px",
+                                  fontSize: "13px",
                                   fontWeight: 600,
                                   cursor: "pointer",
                                 }}
                               >
-                                Apply AI Fix
+                                Apply Change
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`reject-proposed-ai-fix-${activeFix.number}`}
+                                onClick={handleRejectProposedAiFix}
+                                style={{
+                                  padding: "8px 12px",
+                                  borderRadius: "8px",
+                                  background: "#ffffff",
+                                  border: "1px solid #e6e3da",
+                                  color: "#3c4453",
+                                  fontSize: "13px",
+                                  fontWeight: 500,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Cancel
                               </button>
                             </div>
                           </>
                         ) : (
-                          <div style={{ fontSize: "12px", color: "#b91c1c" }}>
+                          <div style={{ fontSize: "12.5px", color: "#b91c1c" }}>
                             <div>{proposedIssueFix.rejectionReason}</div>
-                            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "6px" }}>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleRejectProposedAiFix();
-                                }}
-                                style={{
-                                  padding: "5px 10px",
-                                  borderRadius: "6px",
-                                  background: "#ffffff",
-                                  border: "1px solid #fecaca",
-                                  color: "#b91c1c",
-                                  fontSize: "12px",
-                                  fontWeight: 600,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                Dismiss
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={handleRejectProposedAiFix}
+                              style={{
+                                marginTop: "8px",
+                                padding: "5px 10px",
+                                borderRadius: "6px",
+                                background: "#ffffff",
+                                border: "1px solid #fecaca",
+                                color: "#b91c1c",
+                                fontSize: "12px",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                              }}
+                            >
+                              Dismiss
+                            </button>
                           </div>
                         )}
                       </div>
                     )}
 
-                    {/* Action Buttons */}
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                      <span style={{ fontSize: "13px", color: "#166534", fontWeight: 600 }}>
-                        +{fix.scoreBoost} pts potential
-                      </span>
-
-                      {!fix.applied ? (
+                    {/* Primary Issue CTA Row */}
+                    {proposedIssueFix?.issueId !== activeFix.id && (
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
                         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                          <button
-                            type="button"
-                            data-testid={`fix-manually-${fix.number}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleStartManualFix(fix.id);
-                            }}
-                            style={{
-                              padding: "7px 12px",
-                              borderRadius: "8px",
-                              background: "#ffffff",
-                              border: "1px solid #d5d1c5",
-                              color: "#111622",
-                              fontSize: "12.5px",
-                              fontWeight: 600,
-                              cursor: "pointer",
-                            }}
-                          >
-                            ✏️ Fix Manually
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`fix-with-ai-${fix.number}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleProposeAiFix(fix.id);
-                            }}
-                            style={{
-                              padding: "8px 14px",
-                              borderRadius: "8px",
-                              background: "#111622",
-                              border: "none",
-                              color: "#ffffff",
-                              fontSize: "12.5px",
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              boxShadow: "0 2px 8px rgba(17, 22, 34, 0.14)",
-                            }}
-                          >
-                            ✨ Fix with AI
-                          </button>
-                        </div>
-                      ) : (
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                          <button
-                            type="button"
-                            data-testid={`fix-manually-${fix.number}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleStartManualFix(fix.id);
-                            }}
-                            style={{
-                              padding: "6px 10px",
-                              borderRadius: "8px",
-                              background: "#ffffff",
-                              border: "1px solid #d5d1c5",
-                              color: "#334155",
-                              fontSize: "12px",
-                              fontWeight: 600,
-                              cursor: "pointer",
-                            }}
-                          >
-                            ✏️ Edit Manually
-                          </button>
-                          <span
-                            style={{
-                              fontSize: "12.5px",
-                              fontWeight: 600,
-                              color: fix.status === "validated" ? "#166534" : fix.fixOrigin === "manual-fix" ? "#0f766e" : "#3730a3",
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "4px",
-                            }}
-                          >
-                            <span>✓</span>
-                            <span>
-                              {fix.status === "validated"
-                                ? fix.fixOrigin === "manual-fix"
-                                  ? "Resolved by Manual Fix"
-                                  : "Resolved by AI Fix"
-                                : "Applied · Needs Validation"}
+                          {!activeFix.applied ? (
+                            <button
+                              type="button"
+                              data-testid={`fix-with-ai-${activeFix.number}`}
+                              onClick={() => handleProposeAiFix(activeFix.id)}
+                              style={{
+                                padding: "10px 18px",
+                                borderRadius: "8px",
+                                background: "#111622",
+                                border: "none",
+                                color: "#ffffff",
+                                fontSize: "13.5px",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                              }}
+                            >
+                              Fix with AI
+                            </button>
+                          ) : (
+                            <span style={{ fontSize: "13px", fontWeight: 600, color: "#166534" }}>
+                              ✓ {activeFix.status === "validated" ? "Verified resolved" : "Applied to Improved Design"}
                             </span>
-                          </span>
+                          )}
+
+                          {fixes.filter((f) => !f.applied).length > 1 && (
+                            <button
+                              type="button"
+                              data-testid="apply-all-fixes-btn"
+                              onClick={handleApplyAllFixes}
+                              style={{
+                                padding: "9px 14px",
+                                borderRadius: "8px",
+                                background: "#ffffff",
+                                border: "1px solid #d5d1c5",
+                                color: "#111622",
+                                fontSize: "13px",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                              }}
+                            >
+                              Apply All Fixes ({fixes.filter((f) => !f.applied).length})
+                            </button>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid={`fix-manually-${activeFix.number}`}
+                          onClick={() => handleStartManualFix(activeFix.id)}
+                          style={{
+                            padding: "6px 10px",
+                            borderRadius: "7px",
+                            background: "transparent",
+                            border: "1px solid #e6e3da",
+                            color: "#4f4e48",
+                            fontSize: "12.5px",
+                            fontWeight: 500,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Edit manually
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Collapsible Evidence & Technical Details (Collapsed by default) */}
+                    <div style={{ borderTop: "1px solid #f0ede4", paddingTop: "10px" }}>
+                      <button
+                        type="button"
+                        aria-expanded={showIssueEvidence}
+                        onClick={() => setShowIssueEvidence((prev) => !prev)}
+                        style={{
+                          padding: 0,
+                          border: "none",
+                          background: "transparent",
+                          color: "#657082",
+                          fontSize: "12.5px",
+                          fontWeight: 500,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {showIssueEvidence ? "Hide Details ▾" : "Details ▸"}
+                      </button>
+
+                      {showIssueEvidence && (
+                        <div style={{ marginTop: "10px", display: "flex", flexDirection: "column", gap: "8px", fontSize: "12px", color: "#4f4e48" }}>
+                          {(activeFix.affectedElementName || activeFix.measuredValue || activeFix.locationLabel || activeFix.evidenceSummary) && (
+                            <div
+                              data-testid={`issue-location-${activeFix.number}`}
+                              style={{
+                                padding: "8px 10px",
+                                borderRadius: "8px",
+                                background: "#fcfbf7",
+                                border: "1px solid #e6e3da",
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: "3px",
+                              }}
+                            >
+                              {(activeFix.affectedElementName || activeFix.locationLabel) && (
+                                <div>
+                                  <strong style={{ color: "#111622" }}>Element: </strong>
+                                  <span>{activeFix.affectedElementName ?? activeFix.locationLabel}</span>
+                                </div>
+                              )}
+                              {activeFix.measuredValue && (
+                                <div>
+                                  <strong style={{ color: "#111622" }}>Measured: </strong>
+                                  <span>{activeFix.measuredValue}</span>
+                                </div>
+                              )}
+                              {activeFix.evidenceSummary && (
+                                <div>
+                                  <strong style={{ color: "#111622" }}>Evidence: </strong>
+                                  <span>{activeFix.evidenceSummary}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {activeFix.changes && activeFix.changes.length > 0 && (
+                            <div
+                              data-testid={`issue-changes-${activeFix.number}`}
+                              style={{
+                                padding: "8px 10px",
+                                borderRadius: "8px",
+                                background: "#fcfbf7",
+                                border: "1px solid #e6e3da",
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: "4px",
+                              }}
+                            >
+                              {activeFix.changes.map((chg, chgIdx) => (
+                                <div key={`${activeFix.id}-chg-${chgIdx}`} style={{ display: "flex", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" }}>
+                                  <span>{chg.label}</span>
+                                  <span>{chg.from} → {chg.to}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {fixes.some((f) => !f.applied) && (
+                            <div>
+                              <button
+                                type="button"
+                                onClick={handleApplyAllFixes}
+                                style={{
+                                  padding: "6px 10px",
+                                  borderRadius: "7px",
+                                  border: "1px solid #d5d1c5",
+                                  background: "#ffffff",
+                                  color: "#111622",
+                                  fontSize: "12px",
+                                  fontWeight: 500,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Fix all remaining ({fixes.filter((f) => !f.applied).length})
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
                   </div>
-                );
-              })}
+
+                  {/* Previous / Next Navigation */}
+                  {fixes.length > 1 && (
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        data-testid="prev-issue-btn"
+                        onClick={() => handleSelectAdjacentIssue(-1)}
+                        style={{
+                          padding: "7px 12px",
+                          borderRadius: "8px",
+                          background: "#ffffff",
+                          border: "1px solid #e6e3da",
+                          color: "#3c4453",
+                          fontSize: "13px",
+                          fontWeight: 500,
+                          cursor: "pointer",
+                        }}
+                      >
+                        ← Previous
+                      </button>
+                      <span style={{ fontSize: "12px", color: "#657082" }}>
+                        {activeIssueIndex + 1} / {fixes.length}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="next-issue-btn"
+                        onClick={() => handleSelectAdjacentIssue(1)}
+                        style={{
+                          padding: "7px 12px",
+                          borderRadius: "8px",
+                          background: "#ffffff",
+                          border: "1px solid #e6e3da",
+                          color: "#3c4453",
+                          fontSize: "13px",
+                          fontWeight: 500,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Next →
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* Calm Review Ready Card */}
+              {appliedCount > 0 && !isApproved && (
+                <div
+                  data-testid="review-ready-banner"
+                  style={{
+                    padding: "14px 16px",
+                    borderRadius: "12px",
+                    background: "#f7f5ed",
+                    border: "1px solid #d5d1c5",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "10px",
+                  }}
+                >
+                  <span style={{ fontSize: "13.5px", fontWeight: 600, color: "#111622" }}>
+                    {appliedCount} {appliedCount === 1 ? "improvement" : "improvements"} ready to review
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorkflowStep("review");
+                      setCanvasMode("compare");
+                    }}
+                    style={{
+                      padding: "8px 14px",
+                      borderRadius: "8px",
+                      background: "#111622",
+                      border: "none",
+                      color: "#ffffff",
+                      fontSize: "13px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Review Changes
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -5257,70 +5647,274 @@ export function DualPaneWorkspace({
             );
           })()}
 
-          {/* TAB 3: UPDATED TSX CODE */}
-          {inspectorTab === "code" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <span style={{ fontSize: "13px", color: "#657082", fontWeight: 600 }}>
-                  Generated React 19 + Tailwind CSS Component
+        </section>
+      </main>
+
+      {/* COLLAPSED-BY-DEFAULT ADVANCED & SECONDARY SECTIONS */}
+      <section className="gc-ws-lower" aria-label="Additional tools and details">
+        {/* 1. Design Direction & AI Redesign */}
+        <div
+          style={{
+            background: "#ffffff",
+            border: "1px solid #e6e3da",
+            borderRadius: "14px",
+            overflow: "hidden",
+          }}
+        >
+          <button
+            type="button"
+            data-testid="toggle-design-direction-btn"
+            aria-expanded={showDesignDirectionSection}
+            onClick={() => setShowDesignDirectionSection((prev) => !prev)}
+            style={{
+              width: "100%",
+              padding: "14px 18px",
+              background: "transparent",
+              border: "none",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              cursor: "pointer",
+              textAlign: "left",
+            }}
+          >
+            <div>
+              <div style={{ fontSize: "14px", fontWeight: 600, color: "#111622" }}>
+                Visual System Preview
+              </div>
+              <div style={{ fontSize: "12.5px", color: "#657082" }}>
+                Preview Minimal, Modern, and High-Contrast presets before applying (collapsed by default)
+              </div>
+            </div>
+            <span style={{ fontSize: "13px", color: "#657082", fontWeight: 600 }}>
+              {showDesignDirectionSection ? "Hide ▾" : "Show ▸"}
+            </span>
+          </button>
+          {showDesignDirectionSection && (
+            <div style={{ borderTop: "1px solid #e6e3da" }}>
+              <DesignDirectionSection
+                projectId={projectId}
+                projectName={projectName}
+                document={initialDocument}
+                baselineDocument={originalDesign.document}
+                baselineImageSrc={figmaBaseSrc}
+                currentSnapshot={updatedDesign}
+                screenshotUrl={screenshotUrl ?? undefined}
+                issues={auditIssues}
+                fixes={fixes}
+                baselineScore={baselineScore}
+                dualAxis={currentDualAxis}
+                isLiveRedesignSupported={isLiveRedesignSupported}
+                inputSource={inputSource}
+                sourceLabel={sourceLabel}
+                onApplyRecommendedVisualSystem={handleApplyRecommendedVisualSystem}
+                onContinueToReview={() => {
+                  setWorkflowStep("review");
+                  setCanvasMode("compare");
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* 2. Design System & Change History */}
+        <div
+          style={{
+            background: "#ffffff",
+            border: "1px solid #e6e3da",
+            borderRadius: "14px",
+            overflow: "hidden",
+          }}
+        >
+          <button
+            type="button"
+            data-testid="toggle-system-history-btn"
+            aria-expanded={showSystemHistorySection}
+            onClick={() => setShowSystemHistorySection((prev) => !prev)}
+            style={{
+              width: "100%",
+              padding: "14px 18px",
+              background: "transparent",
+              border: "none",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              cursor: "pointer",
+              textAlign: "left",
+            }}
+          >
+            <div>
+              <div style={{ fontSize: "14px", fontWeight: 600, color: "#111622" }}>
+                Design System &amp; Change History
+              </div>
+              <div style={{ fontSize: "12.5px", color: "#657082" }}>
+                Consistency metrics, recent changes, and team comments
+              </div>
+            </div>
+            <span style={{ fontSize: "13px", color: "#657082", fontWeight: 600 }}>
+              {showSystemHistorySection ? "Hide ▾" : "Show ▸"}
+            </span>
+          </button>
+          {showSystemHistorySection && (
+            <div style={{ borderTop: "1px solid #e6e3da", padding: "16px 18px", display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", justifyContent: "space-between" }}>
+                <div style={{ fontSize: "13px", color: "#3c4453" }}>
+                  {designSystemSnapshot.pagesAnalyzed >= 2
+                    ? `Design System Consistency: ${designSystemSnapshot.consistency.overall}/100 across ${designSystemSnapshot.pagesAnalyzed} pages`
+                    : "Single-page view · Add more pages or inspect Design System tokens."}
+                </div>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowDesignSystemModal(true)}
+                    style={{
+                      padding: "7px 12px",
+                      borderRadius: "8px",
+                      background: "#ffffff",
+                      border: "1px solid #d5d1c5",
+                      color: "#111622",
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Open Design System
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCollabModalTab("activity");
+                      setShowCollabModal(true);
+                    }}
+                    style={{
+                      padding: "7px 12px",
+                      borderRadius: "8px",
+                      background: "#ffffff",
+                      border: "1px solid #d5d1c5",
+                      color: "#111622",
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Open Activity &amp; Comments
+                  </button>
+                </div>
+              </div>
+
+              {collabState.activity.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                  {collabState.activity.slice(0, 5).map((act) => (
+                    <div
+                      key={act.id}
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: "8px",
+                        background: "#fcfbf7",
+                        border: "1px solid #e6e3da",
+                        fontSize: "12.5px",
+                        color: "#3c4453",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span>{act.summary}</span>
+                      <span style={{ color: "#8b92a1", fontSize: "11.5px" }}>{act.actorName}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 3. Technical Details & Generated Code */}
+        <div
+          style={{
+            background: "#ffffff",
+            border: "1px solid #e6e3da",
+            borderRadius: "14px",
+            overflow: "hidden",
+          }}
+        >
+          <button
+            type="button"
+            data-testid="toggle-technical-details-btn"
+            aria-expanded={showTechnicalDrawer}
+            onClick={() => setShowTechnicalDrawer((prev) => !prev)}
+            style={{
+              width: "100%",
+              padding: "14px 18px",
+              background: "transparent",
+              border: "none",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              cursor: "pointer",
+              textAlign: "left",
+            }}
+          >
+            <div>
+              <div style={{ fontSize: "14px", fontWeight: 600, color: "#111622" }}>
+                Technical Details &amp; Code
+              </div>
+              <div style={{ fontSize: "12.5px", color: "#657082" }}>
+                {sourceLabel ? `${sourceLabel} · ` : ""}{workingDoc.elements.length} layers · Generated React TSX
+              </div>
+            </div>
+            <span style={{ fontSize: "13px", color: "#657082", fontWeight: 600 }}>
+              {showTechnicalDrawer ? "Hide ▾" : "Show ▸"}
+            </span>
+          </button>
+          {showTechnicalDrawer && (
+            <div style={{ borderTop: "1px solid #e6e3da", padding: "16px 18px", display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                <span style={{ fontSize: "12.5px", color: "#657082" }}>
+                  Source: {reconstructionSourceLabel} · Revision #{activeCanonicalDesign.revision}
                 </span>
                 <button
                   type="button"
                   onClick={handleCopyCode}
                   style={{
-                    padding: "6px 14px",
+                    padding: "6px 12px",
                     borderRadius: "8px",
                     background: copiedCode ? "#166534" : "#111622",
                     border: "none",
                     color: "#ffffff",
-                    fontSize: "13px",
+                    fontSize: "12.5px",
                     fontWeight: 600,
                     cursor: "pointer",
                   }}
                 >
-                  {copiedCode ? "✓ Copied to Clipboard" : "Copy Code"}
+                  {copiedCode ? "✓ Copied" : "Copy TSX Code"}
                 </button>
               </div>
-
               <pre
                 style={{
                   margin: 0,
-                  padding: "16px",
-                  borderRadius: "12px",
+                  padding: "14px",
+                  borderRadius: "10px",
                   background: "#111622",
                   border: "1px solid #1e293b",
                   color: "#e2e8f0",
-                  fontSize: "13px",
+                  fontSize: "12.5px",
                   fontFamily: "var(--gc-font-mono, monospace)",
-                  lineHeight: 1.55,
+                  lineHeight: 1.5,
                   overflowX: "auto",
-                  maxHeight: "460px",
+                  maxHeight: "360px",
                 }}
               >
                 <code>{generatedCode}</code>
               </pre>
             </div>
           )}
-        </section>
-      </main>
-
-      {/* Advisory Design Direction / Recommendations Section */}
-      <DesignDirectionSection
-        projectId={projectId}
-        projectName={projectName}
-        document={initialDocument}
-        baselineDocument={originalDesign.document}
-        currentSnapshot={updatedDesign}
-        screenshotUrl={screenshotUrl ?? undefined}
-        issues={auditIssues}
-        fixes={fixes}
-        baselineScore={baselineScore}
-        isLiveRedesignSupported={isLiveRedesignSupported}
-        inputSource={inputSource}
-        sourceLabel={sourceLabel}
-        onApplyRecommendedVisualSystem={handleApplyRecommendedVisualSystem}
-        onApplyAiRedesignChanges={handleApplyAiRedesignChanges}
-      />
+        </div>
+      </section>
 
       {/* 3. REVIEW CHANGES MODAL (Step 03) */}
       {showReviewModal && (
@@ -5491,216 +6085,249 @@ export function DualPaneWorkspace({
               </div>
             </div>
 
-            {/* List of Applied Changes */}
-            <div style={{ marginBottom: "24px" }}>
-              <h4 style={{ margin: "0 0 10px 0", fontSize: "15px", fontWeight: 600, color: "#111622" }}>
-                Structured Changes Made ({appliedCount + updatedDesign.appliedChangesSummary.filter((s) => !fixes.some((f) => f.applied && f.targetElementId === s.elementId && f.structuredChange?.propertyPath === s.propertyPath)).length})
-              </h4>
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {fixes
-                  .filter((f) => f.applied)
-                  .map((f) => (
+            {/* List of Applied Changes (compact summary by default, full list on click) */}
+            {(() => {
+              const appliedFixItems = fixes.filter((f) => f.applied);
+              const extraSystemChanges = updatedDesign.appliedChangesSummary.filter(
+                (s) =>
+                  !fixes.some(
+                    (f) =>
+                      f.applied &&
+                      f.targetElementId === s.elementId &&
+                      f.structuredChange?.propertyPath === s.propertyPath,
+                  ),
+              );
+              const totalReviewChangeCount = appliedFixItems.length + extraSystemChanges.length;
+
+              return (
+                <div style={{ marginBottom: "24px" }}>
+                  <button
+                    type="button"
+                    data-testid="toggle-review-modal-changes-btn"
+                    aria-expanded={showReviewModalChangesList}
+                    onClick={() => setShowReviewModalChangesList((prev) => !prev)}
+                    style={{
+                      width: "100%",
+                      padding: "12px 16px",
+                      borderRadius: "10px",
+                      background: "#fcfbf7",
+                      border: "1px solid #e6e3da",
+                      fontSize: "14px",
+                      fontWeight: 600,
+                      color: "#111622",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span>
+                      {totalReviewChangeCount} change{totalReviewChangeCount === 1 ? "" : "s"} ready — Review changes
+                    </span>
+                    <span style={{ fontSize: "12.5px", color: "#657082" }}>
+                      {showReviewModalChangesList ? "Hide list ▴" : "View all ▾"}
+                    </span>
+                  </button>
+
+                  {showReviewModalChangesList && (
                     <div
-                      key={`review-item-${f.id}`}
-                      style={{
-                        padding: "12px 16px",
-                        borderRadius: "10px",
-                        background: "#fcfbf7",
-                        border: "1px solid #e6e3da",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "12px",
-                      }}
+                      data-testid="review-modal-changes-list"
+                      style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}
                     >
-                      <div>
-                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                          <span
+                      {appliedFixItems.map((f) => (
+                        <div
+                          key={`review-item-${f.id}`}
+                          style={{
+                            padding: "12px 16px",
+                            borderRadius: "10px",
+                            background: "#fcfbf7",
+                            border: "1px solid #e6e3da",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "12px",
+                          }}
+                        >
+                          <div>
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                              <span
+                                style={{
+                                  fontSize: "10.5px",
+                                  fontWeight: 700,
+                                  padding: "2px 7px",
+                                  borderRadius: "999px",
+                                  background: f.fixOrigin === "manual-fix" ? "#f0fdfa" : "#eef2ff",
+                                  color: f.fixOrigin === "manual-fix" ? "#0f766e" : "#3730a3",
+                                  border: f.fixOrigin === "manual-fix" ? "1px solid #99f6e4" : "1px solid #c7d2fe",
+                                }}
+                              >
+                                {f.fixOrigin === "manual-fix" ? "Manual Fix" : "AI Fix"}
+                              </span>
+                              <span style={{ fontSize: "11px", fontWeight: 700, color: "#657082" }}>
+                                Issue #{f.number}
+                              </span>
+                              <span style={{ fontSize: "14px", fontWeight: 600, color: "#111622" }}>
+                                {f.title}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: "12px", color: "#657082", marginTop: "3px" }}>
+                              {f.structuredChange ? (
+                                <>
+                                  Before: <span style={{ color: "#b91c1c" }}>{f.structuredChange.originalValue}</span>
+                                  {" → "}
+                                  After: <span style={{ color: "#166534", fontWeight: 600 }}>{f.structuredChange.updatedValue}</span>
+                                  {f.structuredChange.reason ? (
+                                    <span style={{ display: "block", fontSize: "11.5px", color: "#475569", marginTop: "2px" }}>
+                                      Reason: {f.structuredChange.reason}
+                                    </span>
+                                  ) : null}
+                                </>
+                              ) : (
+                                f.whatIsWrong
+                              )}
+                            </div>
+                          </div>
+                          <span style={{ fontSize: "12px", fontWeight: 700, color: "#166534", whiteSpace: "nowrap" }}>
+                            +{f.scoreBoost} pts
+                          </span>
+                        </div>
+                      ))}
+                      {extraSystemChanges.map((s, idx) => {
+                        const isDesignRec = s.source === "design-recommendation";
+                        const isDesignSystemFix = s.source === "design-system-fix";
+                        const isManualFix = s.source === "manual-fix";
+                        const isAiFixEntry = s.source === "ai-fix";
+                        const categoryLabel =
+                          s.recommendationCategory === "color"
+                            ? "Color"
+                            : s.recommendationCategory === "typography"
+                            ? "Typography"
+                            : "Components";
+
+                        return (
+                          <div
+                            key={`review-vsys-${s.elementId}-${s.propertyPath}-${idx}`}
+                            data-testid={
+                              isDesignSystemFix
+                                ? "review-design-system-fix-item"
+                                : isDesignRec
+                                  ? "review-design-recommendation-item"
+                                  : undefined
+                            }
                             style={{
-                              fontSize: "10.5px",
-                              fontWeight: 700,
-                              padding: "2px 7px",
-                              borderRadius: "999px",
-                              background: f.fixOrigin === "manual-fix" ? "#f0fdfa" : "#eef2ff",
-                              color: f.fixOrigin === "manual-fix" ? "#0f766e" : "#3730a3",
-                              border: f.fixOrigin === "manual-fix" ? "1px solid #99f6e4" : "1px solid #c7d2fe",
+                              padding: "10px 14px",
+                              borderRadius: "10px",
+                              background: isDesignSystemFix || isDesignRec ? "#f7f5ed" : "#fcfbf7",
+                              border: "1px solid #e6e3da",
+                              display: "flex",
+                              alignItems: "flex-start",
+                              justifyContent: "space-between",
+                              gap: "12px",
                             }}
                           >
-                            {f.fixOrigin === "manual-fix" ? "Manual Fix" : "AI Fix"}
-                          </span>
-                          <span style={{ fontSize: "11px", fontWeight: 700, color: "#657082" }}>
-                            Issue #{f.number}
-                          </span>
-                          <span style={{ fontSize: "14px", fontWeight: 600, color: "#111622" }}>
-                            {f.title}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: "12px", color: "#657082", marginTop: "3px" }}>
-                          {f.structuredChange ? (
-                            <>
-                              Before: <span style={{ color: "#b91c1c" }}>{f.structuredChange.originalValue}</span>
-                              {" → "}
-                              After: <span style={{ color: "#166534", fontWeight: 600 }}>{f.structuredChange.updatedValue}</span>
-                              {f.structuredChange.reason ? (
-                                <span style={{ display: "block", fontSize: "11.5px", color: "#475569", marginTop: "2px" }}>
-                                  Reason: {f.structuredChange.reason}
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginBottom: "2px" }}>
+                                {isDesignSystemFix && (
+                                  <span
+                                    style={{
+                                      fontSize: "10.5px",
+                                      fontWeight: 700,
+                                      padding: "2px 7px",
+                                      borderRadius: "999px",
+                                      background: "#fff7ed",
+                                      color: "#b45309",
+                                      border: "1px solid #fed7aa",
+                                    }}
+                                  >
+                                    Design System Fix
+                                  </span>
+                                )}
+                                {isManualFix && (
+                                  <span
+                                    style={{
+                                      fontSize: "10.5px",
+                                      fontWeight: 700,
+                                      padding: "2px 7px",
+                                      borderRadius: "999px",
+                                      background: "#f0fdfa",
+                                      color: "#0f766e",
+                                      border: "1px solid #99f6e4",
+                                    }}
+                                  >
+                                    Manual Fix
+                                  </span>
+                                )}
+                                {isAiFixEntry && (
+                                  <span
+                                    style={{
+                                      fontSize: "10.5px",
+                                      fontWeight: 700,
+                                      padding: "2px 7px",
+                                      borderRadius: "999px",
+                                      background: "#eef2ff",
+                                      color: "#3730a3",
+                                      border: "1px solid #c7d2fe",
+                                    }}
+                                  >
+                                    AI Fix
+                                  </span>
+                                )}
+                                {isDesignRec && (
+                                  <>
+                                    <span
+                                      style={{
+                                        fontSize: "10.5px",
+                                        fontWeight: 700,
+                                        padding: "2px 7px",
+                                        borderRadius: "999px",
+                                        background: "#f0fdf4",
+                                        color: "#166534",
+                                        border: "1px solid #bbf7d0",
+                                      }}
+                                    >
+                                      Design Recommendation
+                                    </span>
+                                    <span
+                                      style={{
+                                        fontSize: "10.5px",
+                                        fontWeight: 600,
+                                        padding: "2px 7px",
+                                        borderRadius: "999px",
+                                        background: "#ffffff",
+                                        color: "#3c4453",
+                                        border: "1px solid #d5d1c5",
+                                      }}
+                                    >
+                                      {categoryLabel}
+                                    </span>
+                                  </>
+                                )}
+                                <span style={{ fontSize: "13.5px", fontWeight: 600, color: "#111622" }}>
+                                  {s.elementLabel} · {s.property}
                                 </span>
-                              ) : null}
-                            </>
-                          ) : (
-                            f.whatIsWrong
-                          )}
-                        </div>
-                      </div>
-                      <span style={{ fontSize: "12px", fontWeight: 700, color: "#166534", whiteSpace: "nowrap" }}>
-                        +{f.scoreBoost} pts
-                      </span>
-                    </div>
-                  ))}
-                {updatedDesign.appliedChangesSummary
-                  .filter(
-                    (s) =>
-                      !fixes.some(
-                        (f) =>
-                          f.applied &&
-                          f.targetElementId === s.elementId &&
-                          f.structuredChange?.propertyPath === s.propertyPath,
-                      ),
-                  )
-                  .slice(0, 12)
-                  .map((s, idx) => {
-                    const isDesignRec = s.source === "design-recommendation";
-                    const isDesignSystemFix = s.source === "design-system-fix";
-                    const isManualFix = s.source === "manual-fix";
-                    const isAiFixEntry = s.source === "ai-fix";
-                    const categoryLabel =
-                      s.recommendationCategory === "color"
-                        ? "Color"
-                        : s.recommendationCategory === "typography"
-                        ? "Typography"
-                        : "Components";
-
-                    return (
-                      <div
-                        key={`review-vsys-${s.elementId}-${s.propertyPath}-${idx}`}
-                        data-testid={
-                          isDesignSystemFix
-                            ? "review-design-system-fix-item"
-                            : isDesignRec
-                              ? "review-design-recommendation-item"
-                              : undefined
-                        }
-                        style={{
-                          padding: "10px 14px",
-                          borderRadius: "10px",
-                          background: isDesignSystemFix || isDesignRec ? "#f7f5ed" : "#fcfbf7",
-                          border: "1px solid #e6e3da",
-                          display: "flex",
-                          alignItems: "flex-start",
-                          justifyContent: "space-between",
-                          gap: "12px",
-                        }}
-                      >
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginBottom: "2px" }}>
-                            {isDesignSystemFix && (
-                              <span
-                                style={{
-                                  fontSize: "10.5px",
-                                  fontWeight: 700,
-                                  padding: "2px 7px",
-                                  borderRadius: "999px",
-                                  background: "#fff7ed",
-                                  color: "#b45309",
-                                  border: "1px solid #fed7aa",
-                                }}
-                              >
-                                Design System Fix
-                              </span>
-                            )}
-                            {isManualFix && (
-                              <span
-                                style={{
-                                  fontSize: "10.5px",
-                                  fontWeight: 700,
-                                  padding: "2px 7px",
-                                  borderRadius: "999px",
-                                  background: "#f0fdfa",
-                                  color: "#0f766e",
-                                  border: "1px solid #99f6e4",
-                                }}
-                              >
-                                Manual Fix
-                              </span>
-                            )}
-                            {isAiFixEntry && (
-                              <span
-                                style={{
-                                  fontSize: "10.5px",
-                                  fontWeight: 700,
-                                  padding: "2px 7px",
-                                  borderRadius: "999px",
-                                  background: "#eef2ff",
-                                  color: "#3730a3",
-                                  border: "1px solid #c7d2fe",
-                                }}
-                              >
-                                AI Fix
-                              </span>
-                            )}
-                            {isDesignRec && (
-                              <>
-                                <span
-                                  style={{
-                                    fontSize: "10.5px",
-                                    fontWeight: 700,
-                                    padding: "2px 7px",
-                                    borderRadius: "999px",
-                                    background: "#f0fdf4",
-                                    color: "#166534",
-                                    border: "1px solid #bbf7d0",
-                                  }}
-                                >
-                                  Design Recommendation
-                                </span>
-                                <span
-                                  style={{
-                                    fontSize: "10.5px",
-                                    fontWeight: 600,
-                                    padding: "2px 7px",
-                                    borderRadius: "999px",
-                                    background: "#ffffff",
-                                    color: "#3c4453",
-                                    border: "1px solid #d5d1c5",
-                                  }}
-                                >
-                                  {categoryLabel}
-                                </span>
-                              </>
-                            )}
-                            <span style={{ fontSize: "13.5px", fontWeight: 600, color: "#111622" }}>
-                              {s.elementLabel} · {s.property}
+                              </div>
+                              <div style={{ fontSize: "12px", color: "#5c6472", marginTop: "2px" }}>
+                                Before: <span style={{ color: "#3c4453" }}>{s.originalValue}</span>
+                                {" → "}
+                                After: <span style={{ color: "#166534", fontWeight: 600 }}>{s.updatedValue}</span>
+                              </div>
+                              {s.reason && (
+                                <div style={{ fontSize: "11.5px", color: "#657082", marginTop: "2px" }}>
+                                  {s.reason}
+                                </div>
+                              )}
+                            </div>
+                            <span style={{ fontSize: "11.5px", fontWeight: 600, color: "#5c6472", whiteSpace: "nowrap" }}>
+                              Validate to score
                             </span>
                           </div>
-                          <div style={{ fontSize: "12px", color: "#5c6472", marginTop: "2px" }}>
-                            Before: <span style={{ color: "#3c4453" }}>{s.originalValue}</span>
-                            {" → "}
-                            After: <span style={{ color: "#166534", fontWeight: 600 }}>{s.updatedValue}</span>
-                          </div>
-                          {s.reason && (
-                            <div style={{ fontSize: "11.5px", color: "#657082", marginTop: "2px" }}>
-                              {s.reason}
-                            </div>
-                          )}
-                        </div>
-                        <span style={{ fontSize: "11.5px", fontWeight: 600, color: "#5c6472", whiteSpace: "nowrap" }}>
-                          Validate to score
-                        </span>
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Modal Actions */}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "12px" }}>
@@ -5807,6 +6434,69 @@ export function DualPaneWorkspace({
               }}
               onAddMoreScreens={onResetInput}
               onClose={() => setShowDesignSystemModal(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* 4C. COLLABORATION MODAL (Comments, Review Center, Team & Share, Activity) */}
+      {showCollabModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Project Collaboration"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(17, 22, 34, 0.45)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 120,
+            padding: "20px",
+          }}
+        >
+          <div
+            style={{
+              maxWidth: "960px",
+              width: "100%",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              borderRadius: "18px",
+              boxShadow: "0 24px 60px rgba(17, 22, 34, 0.22)",
+            }}
+          >
+            <CollaborationPanel
+              projectId={projectId}
+              projectName={projectName}
+              isDemoMode={isDemoMode}
+              userRole={effectiveRole}
+              permissions={permissions}
+              members={collabState.members}
+              invitations={collabState.invitations}
+              threads={collabState.threads}
+              comments={collabState.comments}
+              reviewRequests={collabState.reviewRequests}
+              reviewDecisions={collabState.reviewDecisions}
+              activity={collabState.activity}
+              shareLinks={collabState.shareLinks}
+              currentScore={currentScore}
+              uiScore={currentDualAxis.uiScore}
+              uxUsabilityScore={currentDualAxis.uxScore}
+              isValidatedCurrent={Boolean(
+                approvedDesign &&
+                  validationReport &&
+                  !validationReport.validationFailed &&
+                  validationReport.summary.passed &&
+                  validationReport.approvedSnapshotId === approvedDesign.id &&
+                  validationReport.approvedRevision === approvedDesign.revision,
+              )}
+              approvedRevision={approvedDesign?.revision ?? null}
+              approvedSnapshotId={approvedDesign?.id ?? null}
+              initialTab={collabModalTab}
+              onRefresh={refreshCollaboration}
+              onLocalStateUpdate={(updater) => setCollabState(updater)}
+              onClose={() => setShowCollabModal(false)}
             />
           </div>
         </div>

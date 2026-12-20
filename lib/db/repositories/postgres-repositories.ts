@@ -3,6 +3,7 @@ import type {
   BetaRepository,
   CertificateRepository,
   CodeGenerationRepository,
+  CollaborationRepository,
   DesignInputRepository,
   DesignSystemRepository,
   FigmaSyncRepository,
@@ -14,18 +15,28 @@ import type {
 } from "../interfaces.ts";
 import {
   isPostgresUniqueViolation,
+  mapActivityEventRow,
   mapAppVisitRow,
   mapAuditRow,
   mapBetaEventRow,
   mapBetaFeedbackRow,
   mapCertificateRow,
   mapCodeGenerationRow,
+  mapCommentThreadRow,
   mapDesignInputRow,
   mapDesignSystemRow,
   mapEditorDocumentRow,
   mapFigmaSyncRow,
+  mapFinalLaunchApprovalRow,
   mapIssueRow,
+  mapLaunchReadinessReportRow,
+  mapProjectCommentRow,
+  mapProjectInvitationRow,
+  mapProjectMemberRow,
   mapProjectRow,
+  mapReviewDecisionRow,
+  mapReviewRequestRow,
+  mapShareLinkRow,
   mapUserRow,
   mapUserSessionRow,
   mapVersionRow,
@@ -33,6 +44,19 @@ import {
   wrapSafeDatabaseError,
 } from "../postgres-storage.ts";
 import type { CodeGenerationRecord } from "../../domain/code-generation.ts";
+import type {
+  ActivityEvent,
+  CommentThread,
+  FinalLaunchApproval,
+  LaunchReadinessReport,
+  ProjectComment,
+  ProjectInvitation,
+  ProjectInvitationStatus,
+  ProjectMember,
+  ReviewDecision,
+  ReviewRequest,
+  ShareLink,
+} from "../../domain/collaboration.ts";
 import type { DesignSystemRecord } from "../../domain/design-system.ts";
 import type { FigmaSyncRecord } from "../../domain/figma.ts";
 import type {
@@ -1428,6 +1452,340 @@ export class PostgresDesignSystemRepository implements DesignSystemRepository {
   }
 }
 
+export class PostgresCollaborationRepository implements CollaborationRepository {
+  private readonly adapter: PostgresStorageAdapter;
+
+  constructor(adapter: PostgresStorageAdapter) {
+    this.adapter = adapter;
+  }
+
+  async upsertMember(member: ProjectMember): Promise<ProjectMember> {
+    await this.adapter.ensureInitialized();
+    const email = member.email.trim().toLowerCase();
+    const rows = await this.adapter.executor.query(
+      `INSERT INTO project_members (id, project_id, user_id, email, name, avatar_url, role, status, invited_by_user_id, joined_at, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       ON CONFLICT (id) DO UPDATE SET
+         user_id = EXCLUDED.user_id,
+         name = EXCLUDED.name,
+         role = EXCLUDED.role,
+         status = EXCLUDED.status,
+         joined_at = EXCLUDED.joined_at,
+         updated_at = EXCLUDED.updated_at
+       RETURNING *`,
+      [member.id, member.projectId, member.userId ?? null, email, member.name, member.avatarUrl ?? null, member.role, member.status, member.invitedByUserId ?? null, member.joinedAt ?? null, member.createdAt, member.updatedAt],
+    );
+    return mapProjectMemberRow(rows[0]!);
+  }
+
+  async findMemberById(projectId: string, memberId: string): Promise<ProjectMember | null> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM project_members WHERE project_id = $1 AND id = $2 LIMIT 1`,
+      [projectId, memberId],
+    );
+    return rows[0] ? mapProjectMemberRow(rows[0]) : null;
+  }
+
+  async findMemberByUser(projectId: string, userId: string): Promise<ProjectMember | null> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM project_members WHERE project_id = $1 AND user_id = $2 AND status <> 'removed' LIMIT 1`,
+      [projectId, userId],
+    );
+    return rows[0] ? mapProjectMemberRow(rows[0]) : null;
+  }
+
+  async findMemberByEmail(projectId: string, email: string): Promise<ProjectMember | null> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM project_members WHERE project_id = $1 AND LOWER(email) = LOWER($2) AND status <> 'removed' LIMIT 1`,
+      [projectId, email.trim().toLowerCase()],
+    );
+    return rows[0] ? mapProjectMemberRow(rows[0]) : null;
+  }
+
+  async listMembersByProject(projectId: string): Promise<ProjectMember[]> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM project_members WHERE project_id = $1 AND status <> 'removed' ORDER BY created_at ASC`,
+      [projectId],
+    );
+    return rows.map(mapProjectMemberRow);
+  }
+
+  async listProjectsForMemberUser(userId: string): Promise<ProjectMember[]> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM project_members WHERE user_id = $1 AND status = 'active'`,
+      [userId],
+    );
+    return rows.map(mapProjectMemberRow);
+  }
+
+  async createInvitation(invite: ProjectInvitation): Promise<ProjectInvitation> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `INSERT INTO project_invitations (id, project_id, email, role, token_hash, status, invited_by_user_id, invited_by_name, expires_at, accepted_at, accepted_by_user_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       RETURNING *`,
+      [invite.id, invite.projectId, invite.email.trim().toLowerCase(), invite.role, invite.tokenHash, invite.status, invite.invitedByUserId, invite.invitedByName, invite.expiresAt, invite.acceptedAt ?? null, invite.acceptedByUserId ?? null, invite.createdAt],
+    );
+    return mapProjectInvitationRow(rows[0]!);
+  }
+
+  async findInvitationByTokenHash(tokenHash: string): Promise<ProjectInvitation | null> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM project_invitations WHERE token_hash = $1 LIMIT 1`,
+      [tokenHash],
+    );
+    return rows[0] ? mapProjectInvitationRow(rows[0]) : null;
+  }
+
+  async listInvitationsByProject(projectId: string): Promise<ProjectInvitation[]> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM project_invitations WHERE project_id = $1 ORDER BY created_at DESC LIMIT 100`,
+      [projectId],
+    );
+    return rows.map(mapProjectInvitationRow);
+  }
+
+  async updateInvitationStatus(
+    inviteId: string,
+    updates: {
+      status: ProjectInvitationStatus;
+      acceptedAt?: string;
+      acceptedByUserId?: string;
+    },
+  ): Promise<ProjectInvitation | null> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `UPDATE project_invitations SET status = $2, accepted_at = COALESCE($3, accepted_at), accepted_by_user_id = COALESCE($4, accepted_by_user_id) WHERE id = $1 RETURNING *`,
+      [inviteId, updates.status, updates.acceptedAt ?? null, updates.acceptedByUserId ?? null],
+    );
+    return rows[0] ? mapProjectInvitationRow(rows[0]) : null;
+  }
+
+  async createThread(thread: CommentThread): Promise<CommentThread> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `INSERT INTO comment_threads (id, project_id, target_type, target_label, issue_id, element_id, page_id, version_id, is_blocking, status, created_by_user_id, created_by_name, created_at, updated_at, resolved_at, resolved_by_user_id, resolved_by_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+       RETURNING *`,
+      [thread.id, thread.projectId, thread.targetType, thread.targetLabel, thread.issueId ?? null, thread.elementId ?? null, thread.pageId ?? null, thread.versionId ?? null, Boolean(thread.isBlocking), thread.status, thread.createdByUserId, thread.createdByName, thread.createdAt, thread.updatedAt, thread.resolvedAt ?? null, thread.resolvedByUserId ?? null, thread.resolvedByName ?? null],
+    );
+    return mapCommentThreadRow(rows[0]!);
+  }
+
+  async findThreadById(threadId: string): Promise<CommentThread | null> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM comment_threads WHERE id = $1 LIMIT 1`,
+      [threadId],
+    );
+    return rows[0] ? mapCommentThreadRow(rows[0]) : null;
+  }
+
+  async listThreadsByProject(projectId: string): Promise<CommentThread[]> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM comment_threads WHERE project_id = $1 ORDER BY updated_at DESC LIMIT 200`,
+      [projectId],
+    );
+    return rows.map(mapCommentThreadRow);
+  }
+
+  async updateThread(thread: CommentThread): Promise<CommentThread> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `UPDATE comment_threads SET status = $2, updated_at = $3, resolved_at = $4, resolved_by_user_id = $5, resolved_by_name = $6 WHERE id = $1 RETURNING *`,
+      [thread.id, thread.status, thread.updatedAt, thread.resolvedAt ?? null, thread.resolvedByUserId ?? null, thread.resolvedByName ?? null],
+    );
+    return rows[0] ? mapCommentThreadRow(rows[0]) : thread;
+  }
+
+  async addComment(comment: ProjectComment): Promise<ProjectComment> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `INSERT INTO comments (id, thread_id, project_id, author_user_id, author_name, author_email, author_role, body, mentions_json, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
+       RETURNING *`,
+      [comment.id, comment.threadId, comment.projectId, comment.authorUserId, comment.authorName, comment.authorEmail ?? null, comment.authorRole, comment.body, JSON.stringify(comment.mentions ?? []), comment.createdAt, comment.updatedAt],
+    );
+    return mapProjectCommentRow(rows[0]!);
+  }
+
+  async listCommentsByProject(projectId: string): Promise<ProjectComment[]> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM comments WHERE project_id = $1 ORDER BY created_at ASC LIMIT 500`,
+      [projectId],
+    );
+    return rows.map(mapProjectCommentRow);
+  }
+
+  async saveReviewRequest(review: ReviewRequest): Promise<ReviewRequest> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `INSERT INTO review_requests (id, project_id, status, title, notes, requested_by_user_id, requested_by_name, reviewer_user_id, reviewer_name, reviewer_email, target_snapshot_id, target_revision, validated_score_at_request, requested_at, updated_at, latest_decision_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+       ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, updated_at = EXCLUDED.updated_at, latest_decision_id = EXCLUDED.latest_decision_id
+       RETURNING *`,
+      [review.id, review.projectId, review.status, review.title, review.notes ?? null, review.requestedByUserId, review.requestedByName, review.reviewerUserId ?? null, review.reviewerName ?? null, review.reviewerEmail ?? null, review.targetSnapshotId ?? null, review.targetRevision ?? null, review.validatedScoreAtRequest ?? null, review.requestedAt, review.updatedAt, review.latestDecisionId ?? null],
+    );
+    return mapReviewRequestRow(rows[0]!);
+  }
+
+  async findReviewRequestById(reviewId: string): Promise<ReviewRequest | null> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM review_requests WHERE id = $1 LIMIT 1`,
+      [reviewId],
+    );
+    return rows[0] ? mapReviewRequestRow(rows[0]) : null;
+  }
+
+  async listReviewRequestsByProject(projectId: string): Promise<ReviewRequest[]> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM review_requests WHERE project_id = $1 ORDER BY updated_at DESC LIMIT 100`,
+      [projectId],
+    );
+    return rows.map(mapReviewRequestRow);
+  }
+
+  async recordReviewDecision(decision: ReviewDecision): Promise<ReviewDecision> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `INSERT INTO review_decisions (id, review_request_id, project_id, decision, reviewer_user_id, reviewer_name, rationale, decided_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING *`,
+      [decision.id, decision.reviewRequestId, decision.projectId, decision.decision, decision.reviewerUserId, decision.reviewerName, decision.rationale, decision.decidedAt],
+    );
+    return mapReviewDecisionRow(rows[0]!);
+  }
+
+  async listReviewDecisionsByProject(projectId: string): Promise<ReviewDecision[]> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM review_decisions WHERE project_id = $1 ORDER BY decided_at DESC LIMIT 100`,
+      [projectId],
+    );
+    return rows.map(mapReviewDecisionRow);
+  }
+
+  async appendActivity(event: ActivityEvent): Promise<ActivityEvent> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `INSERT INTO activity_events (id, project_id, actor_user_id, actor_name, actor_role, event_type, summary, metadata_json, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+       RETURNING *`,
+      [event.id, event.projectId, event.actorUserId, event.actorName, event.actorRole ?? null, event.eventType, event.summary, event.metadata ? JSON.stringify(event.metadata) : null, event.createdAt],
+    );
+    return mapActivityEventRow(rows[0]!);
+  }
+
+  async listActivityByProject(projectId: string): Promise<ActivityEvent[]> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM activity_events WHERE project_id = $1 ORDER BY created_at DESC LIMIT 200`,
+      [projectId],
+    );
+    return rows.map(mapActivityEventRow);
+  }
+
+  async createShareLink(link: ShareLink): Promise<ShareLink> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `INSERT INTO share_links (id, project_id, token_hash, token_preview, scope, include_comments, label, created_by_user_id, created_by_name, expires_at, revoked_at, revoked_by_user_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       RETURNING *`,
+      [link.id, link.projectId, link.tokenHash, link.tokenPreview, link.scope, Boolean(link.includeComments), link.label ?? null, link.createdByUserId, link.createdByName, link.expiresAt, link.revokedAt ?? null, link.revokedByUserId ?? null, link.createdAt],
+    );
+    return mapShareLinkRow(rows[0]!);
+  }
+
+  async findShareLinkByTokenHash(tokenHash: string): Promise<ShareLink | null> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM share_links WHERE token_hash = $1 LIMIT 1`,
+      [tokenHash],
+    );
+    return rows[0] ? mapShareLinkRow(rows[0]) : null;
+  }
+
+  async listShareLinksByProject(projectId: string): Promise<ShareLink[]> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM share_links WHERE project_id = $1 ORDER BY created_at DESC LIMIT 100`,
+      [projectId],
+    );
+    return rows.map(mapShareLinkRow);
+  }
+
+  async revokeShareLink(
+    linkId: string,
+    revokedByUserId: string,
+    revokedAt: string,
+  ): Promise<ShareLink | null> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `UPDATE share_links SET revoked_at = $2, revoked_by_user_id = $3 WHERE id = $1 RETURNING *`,
+      [linkId, revokedAt, revokedByUserId],
+    );
+    return rows[0] ? mapShareLinkRow(rows[0]) : null;
+  }
+
+  async saveLaunchReport(report: LaunchReadinessReport): Promise<LaunchReadinessReport> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `INSERT INTO launch_readiness_reports (id, project_id, readiness_score, report_json, generated_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5)
+       ON CONFLICT (id) DO UPDATE SET readiness_score = EXCLUDED.readiness_score, report_json = EXCLUDED.report_json
+       RETURNING *`,
+      [report.id, report.projectId, report.readinessScore, JSON.stringify(report), report.generatedAt],
+    );
+    return mapLaunchReadinessReportRow(rows[0]!);
+  }
+
+  async getLatestLaunchReportByProject(projectId: string): Promise<LaunchReadinessReport | null> {
+    const list = await this.listLaunchReportsByProject(projectId);
+    return list[0] ?? null;
+  }
+
+  async listLaunchReportsByProject(projectId: string): Promise<LaunchReadinessReport[]> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM launch_readiness_reports WHERE project_id = $1 ORDER BY generated_at DESC LIMIT 30`,
+      [projectId],
+    );
+    return rows.map(mapLaunchReadinessReportRow);
+  }
+
+  async saveFinalApproval(approval: FinalLaunchApproval): Promise<FinalLaunchApproval> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `INSERT INTO final_launch_approvals (id, project_id, readiness_report_id, approved_by_user_id, approved_by_name, approved_at, approved_revision, approved_snapshot_id, decision, owner_override_reason)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (project_id) DO UPDATE SET readiness_report_id = EXCLUDED.readiness_report_id, approved_by_user_id = EXCLUDED.approved_by_user_id, approved_by_name = EXCLUDED.approved_by_name, approved_at = EXCLUDED.approved_at, approved_revision = EXCLUDED.approved_revision, approved_snapshot_id = EXCLUDED.approved_snapshot_id, decision = EXCLUDED.decision, owner_override_reason = EXCLUDED.owner_override_reason
+       RETURNING *`,
+      [approval.id, approval.projectId, approval.readinessReportId, approval.approvedByUserId, approval.approvedByName, approval.approvedAt, approval.approvedRevision, approval.approvedSnapshotId, approval.decision, approval.ownerOverrideReason ?? null],
+    );
+    return mapFinalLaunchApprovalRow(rows[0]!);
+  }
+
+  async getFinalApprovalByProject(projectId: string): Promise<FinalLaunchApproval | null> {
+    await this.adapter.ensureInitialized();
+    const rows = await this.adapter.executor.query(
+      `SELECT * FROM final_launch_approvals WHERE project_id = $1 LIMIT 1`,
+      [projectId],
+    );
+    return rows[0] ? mapFinalLaunchApprovalRow(rows[0]) : null;
+  }
+}
+
 export function createPostgresRepositories(adapter: PostgresStorageAdapter) {
   return {
     users: new PostgresUserRepository(adapter),
@@ -1442,5 +1800,6 @@ export function createPostgresRepositories(adapter: PostgresStorageAdapter) {
     figmaSyncs: new PostgresFigmaSyncRepository(adapter),
     codeGenerations: new PostgresCodeGenerationRepository(adapter),
     designSystems: new PostgresDesignSystemRepository(adapter),
+    collaboration: new PostgresCollaborationRepository(adapter),
   };
 }

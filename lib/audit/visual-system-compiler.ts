@@ -1352,66 +1352,111 @@ export function compileVisualSystemPatches(
     }
 
     if (includeTypography) {
-      const recHeading = clampInt(visualSystem.typography.recommendedHeadingSize, 24, 60);
-      const recBody = clampInt(visualSystem.typography.recommendedBodySize, MIN_READABLE_BODY_PX, 20);
-      let targetFontSize: number;
-      let targetWeight: number;
+      if (document.source === "figma") {
+        // Preserve fixed Figma spatial bounding boxes: nudge weights/scale conservatively so labels never wrap out of box
+        const origFs = el.fontSize ?? (heading ? 24 : 14);
+        const targetFontSize = heading
+          ? clampInt(Math.max(origFs, Math.min(origFs + 4, visualSystem.typography.recommendedHeadingSize)), 18, 56)
+          : muted
+            ? clampInt(Math.max(12, origFs), 12, 15)
+            : clampInt(Math.max(13, Math.min(origFs + 1, visualSystem.typography.recommendedBodySize)), 13, 18);
+        const targetWeight = heading
+          ? clampInt(Math.max(el.fontWeight ?? 600, visualSystem.typography.headingWeight), 600, 800)
+          : clampInt(el.fontWeight ?? visualSystem.typography.bodyWeight, 400, 600);
 
-      if (heading) {
-        const isPrimaryHeading =
-          tag === "h1" ||
-          role.includes("hero") ||
-          (el.fontSize ?? maxHeadingFontSize) >= maxHeadingFontSize - 4;
-        targetFontSize = isPrimaryHeading
-          ? recHeading
-          : clampInt(Math.max(recBody + 4, recHeading * 0.72), recBody + 4, recHeading - 2);
-        targetWeight = clampInt(
-          isPrimaryHeading
-            ? visualSystem.typography.headingWeight
-            : Math.max(600, visualSystem.typography.headingWeight - 100),
-          400,
-          800,
-        );
+        if (canModifyProperty(el.id, "fontSize", "typography") && el.fontSize !== targetFontSize) {
+          const prevFs = el.fontSize !== undefined ? `${el.fontSize}px` : "auto";
+          el.fontSize = targetFontSize;
+          const bucket = ensureBucket(el, heading ? "heading" : muted ? "muted-text" : "body");
+          bucket.categories.add("typography");
+          bucket.patch.fontSize = targetFontSize;
+          bucket.structuredChanges.push(
+            mapPropertyToStructuredChange({
+              element: originalEl,
+              property: "fontSize",
+              originalValue: prevFs,
+              updatedValue: `${targetFontSize}px`,
+            }),
+          );
+        }
+
+        if (canModifyProperty(el.id, "fontWeight", "typography") && el.fontWeight !== targetWeight) {
+          const prevFw = el.fontWeight !== undefined ? String(el.fontWeight) : "400";
+          el.fontWeight = targetWeight;
+          const bucket = ensureBucket(el, heading ? "heading" : muted ? "muted-text" : "body");
+          bucket.categories.add("typography");
+          bucket.patch.fontWeight = targetWeight;
+          bucket.structuredChanges.push(
+            mapPropertyToStructuredChange({
+              element: originalEl,
+              property: "fontWeight",
+              originalValue: prevFw,
+              updatedValue: String(targetWeight),
+            }),
+          );
+        }
       } else {
-        targetFontSize = muted
-          ? clampInt(Math.max(MIN_READABLE_BODY_PX, recBody - 2), MIN_READABLE_BODY_PX, 16)
-          : recBody;
-        targetWeight = clampInt(visualSystem.typography.bodyWeight, 400, 600);
-      }
+        const recHeading = clampInt(visualSystem.typography.recommendedHeadingSize, 24, 60);
+        const recBody = clampInt(visualSystem.typography.recommendedBodySize, MIN_READABLE_BODY_PX, 20);
+        let targetFontSize: number;
+        let targetWeight: number;
 
-      if (canModifyProperty(el.id, "fontSize", "typography") && el.fontSize !== targetFontSize) {
-        const prevFs = el.fontSize !== undefined ? `${el.fontSize}px` : "auto";
-        el.fontSize = targetFontSize;
-        const bucket = ensureBucket(el, heading ? "heading" : muted ? "muted-text" : "body");
-        bucket.categories.add("typography");
-        bucket.patch.fontSize = targetFontSize;
-        bucket.structuredChanges.push(
-          mapPropertyToStructuredChange({
-            element: originalEl,
-            property: "fontSize",
-            originalValue: prevFs,
-            updatedValue: `${targetFontSize}px`,
-          }),
-        );
-      }
+        if (heading) {
+          const isPrimaryHeading =
+            tag === "h1" ||
+            role.includes("hero") ||
+            (el.fontSize ?? maxHeadingFontSize) >= maxHeadingFontSize - 4;
+          targetFontSize = isPrimaryHeading
+            ? recHeading
+            : clampInt(Math.max(recBody + 4, recHeading * 0.72), recBody + 4, recHeading - 2);
+          targetWeight = clampInt(
+            isPrimaryHeading
+              ? visualSystem.typography.headingWeight
+              : Math.max(600, visualSystem.typography.headingWeight - 100),
+            400,
+            800,
+          );
+        } else {
+          targetFontSize = muted
+            ? clampInt(Math.max(MIN_READABLE_BODY_PX, recBody - 2), MIN_READABLE_BODY_PX, 16)
+            : recBody;
+          targetWeight = clampInt(visualSystem.typography.bodyWeight, 400, 600);
+        }
 
-      if (
-        canModifyProperty(el.id, "fontWeight", "typography") &&
-        el.fontWeight !== targetWeight
-      ) {
-        const prevFw = el.fontWeight !== undefined ? String(el.fontWeight) : "400";
-        el.fontWeight = targetWeight;
-        const bucket = ensureBucket(el, heading ? "heading" : muted ? "muted-text" : "body");
-        bucket.categories.add("typography");
-        bucket.patch.fontWeight = targetWeight;
-        bucket.structuredChanges.push(
-          mapPropertyToStructuredChange({
-            element: originalEl,
-            property: "fontWeight",
-            originalValue: prevFw,
-            updatedValue: String(targetWeight),
-          }),
-        );
+        if (canModifyProperty(el.id, "fontSize", "typography") && el.fontSize !== targetFontSize) {
+          const prevFs = el.fontSize !== undefined ? `${el.fontSize}px` : "auto";
+          el.fontSize = targetFontSize;
+          const bucket = ensureBucket(el, heading ? "heading" : muted ? "muted-text" : "body");
+          bucket.categories.add("typography");
+          bucket.patch.fontSize = targetFontSize;
+          bucket.structuredChanges.push(
+            mapPropertyToStructuredChange({
+              element: originalEl,
+              property: "fontSize",
+              originalValue: prevFs,
+              updatedValue: `${targetFontSize}px`,
+            }),
+          );
+        }
+
+        if (
+          canModifyProperty(el.id, "fontWeight", "typography") &&
+          el.fontWeight !== targetWeight
+        ) {
+          const prevFw = el.fontWeight !== undefined ? String(el.fontWeight) : "400";
+          el.fontWeight = targetWeight;
+          const bucket = ensureBucket(el, heading ? "heading" : muted ? "muted-text" : "body");
+          bucket.categories.add("typography");
+          bucket.patch.fontWeight = targetWeight;
+          bucket.structuredChanges.push(
+            mapPropertyToStructuredChange({
+              element: originalEl,
+              property: "fontWeight",
+              originalValue: prevFw,
+              updatedValue: String(targetWeight),
+            }),
+          );
+        }
       }
     }
   }

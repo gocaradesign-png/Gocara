@@ -9,6 +9,8 @@ import {
   readWorkspaceProjectsFromCookieValue,
 } from "@/lib/projects/workspace-cookie";
 import { getSession } from "@/lib/auth/server";
+import { getDatabase } from "@/lib/db";
+import { resolveProjectAccess } from "@/lib/collaboration/permissions";
 import { ProjectWorkspace } from "@/components/project-workspace";
 import { ApplicationState } from "@/components/application-state";
 
@@ -45,10 +47,20 @@ export default async function ProjectPage({
   }
 
   const candidateProject = projectData?.project;
-  const project =
+  let project =
     candidateProject && isProjectAccessibleToUser(candidateProject, session?.user.id)
       ? candidateProject
       : undefined;
+  let initialRole: "owner" | "editor" | "reviewer" | "viewer" = "owner";
+
+  if (candidateProject && session?.user && !session.user.isGuest) {
+    const db = getDatabase();
+    const access = await resolveProjectAccess(db, projectId, session.user);
+    if (access.allowed && access.role) {
+      project = candidateProject;
+      initialRole = access.role;
+    }
+  }
 
   if (!project) {
     return (
@@ -73,6 +85,7 @@ export default async function ProjectPage({
     <ProjectWorkspace
       project={project}
       isDemo={query.demo === "1"}
+      initialRole={initialRole}
       initialQuery={{
         source: query.source,
         captureUrl: query.captureUrl,

@@ -136,6 +136,48 @@ export function getFigmaOAuthConfig(requestUrl?: string): FigmaOAuthConfig | nul
   };
 }
 
+export interface SafeFigmaOAuthDiagnostics {
+  hasClientId: boolean;
+  hasClientSecret: boolean;
+  hasExplicitRedirectUri: boolean;
+  maskedClientId: string | null;
+  redirectUri: string | null;
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  scope: string;
+  vercelEnv: string;
+}
+
+export function maskFigmaClientId(clientId?: string | null): string | null {
+  const trimmed = clientId?.trim();
+  if (!trimmed) return null;
+  if (trimmed.length <= 8) return `${trimmed.slice(0, 2)}...`;
+  return `${trimmed.slice(0, 4)}...${trimmed.slice(-4)}`;
+}
+
+/**
+ * Returns non-sensitive runtime diagnostics for Figma OAuth troubleshooting.
+ * Never includes secrets, authorization codes, tokens, cookies, or user identifiers.
+ */
+export function buildSafeFigmaOAuthDiagnostics(
+  config: FigmaOAuthConfig | null,
+): SafeFigmaOAuthDiagnostics {
+  const hasClientId = Boolean(process.env.FIGMA_CLIENT_ID?.trim() || config?.clientId);
+  const hasClientSecret = Boolean(process.env.FIGMA_CLIENT_SECRET?.trim() || config?.clientSecret);
+  const hasExplicitRedirectUri = Boolean(process.env.FIGMA_REDIRECT_URI?.trim());
+  return {
+    hasClientId,
+    hasClientSecret,
+    hasExplicitRedirectUri,
+    maskedClientId: maskFigmaClientId(config?.clientId ?? process.env.FIGMA_CLIENT_ID),
+    redirectUri: config?.redirectUri ?? null,
+    authorizationEndpoint: FIGMA_OAUTH_AUTHORIZATION_URL,
+    tokenEndpoint: FIGMA_OAUTH_TOKEN_URL,
+    scope: FIGMA_OAUTH_DEFAULT_SCOPE,
+    vercelEnv: process.env.VERCEL_ENV?.trim() || process.env.NODE_ENV || "unknown",
+  };
+}
+
 export function generateFigmaStateToken(): string {
   const bytes = new Uint8Array(32);
   globalThis.crypto.getRandomValues(bytes);

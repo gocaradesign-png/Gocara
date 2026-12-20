@@ -3,6 +3,7 @@ import { getSession } from "@/lib/auth/server";
 import {
   FIGMA_OAUTH_STATE_COOKIE,
   FIGMA_OAUTH_TOKEN_COOKIE,
+  buildSafeFigmaOAuthDiagnostics,
   exchangeFigmaCodeForTokens,
   getFigmaOAuthConfig,
   sanitizeFigmaReturnPath,
@@ -59,15 +60,23 @@ export async function GET(request: NextRequest) {
   );
   const fallbackReturnPath = verifiedState?.redirectTo ?? "/projects";
 
+  const config = getFigmaOAuthConfig(request.url);
   const figmaError = request.nextUrl.searchParams.get("error");
   if (figmaError) {
+    console.warn("[figma-oauth] Figma returned OAuth error to callback.", {
+      figmaError: figmaError.slice(0, 64),
+      ...buildSafeFigmaOAuthDiagnostics(config),
+    });
     const mappedError =
       figmaError === "access_denied" ? "figma_cancelled" : "figma_auth_failed";
     return buildReturnResponse(request, fallbackReturnPath, { figma_error: mappedError });
   }
 
-  const config = getFigmaOAuthConfig(request.url);
   if (!config) {
+    console.warn(
+      "[figma-oauth] Callback received without OAuth configuration.",
+      buildSafeFigmaOAuthDiagnostics(null),
+    );
     return buildReturnResponse(request, fallbackReturnPath, {
       figma_error: "figma_not_configured",
     });
@@ -75,6 +84,13 @@ export async function GET(request: NextRequest) {
 
   const code = request.nextUrl.searchParams.get("code")?.trim();
   if (!verifiedState || !code) {
+    console.warn("[figma-oauth] Callback state or code verification failed.", {
+      hasStateCookie: Boolean(stateCookie),
+      hasReturnedState: Boolean(returnedState),
+      stateVerified: Boolean(verifiedState),
+      hasCode: Boolean(code),
+      ...buildSafeFigmaOAuthDiagnostics(config),
+    });
     return buildReturnResponse(request, fallbackReturnPath, {
       figma_error: "figma_state_invalid",
     });
@@ -113,7 +129,10 @@ export async function GET(request: NextRequest) {
       /fig[dur]_|basic\s+|bearer\s+|client_secret|access_token|refresh_token|code=/i.test(firstLine)
         ? "Figma OAuth token exchange failed."
         : firstLine.slice(0, 160);
-    console.warn("[figma-oauth] Token exchange failed in callback.", { reason: safeReason });
+    console.warn("[figma-oauth] Token exchange failed in callback.", {
+      reason: safeReason,
+      ...buildSafeFigmaOAuthDiagnostics(config),
+    });
     return buildReturnResponse(request, verifiedState.redirectTo, {
       figma_error: "figma_auth_failed",
     });

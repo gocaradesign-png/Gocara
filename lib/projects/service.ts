@@ -44,9 +44,13 @@ export class ProjectService {
       }));
     }
 
-    // Filter by owner if specified (and not a guest/demo view-all request)
+    // Filter by owner or active collaboration membership if specified
     if (options?.ownerId && options.ownerId !== "guest" && options.ownerId !== "user-demo-northstar") {
-      projects = projects.filter((p) => p.ownerId === options.ownerId || !p.ownerId);
+      const memberships = await this.db.collaboration.listProjectsForMemberUser(options.ownerId);
+      const memberProjectIds = new Set(memberships.map((m) => m.projectId));
+      projects = projects.filter(
+        (p) => p.ownerId === options.ownerId || memberProjectIds.has(p.id) || !p.ownerId,
+      );
     }
 
     // Filter by type
@@ -156,6 +160,19 @@ export class ProjectService {
     };
 
     const created = await this.db.projects.create(record);
+
+    if (input.ownerId) {
+      await this.db.collaboration.appendActivity({
+        id: `act-proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        projectId: created.id,
+        actorUserId: input.ownerId,
+        actorName: "Project Owner",
+        actorRole: "owner",
+        eventType: "project_created",
+        summary: `Created project "${created.name}".`,
+        createdAt: now,
+      });
+    }
 
     // Initialize baseline editor document for this project
     await this.db.versions.saveEditorDocument({

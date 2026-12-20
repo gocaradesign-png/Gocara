@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AuditIssue } from "../domain/audit.ts";
 import type { EditorDocument } from "../domain/editor.ts";
+import type { RecommendedVisualSystem } from "../domain/design-recommendation.ts";
+import { convertFigmaExtractedFrameToEditorDocument } from "../figma/frame-converter.ts";
+import { compileVisualSystemPatches } from "../audit/visual-system-compiler.ts";
 import {
   AMBIGUOUS_TARGET_RESOLUTION_REASON,
   applyFixesToDesignSnapshot,
@@ -960,6 +963,536 @@ describe("Step 6 Intelligent AI Fix Engine", () => {
       assert.equal(res.fixes[0]?.applyStatus, "failed");
       assert.equal(res.fixes[0]?.applyError, AMBIGUOUS_TARGET_RESOLUTION_REASON);
       assert.deepEqual(res.snapshot, snapshot);
+    });
+  });
+
+  describe("Figma Spatial AFTER Renderer", () => {
+    const buildMoneyGoFigmaDocument = (): EditorDocument =>
+      convertFigmaExtractedFrameToEditorDocument({
+        fileKey: "MoneyGoFigmaRender1",
+        fileName: "MoneyGo App",
+        rootNodeId: "0:1",
+        rootNodeName: "MoneyGo Login",
+        width: 1440,
+        height: 900,
+        backgroundColor: "#f3f4f6",
+        nodes: [
+          {
+            nodeId: "0:1",
+            nodeName: "MoneyGo Login",
+            nodeType: "FRAME",
+            depth: 0,
+            x: 0,
+            y: 0,
+            width: 1440,
+            height: 900,
+            fills: ["#f3f4f6"],
+            strokes: [],
+          },
+          {
+            nodeId: "1:10",
+            parentId: "0:1",
+            nodeName: "Login Card",
+            nodeType: "FRAME",
+            depth: 1,
+            x: 480,
+            y: 120,
+            width: 480,
+            height: 640,
+            fills: ["#ffffff"],
+            strokes: ["#e5e7eb"],
+            cornerRadius: 20,
+          },
+          {
+            nodeId: "1:20",
+            parentId: "1:10",
+            nodeName: "MoneyGo Logo",
+            nodeType: "GROUP",
+            depth: 2,
+            x: 620,
+            y: 176,
+            width: 200,
+            height: 48,
+            fills: [],
+            strokes: [],
+          },
+          {
+            nodeId: "1:21",
+            parentId: "1:20",
+            nodeName: "Logo Mark",
+            nodeType: "VECTOR",
+            depth: 3,
+            x: 620,
+            y: 180,
+            width: 40,
+            height: 40,
+            fills: ["#10b981"],
+            strokes: [],
+          },
+          {
+            nodeId: "1:22",
+            parentId: "1:20",
+            nodeName: "Logo Wordmark",
+            nodeType: "TEXT",
+            depth: 3,
+            x: 672,
+            y: 184,
+            width: 148,
+            height: 32,
+            fills: ["#0f766e"],
+            strokes: [],
+            characters: "MoneyGo",
+            fontSize: 24,
+            fontWeight: 700,
+          },
+          {
+            nodeId: "1:30",
+            parentId: "1:10",
+            nodeName: "Heading",
+            nodeType: "TEXT",
+            depth: 2,
+            x: 528,
+            y: 260,
+            width: 384,
+            height: 36,
+            fills: ["#111827"],
+            strokes: [],
+            characters: "Welcome back",
+            fontSize: 28,
+            fontWeight: 700,
+            textAlignHorizontal: "CENTER",
+          },
+          {
+            nodeId: "1:31",
+            parentId: "1:10",
+            nodeName: "Subheading",
+            nodeType: "TEXT",
+            depth: 2,
+            x: 528,
+            y: 304,
+            width: 384,
+            height: 22,
+            fills: ["#6b7280"],
+            strokes: [],
+            characters: "Sign in to manage your MoneyGo account",
+            fontSize: 14,
+            fontWeight: 400,
+            textAlignHorizontal: "CENTER",
+          },
+          {
+            nodeId: "1:40",
+            parentId: "1:10",
+            nodeName: "Email Input",
+            nodeType: "FRAME",
+            depth: 2,
+            x: 528,
+            y: 362,
+            width: 384,
+            height: 48,
+            fills: ["#f9fafb"],
+            strokes: ["#d1d5db"],
+            cornerRadius: 10,
+          },
+          {
+            nodeId: "1:41",
+            parentId: "1:40",
+            nodeName: "Email Placeholder",
+            nodeType: "TEXT",
+            depth: 3,
+            x: 544,
+            y: 376,
+            width: 220,
+            height: 20,
+            fills: ["#9ca3af"],
+            strokes: [],
+            characters: "Enter your email",
+            fontSize: 14,
+            fontWeight: 400,
+            textAlignHorizontal: "LEFT",
+          },
+          {
+            nodeId: "1:50",
+            parentId: "1:10",
+            nodeName: "Password Input",
+            nodeType: "FRAME",
+            depth: 2,
+            x: 528,
+            y: 428,
+            width: 384,
+            height: 48,
+            fills: ["#f9fafb"],
+            strokes: ["#d1d5db"],
+            cornerRadius: 10,
+          },
+          {
+            nodeId: "1:51",
+            parentId: "1:50",
+            nodeName: "Password Placeholder",
+            nodeType: "TEXT",
+            depth: 3,
+            x: 544,
+            y: 442,
+            width: 220,
+            height: 20,
+            fills: ["#9ca3af"],
+            strokes: [],
+            characters: "Enter your password",
+            fontSize: 14,
+            fontWeight: 400,
+            textAlignHorizontal: "LEFT",
+          },
+          {
+            nodeId: "1:60",
+            parentId: "1:10",
+            nodeName: "Login Button",
+            nodeType: "FRAME",
+            depth: 2,
+            x: 528,
+            y: 512,
+            width: 384,
+            height: 48,
+            fills: ["#10b981"],
+            strokes: [],
+            cornerRadius: 12,
+          },
+          {
+            nodeId: "1:61",
+            parentId: "1:60",
+            nodeName: "Login Text",
+            nodeType: "TEXT",
+            depth: 3,
+            x: 690,
+            y: 526,
+            width: 60,
+            height: 20,
+            fills: ["#ffffff"],
+            strokes: [],
+            characters: "Login",
+            fontSize: 16,
+            fontWeight: 600,
+            textAlignHorizontal: "CENTER",
+          },
+          {
+            nodeId: "1:70",
+            parentId: "1:10",
+            nodeName: "Forgot Password Link",
+            nodeType: "TEXT",
+            depth: 2,
+            x: 528,
+            y: 576,
+            width: 160,
+            height: 20,
+            fills: ["#2563eb"],
+            strokes: [],
+            characters: "Forgot Password?",
+            fontSize: 14,
+            fontWeight: 500,
+            textAlignHorizontal: "LEFT",
+          },
+          {
+            nodeId: "1:80",
+            parentId: "1:10",
+            nodeName: "Sign Up Link",
+            nodeType: "TEXT",
+            depth: 2,
+            x: 780,
+            y: 576,
+            width: 132,
+            height: 20,
+            fills: ["#2563eb"],
+            strokes: [],
+            characters: "Sign Up",
+            fontSize: 14,
+            fontWeight: 600,
+            textAlignHorizontal: "RIGHT",
+          },
+        ],
+      });
+
+    it("preserves Figma container hierarchy, spatial coordinates, input vs button styling, and logo asset", () => {
+      const doc = buildMoneyGoFigmaDocument();
+      const samplePng =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const html = renderEditorDocumentToHtml(doc, "MoneyGo Login", {
+        baselineImageSrc: samplePng,
+      });
+
+      assert.match(html, /data-source="figma"/);
+      assert.match(html, /data-layout="figma-spatial"/);
+      assert.doesNotMatch(html, /class="gc-card"/);
+      assert.doesNotMatch(html, /Media \(200×48\)/);
+
+      // Card container encloses logo, heading, subheading, inputs, and CTA
+      const cardStart = html.indexOf('data-element-id="figma-node-1_10"');
+      const logoStart = html.indexOf('data-element-id="figma-node-1_20"');
+      const headingStart = html.indexOf('data-element-id="figma-node-1_30"');
+      const emailStart = html.indexOf('data-element-id="figma-node-1_40"');
+      const passwordStart = html.indexOf('data-element-id="figma-node-1_50"');
+      const loginStart = html.indexOf('data-element-id="figma-node-1_60"');
+      const cardEnd = html.lastIndexOf("</main>");
+
+      assert.ok(cardStart > 0);
+      assert.ok(cardStart < logoStart && logoStart < headingStart);
+      assert.ok(headingStart < emailStart && emailStart < passwordStart && passwordStart < loginStart && loginStart < cardEnd);
+
+      // Logo uses preserved image container + exact cropped base image, not converted text
+      assert.match(html, /class="gc-figma-image" role="img"[^>]*data-element-id="figma-node-1_20"[^>]*data-role="logo" data-logo-preserved="true"/);
+      assert.match(html, /class="gc-figma-cropped-img" src="data:image\/png;base64,/);
+
+      // Inputs render as left-aligned inputs with subtle surface/border, NOT buttons
+      assert.match(
+        html,
+        /<input type="text" readonly class="gc-figma-input" data-element-id="figma-node-1_40" data-role="input" value="Enter your email"[^>]*background:#f9fafb;color:#9ca3af;[^>]*text-align:left;[^>]*border:1px solid #d1d5db;/,
+      );
+      assert.match(
+        html,
+        /<input type="text" readonly class="gc-figma-input" data-element-id="figma-node-1_50" data-role="input" value="Enter your password"[^>]*text-align:left;[^>]*border:1px solid #d1d5db;/,
+      );
+
+      // Only Login renders as a button with CTA accent styling
+      assert.match(
+        html,
+        /<button type="button" class="gc-figma-btn" data-element-id="figma-node-1_60" data-role="cta"[^>]*background:#10b981;color:#ffffff;[^>]*>Login<\/button>/,
+      );
+      assert.match(html, /data-element-id="figma-node-1_70"[^>]*>Forgot Password\?<\/div>/);
+      assert.match(html, /data-element-id="figma-node-1_80"[^>]*>Sign Up<\/div>/);
+      assert.equal(doc.reconstruction?.elementParents?.["figma-node-1_70"], "figma-node-1_10");
+      assert.equal(doc.reconstruction?.elementParents?.["figma-node-1_80"], "figma-node-1_10");
+      assert.equal(doc.elements.find((el) => el.id === "figma-node-1_70")?.type, "text");
+      assert.equal(doc.elements.find((el) => el.id === "figma-node-1_80")?.type, "text");
+
+      // Card spatial percentages match 480,120,480,640 on 1440x900 stage
+      assert.match(
+        html,
+        /data-element-id="figma-node-1_10" data-role="card" style="position:absolute;left:33\.3333%;top:13\.3333%;width:33\.3333%;height:71\.1111%;/,
+      );
+    });
+
+    it("applies recommended visual system colors to CTA button and card without mutating logo or turning inputs into buttons", () => {
+      const doc = buildMoneyGoFigmaDocument();
+      const visualSystem: RecommendedVisualSystem = {
+        id: "vs-moneygo-trust",
+        visualDirection: "corporate-financial",
+        visualDirectionSummary: "Trustworthy financial login",
+        palette: {
+          name: "Slate Trust",
+          background: "#f8fafc",
+          surface: "#ffffff",
+          textPrimary: "#0f172a",
+          textSecondary: "#475569",
+          primaryAccent: "#1e40af",
+          primaryAccentText: "#ffffff",
+          secondaryAccent: "#0284c7",
+          borderSubtle: "#cbd5e1",
+          rolesSummary: "Neutral surface with high-contrast blue primary CTA.",
+        },
+        typography: {
+          recommendedHeadingSize: 28,
+          recommendedBodySize: 15,
+          recommendedButtonSize: 16,
+          headingScaleRatio: 1.5,
+          headingWeight: 700,
+          bodyWeight: 400,
+          hierarchyRule: "Clear heading-to-body contrast ratio",
+        },
+        components: [
+          {
+            targetComponent: "cta",
+            borderRadius: 10,
+            padding: 16,
+            minHeightPx: 46,
+          },
+          {
+            targetComponent: "card",
+            borderRadius: 16,
+            padding: 24,
+          },
+          {
+            targetComponent: "input",
+            borderRadius: 8,
+            padding: 12,
+            minHeightPx: 44,
+          },
+        ],
+        constraintsVerified: {
+          minBodyContrastRatio: 4.5,
+          minCtaContrastRatio: 4.5,
+          minInteractiveHeightPx: 44,
+        },
+      };
+
+      const compiled = compileVisualSystemPatches(visualSystem, doc, []);
+      const afterHtml = renderEditorDocumentToHtml(compiled.document, "MoneyGo Login", {
+        baselineDocument: doc,
+      });
+
+      // Visual system updates Login button to primaryAccent (#1e40af)
+      assert.match(
+        afterHtml,
+        /<button type="button" class="gc-figma-btn" data-element-id="figma-node-1_60" data-role="cta"[^>]*background:#1e40af;color:#ffffff;[^>]*>Login<\/button>/i,
+      );
+      // Inputs remain inputs with subtle surface/border and left alignment (never primaryAccent #1e40af)
+      assert.match(
+        afterHtml,
+        /<input type="text" readonly class="gc-figma-input" data-element-id="figma-node-1_40" data-role="input" value="Enter your email"[^>]*background:#ffffff;[^>]*border:1px solid #cbd5e1;/i,
+      );
+      assert.doesNotMatch(
+        afterHtml,
+        /data-element-id="figma-node-1_40"[^>]*#1e40af/i,
+      );
+      // Logo remains role="img" with SVG fallback mark (no PNG passed), not converted to plain text
+      assert.match(
+        afterHtml,
+        /<div class="gc-figma-image gc-figma-image-mark" role="img" aria-label="MoneyGo Logo" data-element-id="figma-node-1_20" data-role="logo" data-logo-preserved="true"/,
+      );
+    });
+
+    it("preserves MoneyGo full layout, transparent Form ownership, and input vs button roles across Minimal, Modern, and Dark High-Contrast presets and atomic Apply All", () => {
+      const fullDoc = convertFigmaExtractedFrameToEditorDocument({
+        fileKey: "MoneyGoFullPresets",
+        fileName: "MoneyGo",
+        rootNodeId: "0:1",
+        rootNodeName: "MoneyGo Login",
+        width: 1440,
+        height: 900,
+        backgroundColor: "#f3f4f6",
+        nodes: [
+          { nodeId: "0:1", nodeName: "MoneyGo Login", nodeType: "FRAME", depth: 0, x: 0, y: 0, width: 1440, height: 900, fills: ["#f3f4f6"], strokes: [] },
+          { nodeId: "2:10", parentId: "0:1", nodeName: "Login Card", nodeType: "FRAME", depth: 1, x: 480, y: 80, width: 480, height: 740, fills: ["#ffffff"], strokes: ["#e5e7eb"], cornerRadius: 20 },
+          { nodeId: "2:20", parentId: "2:10", nodeName: "MoneyGo", nodeType: "GROUP", depth: 2, x: 620, y: 124, width: 200, height: 44, fills: [], strokes: [] },
+          { nodeId: "2:21", parentId: "2:20", nodeName: "Mark", nodeType: "VECTOR", depth: 3, x: 620, y: 126, width: 36, height: 36, fills: ["#10b981"], strokes: [] },
+          { nodeId: "2:22", parentId: "2:20", nodeName: "Wordmark", nodeType: "TEXT", depth: 3, x: 668, y: 130, width: 140, height: 30, fills: ["#0f766e"], strokes: [], characters: "MoneyGo", fontSize: 22, fontWeight: 700 },
+          { nodeId: "2:30", parentId: "2:10", nodeName: "Welcome Back", nodeType: "TEXT", depth: 2, x: 528, y: 196, width: 384, height: 36, fills: ["#111827"], strokes: [], characters: "Welcome Back", fontSize: 28, fontWeight: 700, textAlignHorizontal: "CENTER" },
+          { nodeId: "2:31", parentId: "2:10", nodeName: "Login to continue", nodeType: "TEXT", depth: 2, x: 528, y: 238, width: 384, height: 22, fills: ["#6b7280"], strokes: [], characters: "Login to continue", fontSize: 14, fontWeight: 400, textAlignHorizontal: "CENTER" },
+          { nodeId: "2:35", parentId: "2:10", nodeName: "Form", nodeType: "FRAME", depth: 2, x: 528, y: 286, width: 384, height: 256, fills: [], strokes: [], layoutMode: "VERTICAL" },
+          { nodeId: "2:39", parentId: "2:35", nodeName: "Email", nodeType: "TEXT", depth: 3, x: 528, y: 286, width: 384, height: 20, fills: ["#374151"], strokes: [], characters: "Email", fontSize: 14, fontWeight: 500, textAlignHorizontal: "LEFT" },
+          { nodeId: "2:40", parentId: "2:35", nodeName: "Rectangle 4", nodeType: "FRAME", depth: 3, x: 528, y: 314, width: 384, height: 46, fills: ["#f8fafc"], strokes: ["#d1d5db"], cornerRadius: 10 },
+          { nodeId: "2:41", parentId: "2:40", nodeName: "Email Placeholder", nodeType: "TEXT", depth: 4, x: 544, y: 327, width: 240, height: 20, fills: ["#9ca3af"], strokes: [], characters: "you@example.com", fontSize: 14, fontWeight: 400, textAlignHorizontal: "LEFT" },
+          { nodeId: "2:48", parentId: "2:35", nodeName: "Password", nodeType: "TEXT", depth: 3, x: 528, y: 380, width: 140, height: 20, fills: ["#374151"], strokes: [], characters: "Password", fontSize: 14, fontWeight: 500, textAlignHorizontal: "LEFT" },
+          { nodeId: "2:49", parentId: "2:35", nodeName: "Forgot Password?", nodeType: "TEXT", depth: 3, x: 780, y: 380, width: 132, height: 20, fills: ["#0f766e"], strokes: [], characters: "Forgot Password?", fontSize: 13, fontWeight: 500, textAlignHorizontal: "RIGHT" },
+          { nodeId: "2:50", parentId: "2:35", nodeName: "Rectangle 5", nodeType: "FRAME", depth: 3, x: 528, y: 408, width: 384, height: 46, fills: ["#f8fafc"], strokes: ["#d1d5db"], cornerRadius: 10 },
+          { nodeId: "2:51", parentId: "2:50", nodeName: "Password Placeholder", nodeType: "TEXT", depth: 4, x: 544, y: 421, width: 240, height: 20, fills: ["#9ca3af"], strokes: [], characters: "Enter your password", fontSize: 14, fontWeight: 400, textAlignHorizontal: "LEFT" },
+          { nodeId: "2:60", parentId: "2:35", nodeName: "Login Button", nodeType: "FRAME", depth: 3, x: 528, y: 486, width: 384, height: 48, fills: ["#10b981"], strokes: [], cornerRadius: 12 },
+          { nodeId: "2:61", parentId: "2:60", nodeName: "Login Text", nodeType: "TEXT", depth: 4, x: 690, y: 500, width: 60, height: 20, fills: ["#ffffff"], strokes: [], characters: "Login", fontSize: 16, fontWeight: 600, textAlignHorizontal: "CENTER" },
+          { nodeId: "2:70", parentId: "2:10", nodeName: "Don't have an account?", nodeType: "TEXT", depth: 2, x: 580, y: 626, width: 190, height: 20, fills: ["#6b7280"], strokes: [], characters: "Don't have an account?", fontSize: 14, fontWeight: 400, textAlignHorizontal: "RIGHT" },
+          { nodeId: "2:71", parentId: "2:10", nodeName: "Sign Up", nodeType: "TEXT", depth: 2, x: 778, y: 626, width: 72, height: 20, fills: ["#10b981"], strokes: [], characters: "Sign Up", fontSize: 14, fontWeight: 600, textAlignHorizontal: "LEFT" },
+        ],
+      });
+
+      const presets: Array<{ name: string; id: string; bg: string; surface: string; ink: string; muted: string; accent: string; accentText: string; border: string }> = [
+        { name: "Minimal", id: "preset-minimal", bg: "#FCFBF7", surface: "#FFFFFF", ink: "#111622", muted: "#4B5563", accent: "#111622", accentText: "#FFFFFF", border: "#E6E3DA" },
+        { name: "Modern", id: "preset-modern", bg: "#F8FAFC", surface: "#FFFFFF", ink: "#0F172A", muted: "#475569", accent: "#1D4ED8", accentText: "#FFFFFF", border: "#E2E8F0" },
+        { name: "High-Contrast", id: "preset-hc", bg: "#0E1015", surface: "#171A21", ink: "#F8FAFC", muted: "#CBD5E1", accent: "#D4B475", accentText: "#111622", border: "#2A303D" },
+      ];
+
+      for (const preset of presets) {
+        const vs: RecommendedVisualSystem = {
+          id: preset.id,
+          visualDirection: preset.name === "Minimal" ? "minimal" : preset.name === "Modern" ? "modern-saas" : "premium",
+          visualDirectionSummary: `${preset.name} Preset`,
+          palette: {
+            name: preset.name,
+            background: preset.bg,
+            surface: preset.surface,
+            textPrimary: preset.ink,
+            textSecondary: preset.muted,
+            primaryAccent: preset.accent,
+            primaryAccentText: preset.accentText,
+            borderSubtle: preset.border,
+            rolesSummary: preset.name,
+          },
+          typography: {
+            recommendedHeadingSize: 30,
+            recommendedBodySize: 15,
+            recommendedButtonSize: 16,
+            headingScaleRatio: 1.5,
+            headingWeight: 700,
+            bodyWeight: 400,
+            hierarchyRule: "Clear scale",
+          },
+          components: [
+            { targetComponent: "cta", borderRadius: 12, padding: 14, minHeightPx: 46 },
+            { targetComponent: "card", borderRadius: 18, padding: 24 },
+            { targetComponent: "input", borderRadius: 8, padding: 12, minHeightPx: 44 },
+          ],
+          constraintsVerified: {
+            minBodyContrastRatio: 4.5,
+            minCtaContrastRatio: 4.5,
+            minInteractiveHeightPx: 44,
+          },
+        };
+
+        const compiled = compileVisualSystemPatches(vs, fullDoc, []);
+        const afterHtml = renderEditorDocumentToHtml(compiled.document, "MoneyGo Login", {
+          baselineDocument: fullDoc,
+        });
+
+        // Transparent Form container remains transparent without creating a fake sub-card around Email/Password/Login
+        const formRegex = new RegExp(`data-element-id="figma-node-2_35"[^>]*style="[^"]*background:transparent;`, "i");
+        assert.match(afterHtml, formRegex, `${preset.name} must not paint a card background onto Form wrapper`);
+
+        // Login Card encloses ALL elements: Logo, Welcome Back, Login to continue, Email/Password inputs, Login CTA, Sign Up
+        const cardPos = afterHtml.indexOf('data-element-id="figma-node-2_10"');
+        const logoPos = afterHtml.indexOf('data-element-id="figma-node-2_20"');
+        const welcomePos = afterHtml.indexOf('data-element-id="figma-node-2_30"');
+        const emailPos = afterHtml.indexOf('data-element-id="figma-node-2_40"');
+        const passPos = afterHtml.indexOf('data-element-id="figma-node-2_50"');
+        const loginPos = afterHtml.indexOf('data-element-id="figma-node-2_60"');
+        const signUpPos = afterHtml.indexOf('data-element-id="figma-node-2_71"');
+        assert.ok(cardPos > 0 && cardPos < logoPos && logoPos < welcomePos && welcomePos < emailPos && emailPos < passPos && passPos < loginPos && loginPos < signUpPos);
+
+        // Both inputs stay left-aligned <input> elements with surface bg and subtle border, never CTA accent
+        assert.match(afterHtml, new RegExp(`<input type="text" readonly class="gc-figma-input" data-element-id="figma-node-2_40" data-role="input" value="you@example\\.com"[^>]*background:${preset.surface};[^>]*text-align:left;[^>]*border:1px solid ${preset.border};`, "i"));
+        assert.match(afterHtml, new RegExp(`<input type="text" readonly class="gc-figma-input" data-element-id="figma-node-2_50" data-role="input" value="Enter your password"[^>]*background:${preset.surface};[^>]*text-align:left;[^>]*border:1px solid ${preset.border};`, "i"));
+
+        // ONLY Login renders as CTA button with preset accent
+        assert.match(afterHtml, new RegExp(`<button type="button" class="gc-figma-btn" data-element-id="figma-node-2_60" data-role="cta"[^>]*background:${preset.accent};color:${preset.accentText};[^>]*>Login<\\/button>`, "i"));
+      }
+
+      // Atomic Apply All produces exactly one new snapshot revision and preserves baseline unchanged
+      const baselineSnap = createDesignSnapshot(fullDoc, "MoneyGo Login", [], [], 0);
+      const twoFixes = [
+        {
+          id: "fix-email-contrast",
+          number: 1,
+          title: "Improve Email text contrast",
+          pinLabel: "Contrast < 4.5:1",
+          pinPosition: { xPercent: 40, yPercent: 36 },
+          severity: "high" as const,
+          category: "color-contrast" as const,
+          categoryLabel: "Color Contrast",
+          whatIsWrong: "Email placeholder too faint",
+          whyItHurtsConversion: "Low readability",
+          scoreBoost: 8,
+          targetElementId: "figma-node-2_40",
+          patch: { color: "#475569" },
+          applied: false,
+          status: "detected" as const,
+        },
+        {
+          id: "fix-sub-contrast",
+          number: 2,
+          title: "Improve subtitle contrast",
+          pinLabel: "Contrast < 4.5:1",
+          pinPosition: { xPercent: 40, yPercent: 27 },
+          severity: "medium" as const,
+          category: "color-contrast" as const,
+          categoryLabel: "Color Contrast",
+          whatIsWrong: "Subtitle contrast low",
+          whyItHurtsConversion: "Hard to scan",
+          scoreBoost: 6,
+          targetElementId: "figma-node-2_31",
+          patch: { color: "#334155" },
+          applied: false,
+          status: "detected" as const,
+        },
+      ];
+      const batchRes = applyFixesToDesignSnapshot(baselineSnap, twoFixes, ["fix-email-contrast", "fix-sub-contrast"]);
+      assert.equal(batchRes.changedCount, 2);
+      assert.equal(batchRes.snapshot.revision, 1);
+      assert.equal(baselineSnap.document.elements.find((e) => e.id === "figma-node-2_40")?.color, "#9ca3af");
+      assert.equal(batchRes.snapshot.document.elements.find((e) => e.id === "figma-node-2_40")?.color, "#475569");
+      assert.equal(batchRes.snapshot.document.elements.find((e) => e.id === "figma-node-2_31")?.color, "#334155");
     });
   });
 });

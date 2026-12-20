@@ -31,6 +31,7 @@ import {
   type EditorDocument,
   type FigmaExtractedFrameData,
   type Project,
+  type ProjectRole,
   type ScreenshotMimeType,
   type ScreenshotSource,
   type WebsiteCaptureViewport,
@@ -119,10 +120,12 @@ export function ProjectWorkspace({
   project,
   initialQuery,
   isDemo = false,
+  initialRole = "owner",
 }: {
   project: Project;
   initialQuery?: ProjectWorkspaceQuery;
   isDemo?: boolean;
+  initialRole?: ProjectRole;
 }) {
   const router = useRouter();
   const { user, isLoading: isAuthLoading } = useSession();
@@ -245,6 +248,7 @@ export function ProjectWorkspace({
       capturedViewport?: WebsiteCaptureViewport;
       figmaFileKey?: string;
       figmaNodeId?: string;
+      figmaImageDataUrl?: string;
     }) => {
       const formData = new FormData();
       formData.append("projectId", project.id);
@@ -334,6 +338,7 @@ export function ProjectWorkspace({
       capturedViewport?: WebsiteCaptureViewport;
       figmaFileKey?: string;
       figmaNodeId?: string;
+      figmaImageDataUrl?: string;
     }) => {
       setStatusMessage("Running Dual-Axis UI & UX evidence audit...");
       const result = await executeAuditRequest(options);
@@ -346,6 +351,7 @@ export function ProjectWorkspace({
         baselineScore: result.baseline,
         baselineDualAxis: result.baselineDualAxis,
         screenshotUrl: options.previewUrl,
+        figmaImageDataUrl: options.figmaImageDataUrl,
         sourceLabel: options.sourceLabel,
         inputSource: options.source,
         canLiveRedesign: result.canLiveRedesign,
@@ -888,6 +894,7 @@ export function ProjectWorkspace({
         if (!res.ok) {
           if (res.status === 401) {
             setFigmaConnected(false);
+            setFigmaAuthState("authorization-required");
           }
           let message = "Unable to import Figma design. Ensure Figma API access is configured or try a screenshot.";
           try {
@@ -907,6 +914,7 @@ export function ProjectWorkspace({
         let width = 1280;
         let height = 800;
         let figmaFrame: FigmaExtractedFrameData | undefined;
+        let imageDataUrl: string | undefined;
 
         if (contentType.includes("application/json")) {
           const payload = (await res.json()) as {
@@ -922,8 +930,9 @@ export function ProjectWorkspace({
             throw new Error("Figma import did not return image bytes.");
           }
           const mime = payload.mimeType || "image/png";
+          imageDataUrl = `data:${mime};base64,${payload.imageBase64}`;
           file = dataUrlToFile(
-            `data:${mime};base64,${payload.imageBase64}`,
+            imageDataUrl,
             payload.fileName || "gocara-figma-import.png",
             mime,
           );
@@ -961,6 +970,7 @@ export function ProjectWorkspace({
           evidenceSnapshot,
           figmaFileKey: parsed.fileKey,
           figmaNodeId: nodeId,
+          figmaImageDataUrl: imageDataUrl,
         });
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : "Figma import failed.");
@@ -1068,6 +1078,7 @@ export function ProjectWorkspace({
     return (
       <DualPaneWorkspace
         {...activeWorkspace}
+        userRole={initialRole}
         onResetInput={() => {
           const wasFigma = activeWorkspace.inputSource === "figma-capture" || activeWorkspace.initialDocument.source === "figma";
           setActiveWorkspace(null);
