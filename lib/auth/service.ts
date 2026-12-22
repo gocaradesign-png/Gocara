@@ -242,6 +242,40 @@ export class AuthService implements AuthProvider {
     return session;
   }
 
+  /**
+   * Issue a normal Gocara browser session for an already server-verified registered user
+   * (e.g., via single-use Figma plugin handoff). Leaves authMethod unset so Google-only admin checks remain fail-closed.
+   */
+  async issueSessionForVerifiedUser(user: User): Promise<{
+    user: User;
+    sessionToken: string;
+    expiresAt: number;
+    sessionId: string;
+  }> {
+    if (!user || !user.id || user.isGuest) {
+      throw new Error("A registered non-guest Gocara user is required to establish a session.");
+    }
+
+    const sanitized: User = {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      ...(user.avatarUrl ? { avatarUrl: user.avatarUrl } : {}),
+      createdAt: user.createdAt,
+      isGuest: false,
+    };
+
+    const session = this.buildSession(sanitized, SESSION_TTL_MS);
+    const sessionToken = await createSessionToken(session);
+
+    return {
+      user: sanitized,
+      sessionToken,
+      expiresAt: session.expiresAt,
+      sessionId: session.sessionId,
+    };
+  }
+
   private sanitizeUser(storedUser: StoredUser): User {
     return {
       id: storedUser.id,

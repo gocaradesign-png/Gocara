@@ -1,5 +1,6 @@
 "use strict";
 const GOCARA_STORAGE_KEY = "gocara_plugin_settings";
+const GOCARA_TOKEN_KEY = "gocara_token";
 const MAX_EXTRACTED_NODES = 1000;
 const MAX_EXTRACTED_DEPTH = 8;
 const MAX_EXPORT_PNG_BYTES = 5500000;
@@ -20,6 +21,30 @@ function encodeBytesToBase64(bytes) {
         output += i + 2 < bytes.length ? BASE64_CHARS[triple & 63] : "=";
     }
     return output;
+}
+function decodeBase64UrlToString(raw) {
+    const b64 = raw.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+    let binary = "";
+    for (let i = 0; i < b64.length; i += 4) {
+        const c1 = BASE64_CHARS.indexOf(b64.charAt(i));
+        const c2 = BASE64_CHARS.indexOf(b64.charAt(i + 1));
+        const c3 = i + 2 < b64.length ? BASE64_CHARS.indexOf(b64.charAt(i + 2)) : -1;
+        const c4 = i + 3 < b64.length ? BASE64_CHARS.indexOf(b64.charAt(i + 3)) : -1;
+        if (c1 < 0 || c2 < 0)
+            return "";
+        const triple = (c1 << 18) | (c2 << 12) | ((c3 >= 0 ? c3 : 0) << 6) | (c4 >= 0 ? c4 : 0);
+        binary += String.fromCharCode((triple >> 16) & 255);
+        if (c3 >= 0)
+            binary += String.fromCharCode((triple >> 8) & 255);
+        if (c4 >= 0)
+            binary += String.fromCharCode(triple & 255);
+    }
+    try {
+        return decodeURIComponent(escape(binary));
+    }
+    catch {
+        return binary;
+    }
 }
 function rgbChannelToHex(value) {
     const clamped = Math.max(0, Math.min(255, Math.round(value * 255)));
@@ -333,21 +358,220 @@ function isAllowedExternalUrl(rawUrl) {
         trimmed.startsWith("http://localhost:3000/") ||
         trimmed.startsWith("http://127.0.0.1:3000/"));
 }
+const DEFAULT_GOCARA_ORIGIN = "https://www.gocaradesign.in";
+function normalizeEnvironmentOrigin(raw) {
+    if (typeof raw !== "string")
+        return "";
+    const trimmed = raw.trim().replace(/\/+$/, "");
+    if (!trimmed)
+        return "";
+    if (trimmed === "https://gocaradesign.in") {
+        return DEFAULT_GOCARA_ORIGIN;
+    }
+    return trimmed;
+}
+function decodeTokenHints(token) {
+    const parts = token.split(".");
+    if (parts.length !== 3 || !parts[1])
+        return {};
+    try {
+        const decoded = decodeBase64UrlToString(parts[1]);
+        if (!decoded)
+            return {};
+        const parsed = JSON.parse(decoded);
+        return {
+            targetOrigin: normalizeEnvironmentOrigin(parsed.targetOrigin) || undefined,
+            exp: typeof parsed.exp === "number" ? parsed.exp : undefined,
+        };
+    }
+    catch {
+        return {};
+    }
+}
+function isTokenExpired(token) {
+    const hints = decodeTokenHints(token);
+    return typeof hints.exp === "number" && hints.exp <= Date.now();
+}
+function normalizeProjectIdsByEnv(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+        return {};
+    const result = {};
+    for (const [key, value] of Object.entries(raw)) {
+        const envKey = normalizeEnvironmentOrigin(key);
+        if (envKey && typeof value === "string" && value.trim()) {
+            result[envKey] = value.trim();
+        }
+    }
+    return result;
+}
+function normalizeTokensByEnv(raw, fallbackEnv) {
+    if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (!trimmed || isTokenExpired(trimmed))
+            return {};
+        const hints = decodeTokenHints(trimmed);
+        const envKey = hints.targetOrigin || fallbackEnv || DEFAULT_GOCARA_ORIGIN;
+        return { [envKey]: trimmed };
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+        return {};
+    const obj = raw;
+    const source = obj.tokensByEnv && typeof obj.tokensByEnv === "object" && !Array.isArray(obj.tokensByEnv)
+        ? obj.tokensByEnv
+        : obj;
+    const result = {};
+    for (const [key, value] of Object.entries(source)) {
+        const envKey = normalizeEnvironmentOrigin(key);
+        if (!envKey || typeof value !== "string")
+            continue;
+        const trimmed = value.trim();
+        if (!trimmed || isTokenExpired(trimmed))
+            continue;
+        result[envKey] = trimmed;
+    }
+    return result;
+}
+function normalizeStoredSettings(raw) {
+    const obj = raw && typeof raw === "object" ? raw : {};
+    return {
+        apiBaseUrl: normalizeEnvironmentOrigin(obj.apiBaseUrl),
+        projectId: typeof obj.projectId === "string" ? obj.projectId.trim() : "",
+        projectIdsByEnv: normalizeProjectIdsByEnv(obj.projectIdsByEnv),
+        legacyToken: typeof obj.pluginToken === "string" ? obj.pluginToken.trim() : "",
+    };
+}
+async function writeTokensByEnv(tokensByEnv) {
+    const keys = Object.keys(tokensByEnv);
+    if (keys.length === 0) {
+        if (typeof figma.clientStorage.deleteAsync === "function") {
+            await figma.clientStorage.deleteAsync(GOCARA_TOKEN_KEY);
+        }
+        else {
+            await figma.clientStorage.setAsync(GOCARA_TOKEN_KEY, {});
+        }
+        return;
+    }
+    await figma.clientStorage.setAsync(GOCARA_TOKEN_KEY, { tokensByEnv });
+}
+async function clearStoredToken(rawEnvUrl) {
+    const targetEnv = normalizeEnvironmentOrigin(rawEnvUrl);
+    try {
+        if (!targetEnv) {
+            await writeTokensByEnv({});
+        }
+        else {
+            const existingRaw = await figma.clientStorage.getAsync(GOCARA_TOKEN_KEY);
+            const tokensByEnv = normalizeTokensByEnv(existingRaw, targetEnv);
+            delete tokensByEnv[targetEnv];
+            await writeTokensByEnv(tokensByEnv);
+        }
+    }
+    catch {
+        // Ignore clientStorage clear warning in restricted environments
+    }
+    try {
+        const existing = normalizeStoredSettings(await figma.clientStorage.getAsync(GOCARA_STORAGE_KEY));
+        if (existing.legacyToken) {
+            await figma.clientStorage.setAsync(GOCARA_STORAGE_KEY, {
+                apiBaseUrl: existing.apiBaseUrl,
+                projectId: existing.projectId,
+                projectIdsByEnv: existing.projectIdsByEnv,
+            });
+        }
+    }
+    catch {
+        // Ignore clientStorage cleanup warning
+    }
+}
+async function saveStoredToken(rawToken, rawEnvUrl) {
+    const token = typeof rawToken === "string" ? rawToken.trim() : "";
+    const hints = token ? decodeTokenHints(token) : {};
+    const envKey = hints.targetOrigin || normalizeEnvironmentOrigin(rawEnvUrl) || DEFAULT_GOCARA_ORIGIN;
+    if (!token || isTokenExpired(token)) {
+        await clearStoredToken(envKey);
+        return false;
+    }
+    try {
+        const existingRaw = await figma.clientStorage.getAsync(GOCARA_TOKEN_KEY);
+        const tokensByEnv = normalizeTokensByEnv(existingRaw, envKey);
+        tokensByEnv[envKey] = token;
+        await writeTokensByEnv(tokensByEnv);
+    }
+    catch {
+        // Ignore clientStorage write warning in restricted environments
+    }
+    return true;
+}
+async function loadStoredTokenAndSettings() {
+    let apiBaseUrl = DEFAULT_GOCARA_ORIGIN;
+    let projectId = "";
+    let projectIdsByEnv = {};
+    let legacyToken = "";
+    try {
+        const saved = normalizeStoredSettings(await figma.clientStorage.getAsync(GOCARA_STORAGE_KEY));
+        if (saved.apiBaseUrl)
+            apiBaseUrl = saved.apiBaseUrl;
+        projectId = saved.projectId;
+        projectIdsByEnv = saved.projectIdsByEnv;
+        if (projectId && !projectIdsByEnv[apiBaseUrl]) {
+            projectIdsByEnv[apiBaseUrl] = projectId;
+        }
+        legacyToken = saved.legacyToken;
+    }
+    catch {
+        // Ignore malformed legacy settings
+    }
+    let tokensByEnv = {};
+    try {
+        const rawTokenStorage = await figma.clientStorage.getAsync(GOCARA_TOKEN_KEY);
+        tokensByEnv = normalizeTokensByEnv(rawTokenStorage, apiBaseUrl);
+        // Migrate legacy raw string storage or settings.pluginToken cleanly into per-env storage
+        const shouldRewriteTokens = typeof rawTokenStorage === "string";
+        if (legacyToken && !isTokenExpired(legacyToken)) {
+            const legacyHints = decodeTokenHints(legacyToken);
+            const legacyEnv = legacyHints.targetOrigin || apiBaseUrl;
+            if (!tokensByEnv[legacyEnv]) {
+                tokensByEnv[legacyEnv] = legacyToken;
+            }
+        }
+        if (shouldRewriteTokens || legacyToken) {
+            await writeTokensByEnv(tokensByEnv);
+            await figma.clientStorage.setAsync(GOCARA_STORAGE_KEY, {
+                apiBaseUrl,
+                projectId: projectIdsByEnv[apiBaseUrl] ?? projectId,
+                projectIdsByEnv,
+            });
+        }
+    }
+    catch {
+        tokensByEnv = {};
+    }
+    const activeToken = tokensByEnv[apiBaseUrl] ?? "";
+    const activeProjectId = projectIdsByEnv[apiBaseUrl] ?? projectId ?? "";
+    return {
+        apiBaseUrl,
+        projectId: activeProjectId,
+        projectIdsByEnv,
+        pluginToken: activeToken,
+        tokensByEnv,
+    };
+}
+let storageTaskQueue = Promise.resolve();
+function enqueueStorageTask(fn) {
+    const run = storageTaskQueue.then(fn, fn);
+    storageTaskQueue = run.then(() => undefined, () => undefined);
+    return run;
+}
 async function handleIncomingMessage(rawMessage) {
     if (!rawMessage || typeof rawMessage !== "object")
         return;
     const msg = rawMessage;
     if (msg.type === "ui-ready") {
-        try {
-            const saved = await figma.clientStorage.getAsync(GOCARA_STORAGE_KEY);
-            figma.ui.postMessage({
-                type: "settings-loaded",
-                settings: saved && typeof saved === "object" ? saved : {},
-            });
-        }
-        catch {
-            figma.ui.postMessage({ type: "settings-loaded", settings: {} });
-        }
+        const loaded = await enqueueStorageTask(() => loadStoredTokenAndSettings());
+        figma.ui.postMessage({
+            type: "settings-loaded",
+            settings: loaded,
+        });
         postSelectionState();
         return;
     }
@@ -355,22 +579,59 @@ async function handleIncomingMessage(rawMessage) {
         postSelectionState();
         return;
     }
+    if (msg.type === "save-token") {
+        const connected = await enqueueStorageTask(() => saveStoredToken(msg.pluginToken, msg.apiBaseUrl));
+        figma.ui.postMessage({
+            type: "token-saved",
+            connected,
+        });
+        return;
+    }
+    if (msg.type === "clear-token") {
+        await enqueueStorageTask(() => clearStoredToken(msg.apiBaseUrl));
+        figma.ui.postMessage({
+            type: "token-cleared",
+        });
+        return;
+    }
     if (msg.type === "save-settings") {
-        try {
-            await figma.clientStorage.setAsync(GOCARA_STORAGE_KEY, {
-                apiBaseUrl: typeof msg.apiBaseUrl === "string" ? msg.apiBaseUrl.trim() : "",
-                pluginToken: typeof msg.pluginToken === "string" ? msg.pluginToken.trim() : "",
-                projectId: typeof msg.projectId === "string" ? msg.projectId.trim() : "",
-            });
-        }
-        catch {
-            // Ignore clientStorage write warning in restricted environments
-        }
+        await enqueueStorageTask(async () => {
+            const envUrl = normalizeEnvironmentOrigin(msg.apiBaseUrl) || DEFAULT_GOCARA_ORIGIN;
+            const projectId = typeof msg.projectId === "string" ? msg.projectId.trim() : "";
+            let projectIdsByEnv = normalizeProjectIdsByEnv(msg.projectIdsByEnv);
+            try {
+                const existing = normalizeStoredSettings(await figma.clientStorage.getAsync(GOCARA_STORAGE_KEY));
+                projectIdsByEnv = {
+                    ...existing.projectIdsByEnv,
+                    ...projectIdsByEnv,
+                };
+                if (projectId) {
+                    projectIdsByEnv[envUrl] = projectId;
+                }
+                else {
+                    delete projectIdsByEnv[envUrl];
+                }
+                await figma.clientStorage.setAsync(GOCARA_STORAGE_KEY, {
+                    apiBaseUrl: envUrl,
+                    projectId,
+                    projectIdsByEnv,
+                });
+            }
+            catch {
+                // Ignore clientStorage write warning in restricted environments
+            }
+            if (typeof msg.pluginToken === "string") {
+                await saveStoredToken(msg.pluginToken, envUrl);
+            }
+        });
         return;
     }
     if (msg.type === "open-external") {
         if (isAllowedExternalUrl(msg.url)) {
             figma.openExternal(msg.url);
+        }
+        else {
+            figma.notify("Blocked external URL outside allowed Gocara domains.", { error: true });
         }
         return;
     }

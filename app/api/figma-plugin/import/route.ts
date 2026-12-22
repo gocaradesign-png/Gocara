@@ -5,6 +5,11 @@ import { getAiProvider } from "@/lib/ai/registry";
 import { getSession } from "@/lib/auth/server";
 import { getDatabase } from "@/lib/db";
 import {
+  PluginHandoffError,
+  resolveCanonicalPluginHandoffOrigin,
+  resolveCanonicalPluginUser,
+} from "@/lib/figma/plugin-handoff";
+import {
   executeFigmaPluginImport,
   FigmaPluginImportError,
   MAX_PLUGIN_IMPORT_PAYLOAD_BYTES,
@@ -99,24 +104,24 @@ export async function POST(request: Request) {
     }
 
     const bearerToken = extractBearerTokenFromRequest(request);
+    const db = getDatabase();
+    const handoffOrigin = resolveCanonicalPluginHandoffOrigin(request.url, request.headers);
     let authenticatedUser: { id: string; email: string; name: string } | null = null;
 
     if (bearerToken) {
-      const claims = await verifyFigmaPluginToken(bearerToken);
+      const claims = await verifyFigmaPluginToken(bearerToken, {
+        expectedOrigin: handoffOrigin,
+      });
       if (!claims) {
         return NextResponse.json(
           {
             ok: false,
-            error: "Invalid or expired Gocara plugin token. Copy a fresh token from Gocara and try again.",
+            error: "Invalid, expired, or wrong-environment Gocara plugin token. Copy a fresh token from this Gocara environment and try again.",
           },
           { status: 401, headers: corsHeaders },
         );
       }
-      authenticatedUser = {
-        id: claims.userId,
-        email: claims.email,
-        name: claims.name,
-      };
+      authenticatedUser = await resolveCanonicalPluginUser(db, claims);
     } else {
       const session = await getSession();
       if (session && !session.user.isGuest) {
@@ -139,25 +144,24 @@ export async function POST(request: Request) {
     }
 
     const body = await readBoundedJsonBody(request);
-    const db = getDatabase();
     const aiSelection = getAiProvider();
     const result = await executeFigmaPluginImport(body, {
       db,
       user: authenticatedUser,
+      handoffOrigin,
       aiSelection,
       validateAuditResponse,
     });
 
-    const origin = new URL(request.url).origin;
     return NextResponse.json(
       {
         ...result,
-        fullAuditUrl: `${origin}${result.auditUrl}`,
+        fullAuditUrl: `${handoffOrigin}${result.auditUrl}`,
       },
       { status: 200, headers: corsHeaders },
     );
   } catch (error) {
-    if (error instanceof FigmaPluginImportError) {
+    if (error instanceof FigmaPluginImportError || error instanceof PluginHandoffError) {
       return NextResponse.json(
         { ok: false, error: error.message },
         { status: error.status, headers: corsHeaders },

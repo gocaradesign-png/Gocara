@@ -94,6 +94,87 @@
         color: var(--text);
       }
 
+      .header-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .conn-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface-soft);
+        color: var(--text-muted);
+      }
+
+      .conn-connected {
+        background: var(--success-bg);
+        border-color: var(--success-border);
+        color: var(--success-text);
+      }
+
+      .conn-disconnected {
+        background: var(--warn-bg);
+        border-color: var(--warn-border);
+        color: var(--warn-text);
+      }
+
+      .inline-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 6px;
+      }
+
+      .compact-btn {
+        flex: 1;
+        min-height: 36px;
+        padding: 7px 12px;
+        border-radius: 8px;
+        border: none;
+        background: var(--accent);
+        color: #ffffff;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .compact-btn:hover:not(:disabled) {
+        opacity: 0.94;
+      }
+
+      .compact-ghost-btn {
+        min-height: 34px;
+        padding: 6px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .connected-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 12px;
+        border-radius: 9px;
+        background: var(--success-bg);
+        border: 1px solid var(--success-border);
+        color: var(--success-text);
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+
       .subtitle {
         margin: 0;
         font-size: 13px;
@@ -294,10 +375,13 @@
           </div>
           <span class="brand-tag">AI UX Audit</span>
         </div>
-        <button id="toggleSettingsBtn" type="button" class="settings-toggle">Connection</button>
+        <div class="header-actions">
+          <span id="connectionBadge" class="conn-badge conn-disconnected">Not connected</span>
+          <button id="toggleSettingsBtn" type="button" class="settings-toggle">Connection</button>
+        </div>
       </header>
 
-      <p class="subtitle">Analyze your selected design with Gocara.</p>
+      <p class="subtitle">Send your selected frame directly to Gocara.</p>
 
       <section class="card" aria-live="polite">
         <div class="card-label">Selected Frame</div>
@@ -312,6 +396,37 @@
 
       <section id="settingsPanel" class="card field-group">
         <div class="card-label">Gocara Connection</div>
+        <div id="connectedSummaryRow" class="connected-row hidden">
+          <span id="connectedSummaryText">● Connected to Gocara</span>
+          <div style="display:flex;gap:6px;">
+            <button id="reconnectTokenBtn" type="button" class="compact-ghost-btn">Reconnect</button>
+            <button id="disconnectTokenBtn" type="button" class="compact-ghost-btn">Disconnect</button>
+          </div>
+        </div>
+        <div id="tokenConnectFields" class="field-group">
+          <div>
+            <label for="pluginTokenInput">Gocara Plugin Token</label>
+            <input
+              id="pluginTokenInput"
+              type="password"
+              placeholder="Paste token from Gocara → Use Gocara Figma Plugin"
+              autocomplete="off"
+            />
+            <div class="inline-actions">
+              <button id="connectTokenBtn" type="button" class="compact-btn">Connect</button>
+            </div>
+            <div class="helper" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <span>Generate your token once in Gocara → Use Gocara Figma Plugin.</span>
+              <button
+                id="openGocaraAuthBtn"
+                type="button"
+                style="border:none;background:none;padding:0;color:#111622;font-size:11.5px;font-weight:600;text-decoration:underline;cursor:pointer;"
+              >
+                Open Gocara ↗
+              </button>
+            </div>
+          </div>
+        </div>
         <div>
           <label for="environmentPreset">Gocara Environment</label>
           <select id="environmentPreset">
@@ -328,25 +443,6 @@
             placeholder="https://www.gocaradesign.in"
             autocomplete="off"
           />
-        </div>
-        <div>
-          <label for="pluginTokenInput">Gocara Plugin Token</label>
-          <input
-            id="pluginTokenInput"
-            type="password"
-            placeholder="Paste token from Gocara → Use Gocara Figma Plugin"
-            autocomplete="off"
-          />
-          <div class="helper" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <span>Generate your token in Gocara under Add a design to audit → Use Gocara Figma Plugin.</span>
-            <button
-              id="openGocaraAuthBtn"
-              type="button"
-              style="border:none;background:none;padding:0;color:#111622;font-size:11.5px;font-weight:600;text-decoration:underline;cursor:pointer;"
-            >
-              Open Gocara ↗
-            </button>
-          </div>
         </div>
         <div>
           <label for="targetProjectIdInput">Target Project ID (Optional)</label>
@@ -368,7 +464,7 @@
         <div id="statusDetail">Select a frame in Figma and click Send to Gocara Audit.</div>
         <div id="resultSummary" class="hidden score-row"></div>
         <button id="openAuditBtn" type="button" class="primary-btn hidden">
-          Open Gocara Audit
+          Open Gocara Audit ↗
         </button>
       </section>
     </div>
@@ -386,15 +482,25 @@
           apiBaseUrl: "https://www.gocaradesign.in",
           pluginToken: "",
           projectId: "",
-          lastAuditUrl: "",
+          tokensByEnv: {},
+          projectIdsByEnv: {},
+          connectionExpired: false,
+          lastAuditResult: null,
         };
 
         var selectionReadyBox = document.getElementById("selectionReadyBox");
         var selectionEmptyBox = document.getElementById("selectionEmptyBox");
         var selectedFrameName = document.getElementById("selectedFrameName");
         var selectedFrameMeta = document.getElementById("selectedFrameMeta");
+        var connectionBadge = document.getElementById("connectionBadge");
         var settingsPanel = document.getElementById("settingsPanel");
+        var connectedSummaryRow = document.getElementById("connectedSummaryRow");
+        var connectedSummaryText = document.getElementById("connectedSummaryText");
+        var tokenConnectFields = document.getElementById("tokenConnectFields");
         var toggleSettingsBtn = document.getElementById("toggleSettingsBtn");
+        var connectTokenBtn = document.getElementById("connectTokenBtn");
+        var reconnectTokenBtn = document.getElementById("reconnectTokenBtn");
+        var disconnectTokenBtn = document.getElementById("disconnectTokenBtn");
         var environmentPreset = document.getElementById("environmentPreset");
         var customUrlRow = document.getElementById("customUrlRow");
         var apiBaseUrlInput = document.getElementById("apiBaseUrlInput");
@@ -410,7 +516,116 @@
 
         function normalizeBaseUrl(raw) {
           var value = String(raw || "").trim().replace(/\/+$/, "");
+          if (value === "https://gocaradesign.in") {
+            return "https://www.gocaradesign.in";
+          }
           return value || "https://www.gocaradesign.in";
+        }
+
+        function getEnvironmentLabel(baseUrl) {
+          var normalized = normalizeBaseUrl(baseUrl);
+          if (normalized === "https://www.gocaradesign.in") return "Production";
+          if (normalized === "http://localhost:3000") return "Local Dev";
+          return normalized.replace(/^https?:\/\//, "");
+        }
+
+        function syncEnvironmentInputs(baseUrl) {
+          var normalized = normalizeBaseUrl(baseUrl);
+          state.apiBaseUrl = normalized;
+          if (PRESET_URLS.indexOf(normalized) >= 0) {
+            environmentPreset.value = normalized;
+            customUrlRow.classList.add("hidden");
+          } else {
+            environmentPreset.value = "custom";
+            customUrlRow.classList.remove("hidden");
+          }
+          apiBaseUrlInput.value = normalized;
+        }
+
+        function parsePluginTokenHints(rawToken) {
+          var token = String(rawToken || "").trim();
+          var parts = token.split(".");
+          if (parts.length !== 3 || !parts[1]) return {};
+          try {
+            var b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+            while (b64.length % 4 !== 0) {
+              b64 += "=";
+            }
+            var parsed = JSON.parse(atob(b64));
+            if (!parsed || typeof parsed !== "object") return {};
+            var hints = {};
+            if (typeof parsed.targetOrigin === "string" && /^https?:\/\//.test(parsed.targetOrigin.trim())) {
+              hints.targetOrigin = normalizeBaseUrl(parsed.targetOrigin);
+            }
+            if (typeof parsed.projectId === "string" && parsed.projectId.trim()) {
+              hints.projectId = parsed.projectId.trim();
+            }
+            if (typeof parsed.exp === "number") {
+              hints.exp = parsed.exp;
+            }
+            return hints;
+          } catch {
+            return {};
+          }
+        }
+
+        function isSameEnvironmentUrl(targetUrl, baseUrl) {
+          try {
+            var targetOrigin = normalizeBaseUrl(new URL(String(targetUrl || "")).origin);
+            return targetOrigin === normalizeBaseUrl(baseUrl);
+          } catch {
+            return false;
+          }
+        }
+
+        function updateConnectionUi(options) {
+          var opts = options || {};
+          var isConnected = Boolean(state.pluginToken);
+          var envLabel = getEnvironmentLabel(state.apiBaseUrl);
+
+          if (isConnected) {
+            connectionBadge.className = "conn-badge conn-connected";
+            connectionBadge.textContent = "● Connected (" + envLabel + ")";
+            connectedSummaryText.textContent = "● Connected (" + envLabel + ")";
+            connectedSummaryRow.classList.remove("hidden");
+            if (opts.editingToken) {
+              tokenConnectFields.classList.remove("hidden");
+            } else {
+              tokenConnectFields.classList.add("hidden");
+            }
+            connectTokenBtn.textContent = "Save Token";
+            if (opts.collapseWhenConnected) {
+              settingsPanel.classList.add("hidden");
+            }
+          } else {
+            connectionBadge.className = "conn-badge conn-disconnected";
+            connectionBadge.textContent = state.connectionExpired ? "Expired" : "Not connected";
+            connectedSummaryRow.classList.add("hidden");
+            tokenConnectFields.classList.remove("hidden");
+            connectTokenBtn.textContent = state.connectionExpired ? "Reconnect" : "Connect";
+            if (opts.expandWhenDisconnected !== false) {
+              settingsPanel.classList.remove("hidden");
+            }
+          }
+        }
+
+        function handleExpiredTokenUi() {
+          var envUrl = normalizeBaseUrl(state.apiBaseUrl);
+          delete state.tokensByEnv[envUrl];
+          state.pluginToken = "";
+          state.connectionExpired = true;
+          state.lastAuditResult = null;
+          pluginTokenInput.value = "";
+          parent.postMessage(
+            { pluginMessage: { type: "clear-token", apiBaseUrl: envUrl } },
+            "*",
+          );
+          updateConnectionUi({ expandWhenDisconnected: true });
+          setWorkflowStatus(
+            "error",
+            "Your Gocara connection has expired.",
+            "Paste a fresh Gocara Plugin Token from " + getEnvironmentLabel(envUrl) + " above and click Reconnect to continue.",
+          );
         }
 
         function setWorkflowStatus(kind, headline, detail, result) {
@@ -429,7 +644,7 @@
           statusHeadline.textContent = headline;
           statusDetail.textContent = detail;
 
-          if (kind === "success" && result && state.lastAuditUrl) {
+          if (kind === "success" && result && state.lastAuditResult) {
             var scoreText =
               result.score && typeof result.score.overall === "number"
                 ? "Score: " + Math.round(result.score.overall) + "/100"
@@ -472,53 +687,211 @@
             environmentPreset.value === "custom" ? apiBaseUrlInput.value : environmentPreset.value,
           );
           state.apiBaseUrl = apiBaseUrl;
-          state.pluginToken = pluginTokenInput.value.trim();
           state.projectId = targetProjectIdInput.value.trim();
+          if (state.projectId) {
+            state.projectIdsByEnv[apiBaseUrl] = state.projectId;
+          } else {
+            delete state.projectIdsByEnv[apiBaseUrl];
+          }
           parent.postMessage(
             {
               pluginMessage: {
                 type: "save-settings",
                 apiBaseUrl: state.apiBaseUrl,
-                pluginToken: state.pluginToken,
                 projectId: state.projectId,
+                projectIdsByEnv: state.projectIdsByEnv,
               },
             },
             "*",
           );
         }
 
+        function connectWithInputToken() {
+          var token = pluginTokenInput.value.trim();
+          if (!token) {
+            settingsPanel.classList.remove("hidden");
+            tokenConnectFields.classList.remove("hidden");
+            setWorkflowStatus(
+              "error",
+              "Connection required",
+              "Paste your Gocara Plugin Token from Gocara → Use Gocara Figma Plugin.",
+            );
+            return false;
+          }
+
+          var hints = parsePluginTokenHints(token);
+          if (typeof hints.exp === "number" && hints.exp <= Date.now()) {
+            state.connectionExpired = true;
+            updateConnectionUi({ expandWhenDisconnected: true });
+            setWorkflowStatus(
+              "error",
+              "Your Gocara connection has expired.",
+              "Paste a fresh Gocara Plugin Token and click Reconnect to continue.",
+            );
+            return false;
+          }
+
+          if (hints.targetOrigin) {
+            syncEnvironmentInputs(hints.targetOrigin);
+          }
+
+          var activeEnv = normalizeBaseUrl(state.apiBaseUrl);
+          if (hints.projectId) {
+            state.projectId = hints.projectId;
+            targetProjectIdInput.value = hints.projectId;
+          } else {
+            state.projectId = targetProjectIdInput.value.trim();
+          }
+
+          if (state.projectId) {
+            state.projectIdsByEnv[activeEnv] = state.projectId;
+          }
+
+          state.tokensByEnv[activeEnv] = token;
+          state.pluginToken = token;
+          state.connectionExpired = false;
+          state.lastAuditResult = null;
+
+          parent.postMessage(
+            {
+              pluginMessage: {
+                type: "save-token",
+                apiBaseUrl: activeEnv,
+                pluginToken: token,
+              },
+            },
+            "*",
+          );
+          persistSettings();
+          updateConnectionUi({ collapseWhenConnected: true });
+          setWorkflowStatus(
+            "ready",
+            "Connected to " + getEnvironmentLabel(activeEnv),
+            state.selectionStatus === "ready"
+              ? "Click Send to Gocara Audit to analyze your selected frame."
+              : "Select a frame in Figma and click Send to Gocara Audit.",
+          );
+          return true;
+        }
+
         function applySettings(settings) {
           var savedUrl = normalizeBaseUrl(settings && settings.apiBaseUrl);
-          state.apiBaseUrl = savedUrl;
-          if (PRESET_URLS.indexOf(savedUrl) >= 0) {
-            environmentPreset.value = savedUrl;
-            customUrlRow.classList.add("hidden");
-          } else {
-            environmentPreset.value = "custom";
-            customUrlRow.classList.remove("hidden");
-          }
-          apiBaseUrlInput.value = savedUrl;
+          syncEnvironmentInputs(savedUrl);
 
-          if (settings && typeof settings.pluginToken === "string" && settings.pluginToken.trim()) {
-            state.pluginToken = settings.pluginToken.trim();
-            pluginTokenInput.value = state.pluginToken;
-            settingsPanel.classList.add("hidden");
+          var loadedTokens = {};
+          if (settings && settings.tokensByEnv && typeof settings.tokensByEnv === "object") {
+            for (var tkKey in settings.tokensByEnv) {
+              if (Object.prototype.hasOwnProperty.call(settings.tokensByEnv, tkKey)) {
+                var normKey = normalizeBaseUrl(tkKey);
+                var normVal = String(settings.tokensByEnv[tkKey] || "").trim();
+                var tkHints = parsePluginTokenHints(normVal);
+                if (normVal && !(typeof tkHints.exp === "number" && tkHints.exp <= Date.now())) {
+                  loadedTokens[normKey] = normVal;
+                }
+              }
+            }
           }
-          if (settings && typeof settings.projectId === "string") {
-            state.projectId = settings.projectId.trim();
-            targetProjectIdInput.value = state.projectId;
+          if (settings && typeof settings.pluginToken === "string" && settings.pluginToken.trim()) {
+            var directToken = settings.pluginToken.trim();
+            var directHints = parsePluginTokenHints(directToken);
+            if (!(typeof directHints.exp === "number" && directHints.exp <= Date.now())) {
+              var directEnv = directHints.targetOrigin || savedUrl;
+              loadedTokens[directEnv] = directToken;
+            }
+          }
+          state.tokensByEnv = loadedTokens;
+
+          var loadedProjects = {};
+          if (settings && settings.projectIdsByEnv && typeof settings.projectIdsByEnv === "object") {
+            for (var prKey in settings.projectIdsByEnv) {
+              if (Object.prototype.hasOwnProperty.call(settings.projectIdsByEnv, prKey)) {
+                var normPrKey = normalizeBaseUrl(prKey);
+                var prVal = String(settings.projectIdsByEnv[prKey] || "").trim();
+                if (prVal) loadedProjects[normPrKey] = prVal;
+              }
+            }
+          }
+          if (settings && typeof settings.projectId === "string" && settings.projectId.trim()) {
+            if (!loadedProjects[savedUrl]) {
+              loadedProjects[savedUrl] = settings.projectId.trim();
+            }
+          }
+          state.projectIdsByEnv = loadedProjects;
+
+          state.pluginToken = state.tokensByEnv[savedUrl] || "";
+          state.projectId = state.projectIdsByEnv[savedUrl] || "";
+          targetProjectIdInput.value = state.projectId;
+
+          if (state.pluginToken) {
+            state.connectionExpired = false;
+            pluginTokenInput.value = state.pluginToken;
+            updateConnectionUi({ collapseWhenConnected: true });
+          } else {
+            pluginTokenInput.value = "";
+            updateConnectionUi({ expandWhenDisconnected: true });
+          }
+        }
+
+        function handleEnvironmentChange(nextRawUrl) {
+          var prevEnv = normalizeBaseUrl(state.apiBaseUrl);
+          var prevProject = targetProjectIdInput.value.trim();
+          if (prevProject) {
+            state.projectIdsByEnv[prevEnv] = prevProject;
+          } else {
+            delete state.projectIdsByEnv[prevEnv];
+          }
+
+          var nextEnv = normalizeBaseUrl(nextRawUrl);
+          syncEnvironmentInputs(nextEnv);
+          state.lastAuditResult = null;
+          state.connectionExpired = false;
+          state.pluginToken = state.tokensByEnv[nextEnv] || "";
+          state.projectId = state.projectIdsByEnv[nextEnv] || "";
+          pluginTokenInput.value = state.pluginToken;
+          targetProjectIdInput.value = state.projectId;
+
+          persistSettings();
+          if (state.pluginToken) {
+            updateConnectionUi({ collapseWhenConnected: false });
+            setWorkflowStatus(
+              "ready",
+              "Connected to " + getEnvironmentLabel(nextEnv),
+              "Ready to send to " + getEnvironmentLabel(nextEnv) + ".",
+            );
+          } else {
+            updateConnectionUi({ expandWhenDisconnected: true });
+            setWorkflowStatus(
+              "ready",
+              "Connect to " + getEnvironmentLabel(nextEnv),
+              "Paste a Gocara Plugin Token generated on " + getEnvironmentLabel(nextEnv) + ".",
+            );
           }
         }
 
         async function uploadPreparedDesign(payload) {
           persistSettings();
+          var activeEnv = normalizeBaseUrl(state.apiBaseUrl);
+          if (!state.pluginToken && pluginTokenInput.value.trim()) {
+            connectWithInputToken();
+            activeEnv = normalizeBaseUrl(state.apiBaseUrl);
+          }
+
           if (!state.pluginToken) {
-            settingsPanel.classList.remove("hidden");
+            updateConnectionUi({ expandWhenDisconnected: true });
             setWorkflowStatus(
               "error",
               "Connection required",
               "Paste your Gocara Plugin Token from Gocara → Use Gocara Figma Plugin before sending.",
             );
+            return;
+          }
+
+          var tokenHints = parsePluginTokenHints(state.pluginToken);
+          if (
+            (typeof tokenHints.exp === "number" && tokenHints.exp <= Date.now()) ||
+            (tokenHints.targetOrigin && tokenHints.targetOrigin !== activeEnv)
+          ) {
+            handleExpiredTokenUi();
             return;
           }
 
@@ -529,7 +902,7 @@
           setWorkflowStatus("sending", "Sending to Gocara…", "Running Gocara UI & UX audit on your frame.");
 
           try {
-            var endpoint = normalizeBaseUrl(state.apiBaseUrl) + "/api/figma-plugin/import";
+            var endpoint = activeEnv + "/api/figma-plugin/import";
             var response = await fetch(endpoint, {
               method: "POST",
               headers: {
@@ -543,32 +916,54 @@
               return null;
             });
 
+            if (response.status === 401) {
+              handleExpiredTokenUi();
+              return;
+            }
+
             if (!response.ok || !data || !data.ok) {
               var errMsg =
                 (data && data.error) ||
-                "Gocara returned HTTP " + response.status + ". Check your token and try again.";
-              if (response.status === 401) {
-                settingsPanel.classList.remove("hidden");
-              }
+                "Gocara returned HTTP " + response.status + ". Please try again.";
               setWorkflowStatus("error", "Import failed", errMsg);
               return;
             }
 
-            var targetUrl =
-              data.fullAuditUrl ||
-              normalizeBaseUrl(state.apiBaseUrl) + (data.auditUrl || "/projects/" + data.projectId);
-            state.lastAuditUrl = targetUrl;
+            var resolvedFullUrl =
+              data.fullAuditUrl && isSameEnvironmentUrl(data.fullAuditUrl, activeEnv)
+                ? data.fullAuditUrl
+                : activeEnv + (data.auditUrl || "/projects/" + data.projectId);
+
+            state.lastAuditResult = {
+              apiBaseUrl: activeEnv,
+              projectId: data.projectId,
+              auditId: data.auditId,
+              auditUrl: data.auditUrl || "/projects/" + data.projectId,
+              fullAuditUrl: resolvedFullUrl,
+            };
+
             setWorkflowStatus(
               "success",
               "Audit ready",
-              "Design sent to Gocara successfully.",
+              "Design sent to Gocara successfully. Opening your Gocara audit…",
               data,
             );
+
+            var initialOpenUrl =
+              data.handoffUrl && isSameEnvironmentUrl(data.handoffUrl, activeEnv)
+                ? data.handoffUrl
+                : resolvedFullUrl;
+            if (initialOpenUrl) {
+              parent.postMessage(
+                { pluginMessage: { type: "open-external", url: initialOpenUrl } },
+                "*",
+              );
+            }
           } catch (err) {
             setWorkflowStatus(
               "error",
               "Connection failed",
-              "Unable to reach " + normalizeBaseUrl(state.apiBaseUrl) + ". Verify your connection URL and network access.",
+              "Unable to reach " + activeEnv + ". Verify your connection URL and network access.",
             );
           }
         }
@@ -577,25 +972,64 @@
           settingsPanel.classList.toggle("hidden");
         });
 
+        connectTokenBtn.addEventListener("click", function () {
+          connectWithInputToken();
+        });
+
+        reconnectTokenBtn.addEventListener("click", function () {
+          tokenConnectFields.classList.remove("hidden");
+          pluginTokenInput.focus();
+        });
+
+        disconnectTokenBtn.addEventListener("click", function () {
+          var activeEnv = normalizeBaseUrl(state.apiBaseUrl);
+          delete state.tokensByEnv[activeEnv];
+          state.pluginToken = "";
+          state.connectionExpired = false;
+          state.lastAuditResult = null;
+          pluginTokenInput.value = "";
+          parent.postMessage(
+            { pluginMessage: { type: "clear-token", apiBaseUrl: activeEnv } },
+            "*",
+          );
+          updateConnectionUi({ expandWhenDisconnected: true });
+          setWorkflowStatus(
+            "ready",
+            "Disconnected",
+            "Paste a Gocara Plugin Token above and click Connect.",
+          );
+        });
+
         environmentPreset.addEventListener("change", function () {
           if (environmentPreset.value === "custom") {
             customUrlRow.classList.remove("hidden");
+            handleEnvironmentChange(apiBaseUrlInput.value || state.apiBaseUrl);
           } else {
             customUrlRow.classList.add("hidden");
-            apiBaseUrlInput.value = environmentPreset.value;
+            handleEnvironmentChange(environmentPreset.value);
           }
-          persistSettings();
         });
 
-        apiBaseUrlInput.addEventListener("change", persistSettings);
-        pluginTokenInput.addEventListener("change", persistSettings);
+        apiBaseUrlInput.addEventListener("change", function () {
+          handleEnvironmentChange(apiBaseUrlInput.value);
+        });
         targetProjectIdInput.addEventListener("change", persistSettings);
+
+        pluginTokenInput.addEventListener("keydown", function (event) {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            connectWithInputToken();
+          }
+        });
 
         sendBtn.addEventListener("click", function () {
           if (state.selectionStatus !== "ready") return;
           persistSettings();
+          if (!state.pluginToken && pluginTokenInput.value.trim()) {
+            connectWithInputToken();
+          }
           if (!state.pluginToken) {
-            settingsPanel.classList.remove("hidden");
+            updateConnectionUi({ expandWhenDisconnected: true });
             setWorkflowStatus(
               "error",
               "Connection required",
@@ -603,25 +1037,72 @@
             );
             return;
           }
-          state.lastAuditUrl = "";
+          state.lastAuditResult = null;
           setWorkflowStatus("preparing", "Preparing design…", "Extracting Figma layer hierarchy and rendering PNG preview.");
           parent.postMessage({ pluginMessage: { type: "prepare-design" } }, "*");
         });
 
-        openAuditBtn.addEventListener("click", function () {
-          if (!state.lastAuditUrl) return;
-          parent.postMessage(
-            { pluginMessage: { type: "open-external", url: state.lastAuditUrl } },
-            "*",
-          );
+        openAuditBtn.addEventListener("click", async function () {
+          if (!state.lastAuditResult) return;
+          var activeEnv = normalizeBaseUrl(state.lastAuditResult.apiBaseUrl || state.apiBaseUrl);
+          if (!state.pluginToken) {
+            handleExpiredTokenUi();
+            return;
+          }
+          openAuditBtn.disabled = true;
+          openAuditBtn.textContent = "Opening Gocara Audit…";
+          try {
+            var handoffEndpoint = activeEnv + "/api/figma-plugin/handoff";
+            var resp = await fetch(handoffEndpoint, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: "Bearer " + state.pluginToken,
+              },
+              body: JSON.stringify({
+                projectId: state.lastAuditResult.projectId,
+                auditId: state.lastAuditResult.auditId,
+              }),
+            });
+            if (resp.status === 401) {
+              handleExpiredTokenUi();
+              return;
+            }
+            var body = await resp.json().catch(function () {
+              return null;
+            });
+            var targetUrl =
+              resp.ok && body && body.ok && body.handoffUrl && isSameEnvironmentUrl(body.handoffUrl, activeEnv)
+                ? body.handoffUrl
+                : state.lastAuditResult.fullAuditUrl;
+            if (targetUrl) {
+              parent.postMessage(
+                { pluginMessage: { type: "open-external", url: targetUrl } },
+                "*",
+              );
+            }
+          } catch {
+            if (state.lastAuditResult && state.lastAuditResult.fullAuditUrl) {
+              parent.postMessage(
+                { pluginMessage: { type: "open-external", url: state.lastAuditResult.fullAuditUrl } },
+                "*",
+              );
+            }
+          } finally {
+            openAuditBtn.disabled = false;
+            openAuditBtn.textContent = "Open Gocara Audit ↗";
+          }
         });
 
         openGocaraAuthBtn.addEventListener("click", function () {
           var targetBase = normalizeBaseUrl(
             environmentPreset.value === "custom" ? apiBaseUrlInput.value : environmentPreset.value,
           );
+          var targetPath = state.projectId
+            ? "/projects/" + encodeURIComponent(state.projectId)
+            : "/home";
           parent.postMessage(
-            { pluginMessage: { type: "open-external", url: targetBase + "/projects" } },
+            { pluginMessage: { type: "open-external", url: targetBase + targetPath } },
             "*",
           );
         });

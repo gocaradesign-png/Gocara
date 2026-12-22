@@ -886,6 +886,8 @@ export function ProjectWorkspace({
     try {
       const res = await fetch("/api/figma-plugin/token", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId: project.id }),
         cache: "no-store",
       });
       const data = (await res.json().catch(() => null)) as
@@ -901,7 +903,7 @@ export function ProjectWorkspace({
     } finally {
       setIsGeneratingPluginToken(false);
     }
-  }, []);
+  }, [project.id]);
 
   const handleCopyPluginToken = useCallback(async () => {
     if (!pluginToken) return;

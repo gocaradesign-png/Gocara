@@ -82,6 +82,7 @@ interface GocaraPluginRootNode {
 interface GocaraPluginClientStorage {
   getAsync(key: string): Promise<unknown>;
   setAsync(key: string, value: unknown): Promise<void>;
+  deleteAsync(key: string): Promise<void>;
 }
 
 interface GocaraPluginUI {

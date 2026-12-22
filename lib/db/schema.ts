@@ -234,6 +234,17 @@ export interface AppVisitRecord {
   bucketKey: string;
 }
 
+export interface PluginHandoffRecord {
+  handoffId: string;
+  userId: string;
+  projectId: string;
+  auditId: string;
+  expiresAt: string;
+  used: boolean;
+  consumedAt?: string;
+  createdAt: string;
+}
+
 export interface DatabaseSchema {
   schemaVersion: number;
   users: UserRecord[];
@@ -261,6 +272,7 @@ export interface DatabaseSchema {
   shareLinks?: ShareLink[];
   launchReadinessReports?: LaunchReadinessReport[];
   finalLaunchApprovals?: FinalLaunchApproval[];
+  pluginHandoffs?: PluginHandoffRecord[];
 }
 
 export const INITIAL_DATABASE_SCHEMA: DatabaseSchema = {

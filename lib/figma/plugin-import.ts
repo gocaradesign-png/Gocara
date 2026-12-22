@@ -11,6 +11,7 @@ import { MAX_SCREENSHOT_BYTES } from "../domain/design-input.ts";
 import { ProjectService } from "../projects/service.ts";
 import { isProjectAccessibleToUser } from "../projects/workspace-cookie.ts";
 import { convertFigmaExtractedFrameToEditorDocument } from "./frame-converter.ts";
+import { issuePluginBrowserHandoff } from "./plugin-handoff.ts";
 
 export const MAX_PLUGIN_IMPORT_PAYLOAD_BYTES = 11 * 1024 * 1024;
 export const MAX_PLUGIN_IMAGE_PERSIST_BYTES = 4_500_000;
@@ -72,6 +73,7 @@ export class FigmaPluginImportError extends Error {
 export interface ExecuteFigmaPluginImportDeps {
   db: GocaraDatabase;
   user: { id: string; email: string; name: string };
+  handoffOrigin?: string;
   aiSelection: {
     provider: AiProvider;
     state: AiProviderSelectionState;
@@ -89,6 +91,8 @@ export interface ExecuteFigmaPluginImportResult {
   auditId: string;
   designInputId: string;
   auditUrl: string;
+  handoffUrl: string;
+  handoffExpiresAt: string;
   frameName: string;
   score: AuditResponse["score"];
   issuesCount: number;
@@ -547,12 +551,21 @@ export async function executeFigmaPluginImport(
     await db.audits.saveIssues(persistedIssues);
   }
 
+  const handoff = await issuePluginBrowserHandoff(db, {
+    userId: user.id,
+    projectId,
+    auditId: finalAuditId,
+    origin: deps.handoffOrigin,
+  });
+
   return {
     ok: true,
     projectId,
     auditId: finalAuditId,
     designInputId: persistedInputId,
     auditUrl: `/projects/${encodeURIComponent(projectId)}?auditId=${encodeURIComponent(finalAuditId)}`,
+    handoffUrl: handoff.handoffUrl,
+    handoffExpiresAt: handoff.handoffExpiresAt,
     frameName: figmaFrame.rootNodeName,
     score: validatedResult.score,
     issuesCount: persistedIssues.length,
