@@ -72,6 +72,16 @@ export interface ProjectWorkspaceQuery {
   figmaUrl?: string;
 }
 
+export interface PersistedFigmaPluginAudit {
+  auditId: string;
+  inputId: string;
+  sourceLabel: string;
+  figmaFrame: FigmaExtractedFrameData;
+  imageDataUrl?: string;
+  issues: AuditIssue[];
+  score?: { overall?: number; dualAxis?: DualAxisScoreSummary };
+}
+
 interface AuditApiPayload {
   audit: { id: string; projectId: string };
   issues: AuditIssue[];
@@ -80,6 +90,7 @@ interface AuditApiPayload {
 }
 
 type IngestionMethod = "upload" | "website" | "figma";
+type FigmaSubMethod = "oauth" | "plugin";
 
 function isAuditApiPayload(value: unknown): value is AuditApiPayload {
   if (typeof value !== "object" || value === null) return false;
@@ -121,35 +132,71 @@ export function ProjectWorkspace({
   initialQuery,
   isDemo = false,
   initialRole = "owner",
+  initialPersistedAudit,
 }: {
   project: Project;
   initialQuery?: ProjectWorkspaceQuery;
   isDemo?: boolean;
   initialRole?: ProjectRole;
+  initialPersistedAudit?: PersistedFigmaPluginAudit;
 }) {
   const router = useRouter();
   const { user, isLoading: isAuthLoading } = useSession();
   const isAuthenticated = Boolean(user && !user.isGuest);
 
   const [activeWorkspace, setActiveWorkspace] = useState<Omit<DualPaneWorkspaceProps, "onResetInput"> | null>(() => {
-    if (!isDemo) return null;
-    const demo = createSampleDemoBundle(project.id);
-    return {
-      projectId: project.id,
-      projectName: project.name,
-      initialDocument: demo.document,
-      initialFixes: demo.fixes,
-      baselineScore: demo.baselineScore,
-      sourceLabel: "Northstar Studio (Demo Sample)",
-      canLiveRedesign: true,
-      isDemoMode: true,
-    };
+    if (isDemo) {
+      const demo = createSampleDemoBundle(project.id);
+      return {
+        projectId: project.id,
+        projectName: project.name,
+        initialDocument: demo.document,
+        initialFixes: demo.fixes,
+        baselineScore: demo.baselineScore,
+        sourceLabel: "Northstar Studio (Demo Sample)",
+        canLiveRedesign: true,
+        isDemoMode: true,
+      };
+    }
+
+    if (initialPersistedAudit) {
+      const doc = convertFigmaExtractedFrameToEditorDocument(initialPersistedAudit.figmaFrame, {
+        sourceDesignInputId: initialPersistedAudit.inputId,
+      });
+      const fixes = buildDualPaneFixesFromAudit(initialPersistedAudit.issues, doc);
+      const baseline = Math.round(
+        initialPersistedAudit.score?.overall ??
+          initialPersistedAudit.score?.dualAxis?.overall ??
+          100,
+      );
+      return {
+        projectId: project.id,
+        projectName: project.name,
+        initialDocument: doc,
+        initialFixes: fixes,
+        baselineScore: baseline,
+        baselineDualAxis: initialPersistedAudit.score?.dualAxis,
+        screenshotUrl: initialPersistedAudit.imageDataUrl,
+        figmaImageDataUrl: initialPersistedAudit.imageDataUrl,
+        sourceLabel: initialPersistedAudit.sourceLabel,
+        inputSource: "figma-capture",
+        canLiveRedesign: true,
+        auditIssues: initialPersistedAudit.issues,
+        isDemoMode: false,
+      };
+    }
+
+    return null;
   });
 
   const [activeMethod, setActiveMethod] = useState<IngestionMethod>(() => {
     if (initialQuery?.source === "website") return "website";
-    if (initialQuery?.source === "figma") return "figma";
+    if (initialQuery?.source === "figma" || initialQuery?.source === "figma-plugin") return "figma";
     return "upload";
+  });
+  const [figmaSubMethod, setFigmaSubMethod] = useState<FigmaSubMethod>(() => {
+    if (initialQuery?.source === "figma-plugin") return "plugin";
+    return "oauth";
   });
 
   const [websiteInputValue, setWebsiteInputValue] = useState(initialQuery?.captureUrl ?? "");
@@ -173,6 +220,11 @@ export function ProjectWorkspace({
   } | null>(null);
   const [isInspectingFigma, setIsInspectingFigma] = useState(false);
   const [figmaDisconnecting, setFigmaDisconnecting] = useState(false);
+  const [pluginToken, setPluginToken] = useState<string | null>(null);
+  const [pluginTokenExpiresAt, setPluginTokenExpiresAt] = useState<string | null>(null);
+  const [isGeneratingPluginToken, setIsGeneratingPluginToken] = useState(false);
+  const [pluginTokenCopied, setPluginTokenCopied] = useState(false);
+  const [showPluginGuideModal, setShowPluginGuideModal] = useState(false);
   const [crawlProgress, setCrawlProgress] = useState<WebsiteCrawlProgressItem[]>([]);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [feedbackModalType, setFeedbackModalType] = useState<"bug" | "general">("general");
@@ -818,6 +870,168 @@ export function ProjectWorkspace({
     }
   }, []);
 
+  useEffect(() => {
+    if (!showPluginGuideModal) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShowPluginGuideModal(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showPluginGuideModal]);
+
+  const handleGeneratePluginToken = useCallback(async () => {
+    setIsGeneratingPluginToken(true);
+    setErrorMessage(null);
+    setPluginTokenCopied(false);
+    try {
+      const res = await fetch("/api/figma-plugin/token", {
+        method: "POST",
+        cache: "no-store",
+      });
+      const data = (await res.json().catch(() => null)) as
+        | { ok?: boolean; token?: string; expiresAt?: string; error?: string }
+        | null;
+      if (!res.ok || !data?.ok || !data.token) {
+        throw new Error(data?.error || "Unable to generate plugin token.");
+      }
+      setPluginToken(data.token);
+      setPluginTokenExpiresAt(data.expiresAt ?? null);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Unable to generate plugin token.");
+    } finally {
+      setIsGeneratingPluginToken(false);
+    }
+  }, []);
+
+  const handleCopyPluginToken = useCallback(async () => {
+    if (!pluginToken) return;
+    try {
+      await navigator.clipboard.writeText(pluginToken);
+      setPluginTokenCopied(true);
+    } catch {
+      setPluginTokenCopied(false);
+    }
+  }, [pluginToken]);
+
+  const renderPluginTokenCard = (variant: "panel" | "modal") => (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "12px",
+        minWidth: 0,
+        maxWidth: "100%",
+        padding: variant === "panel" ? "16px 18px" : "14px",
+        borderRadius: variant === "panel" ? "12px" : "10px",
+        background: "#fcfbf7",
+        border: "1px solid #e6e3da",
+        ...(variant === "modal" ? { marginBottom: "18px" } : {}),
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
+        <div>
+          <div style={{ fontSize: variant === "panel" ? "14px" : "13px", fontWeight: 600, color: "#111622" }}>
+            Plugin Connection Token
+          </div>
+          {variant === "panel" && (
+            <div style={{ fontSize: "12.5px", color: "#657082" }}>
+              No Figma account login required here — connect directly from the Gocara plugin in Figma Desktop.
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          data-testid={variant === "panel" ? "generate-figma-plugin-token-btn" : undefined}
+          disabled={isGeneratingPluginToken}
+          onClick={() => void handleGeneratePluginToken()}
+          style={{
+            padding: variant === "panel" ? "9px 16px" : "7px 14px",
+            borderRadius: "8px",
+            border: "none",
+            background: "#111622",
+            color: "#ffffff",
+            fontSize: variant === "panel" ? "13.5px" : "13px",
+            fontWeight: 600,
+            cursor: isGeneratingPluginToken ? "wait" : "pointer",
+          }}
+        >
+          {isGeneratingPluginToken
+            ? "Generating..."
+            : pluginToken
+            ? "Regenerate Token"
+            : "Generate Plugin Token"}
+        </button>
+      </div>
+
+      {pluginToken && (
+        <div
+          data-testid={variant === "panel" ? "figma-plugin-token-box" : undefined}
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "8px",
+            minWidth: 0,
+            maxWidth: "100%",
+            overflow: "hidden",
+            padding: "12px",
+            borderRadius: "8px",
+            background: "#ffffff",
+            border: "1px solid #d5d1c5",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              flexWrap: "wrap",
+              minWidth: 0,
+              maxWidth: "100%",
+            }}
+          >
+            <code
+              data-testid={variant === "panel" ? "figma-plugin-token-value" : undefined}
+              style={{
+                flex: "1 1 160px",
+                minWidth: 0,
+                maxWidth: "100%",
+                fontSize: "12px",
+                color: "#111622",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {pluginToken}
+            </code>
+            <button
+              type="button"
+              data-testid={variant === "panel" ? "copy-figma-plugin-token-btn" : undefined}
+              onClick={() => void handleCopyPluginToken()}
+              style={{
+                flexShrink: 0,
+                padding: "6px 12px",
+                borderRadius: "6px",
+                border: "1px solid #d5d1c5",
+                background: "#fcfbf7",
+                color: "#111622",
+                fontSize: variant === "panel" ? "12.5px" : "12px",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              {pluginTokenCopied ? "Copied ✓" : "Copy Token"}
+            </button>
+          </div>
+          <div style={{ fontSize: "12px", color: "#657082", wordBreak: "break-word" }}>
+            Target Project ID (optional): <code>{project.id}</code>
+            {pluginTokenExpiresAt ? ` · Valid until ${new Date(pluginTokenExpiresAt).toLocaleDateString()}` : ""}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   const handleInspectFigmaTarget = useCallback(async () => {
     if (isInspectingFigma || isProcessing || figmaConnected !== true) return;
     const parsed = parseFigmaUrl(figmaInputValue);
@@ -1216,7 +1430,7 @@ export function ProjectWorkspace({
             aria-label="Design Input Method"
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(3, 1fr)",
+              gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
               gap: "8px",
               background: "#f7f5ed",
               border: "1px solid #e6e3da",
@@ -1573,14 +1787,194 @@ export function ProjectWorkspace({
           )}
 
           {activeMethod === "figma" && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (figmaConnected !== true) return;
-                void runFigmaPipeline(figmaInputValue);
-              }}
-              style={{ display: "flex", flexDirection: "column", gap: "18px" }}
-            >
+            <div style={{ display: "flex", flexDirection: "column", gap: "20px", minWidth: 0 }}>
+              {/* Two side-by-side Figma input options (stacks cleanly on mobile) */}
+              <div
+                role="radiogroup"
+                aria-label="Figma Input Option"
+                data-testid="figma-method-cards"
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+                  gap: "12px",
+                }}
+              >
+                <div
+                  role="radio"
+                  aria-checked={figmaSubMethod === "oauth"}
+                  tabIndex={0}
+                  data-testid="figma-option-oauth"
+                  onClick={() => {
+                    setFigmaSubMethod("oauth");
+                    setErrorMessage(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setFigmaSubMethod("oauth");
+                      setErrorMessage(null);
+                    }
+                  }}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "space-between",
+                    gap: "10px",
+                    padding: "16px",
+                    borderRadius: "12px",
+                    border: figmaSubMethod === "oauth" ? "2px solid #111622" : "1px solid #e6e3da",
+                    background: figmaSubMethod === "oauth" ? "#ffffff" : "#fcfbf7",
+                    boxShadow:
+                      figmaSubMethod === "oauth"
+                        ? "0 4px 12px rgba(17, 22, 34, 0.06)"
+                        : "none",
+                    cursor: "pointer",
+                    textAlign: "left",
+                  }}
+                >
+                  <div>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        marginBottom: "6px",
+                      }}
+                    >
+                      <span style={{ fontSize: "15px", fontWeight: 600, color: "#111622" }}>
+                        Figma Design
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "11.5px",
+                          fontWeight: 600,
+                          padding: "2px 8px",
+                          borderRadius: "999px",
+                          background: figmaConnected === true ? "#f0fdf4" : "#f7f5ed",
+                          color: figmaConnected === true ? "#166534" : "#657082",
+                          border:
+                            figmaConnected === true
+                              ? "1px solid #bbf7d0"
+                              : "1px solid #e6e3da",
+                        }}
+                      >
+                        {figmaConnected === true
+                          ? "Figma Connected"
+                          : figmaSubMethod === "oauth"
+                          ? "Selected"
+                          : "OAuth Link"}
+                      </span>
+                    </div>
+                    <p style={{ margin: 0, fontSize: "13px", color: "#3c4453", lineHeight: 1.5 }}>
+                      Connect your Figma account and import a design or frame link.
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  role="radio"
+                  aria-checked={figmaSubMethod === "plugin"}
+                  tabIndex={0}
+                  data-testid="figma-option-plugin"
+                  onClick={() => {
+                    setFigmaSubMethod("plugin");
+                    setErrorMessage(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setFigmaSubMethod("plugin");
+                      setErrorMessage(null);
+                    }
+                  }}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                    padding: "16px",
+                    borderRadius: "12px",
+                    border: figmaSubMethod === "plugin" ? "2px solid #111622" : "1px solid #e6e3da",
+                    background: figmaSubMethod === "plugin" ? "#ffffff" : "#fcfbf7",
+                    boxShadow:
+                      figmaSubMethod === "plugin"
+                        ? "0 4px 12px rgba(17, 22, 34, 0.06)"
+                        : "none",
+                    cursor: "pointer",
+                    textAlign: "left",
+                  }}
+                >
+                  <div>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        marginBottom: "6px",
+                      }}
+                    >
+                      <span style={{ fontSize: "15px", fontWeight: 600, color: "#111622" }}>
+                        Gocara Plugin
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "11.5px",
+                          fontWeight: 600,
+                          padding: "2px 8px",
+                          borderRadius: "999px",
+                          background: figmaSubMethod === "plugin" ? "#111622" : "#f7f5ed",
+                          color: figmaSubMethod === "plugin" ? "#ffffff" : "#657082",
+                          border:
+                            figmaSubMethod === "plugin"
+                              ? "1px solid #111622"
+                              : "1px solid #e6e3da",
+                        }}
+                      >
+                        Desktop Plugin
+                      </span>
+                    </div>
+                    <p style={{ margin: 0, fontSize: "13px", color: "#3c4453", lineHeight: 1.5 }}>
+                      Send a selected Figma frame directly to Gocara from the Figma desktop plugin.
+                    </p>
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      data-testid="open-gocara-plugin-guide-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFigmaSubMethod("plugin");
+                        setErrorMessage(null);
+                        setShowPluginGuideModal(true);
+                      }}
+                      style={{
+                        padding: "8px 14px",
+                        borderRadius: "8px",
+                        border: "1px solid #111622",
+                        background: figmaSubMethod === "plugin" ? "#111622" : "#ffffff",
+                        color: figmaSubMethod === "plugin" ? "#ffffff" : "#111622",
+                        fontSize: "13px",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Open Gocara Plugin Guide
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {figmaSubMethod === "oauth" && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (figmaConnected !== true) return;
+                    void runFigmaPipeline(figmaInputValue);
+                  }}
+                  style={{ display: "flex", flexDirection: "column", gap: "18px" }}
+                >
               <div
                 data-testid="figma-oauth-status-bar"
                 style={{
@@ -1767,7 +2161,73 @@ export function ProjectWorkspace({
                   {isProcessing ? "Importing & Auditing..." : "Import Frame & Audit"}
                 </button>
               </div>
-            </form>
+                </form>
+              )}
+
+              {figmaSubMethod === "plugin" && (
+                <div
+                  data-testid="figma-plugin-panel"
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "16px",
+                    minWidth: 0,
+                    maxWidth: "100%",
+                  }}
+                >
+                  {renderPluginTokenCard("panel")}
+
+                  <div
+                    style={{
+                      padding: "16px 18px",
+                      borderRadius: "12px",
+                      background: "#ffffff",
+                      border: "1px solid #e6e3da",
+                      fontSize: "13px",
+                      color: "#3c4453",
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: "8px",
+                        marginBottom: "8px",
+                      }}
+                    >
+                      <span style={{ fontWeight: 600, color: "#111622" }}>
+                        How it works
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowPluginGuideModal(true)}
+                        style={{
+                          padding: "5px 10px",
+                          borderRadius: "6px",
+                          border: "1px solid #d5d1c5",
+                          background: "#fcfbf7",
+                          color: "#111622",
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Open Gocara Plugin Guide
+                      </button>
+                    </div>
+                    <ol style={{ margin: 0, paddingLeft: "20px", listStyleType: "decimal", display: "grid", gap: "4px" }}>
+                      <li>Open the Gocara plugin in Figma Desktop.</li>
+                      <li>Select a frame.</li>
+                      <li>Send it to Gocara.</li>
+                      <li>The audit opens automatically in Gocara.</li>
+                    </ol>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </main>
@@ -1777,9 +2237,105 @@ export function ProjectWorkspace({
         onClose={() => setShowFeedbackModal(false)}
         initialType={feedbackModalType}
         route={`/projects/${project.id}`}
-        workflowStep={activeMethod}
+        workflowStep={activeMethod === "figma" && figmaSubMethod === "plugin" ? "figma-plugin" : activeMethod}
         projectId={isDemo ? undefined : project.id}
       />
+
+      {showPluginGuideModal && (
+        <div
+          className="dialog-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gocara-plugin-guide-title"
+          data-testid="gocara-plugin-guide-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowPluginGuideModal(false);
+          }}
+        >
+          <div
+            className="dialog"
+            style={{
+              maxWidth: "520px",
+              width: "100%",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              background: "#ffffff",
+              borderRadius: "16px",
+              border: "1px solid #e6e3da",
+              padding: "24px",
+              boxShadow: "0 20px 50px rgba(17, 22, 34, 0.16)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", marginBottom: "16px" }}>
+              <div>
+                <h2 id="gocara-plugin-guide-title" style={{ margin: "0 0 4px 0", fontSize: "20px", fontWeight: 600, color: "#111622" }}>
+                  Gocara Plugin Guide
+                </h2>
+                <p style={{ margin: 0, fontSize: "13.5px", color: "#3c4453", lineHeight: 1.5 }}>
+                  Send a selected Figma frame directly to Gocara from the Figma desktop plugin.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close plugin guide"
+                onClick={() => setShowPluginGuideModal(false)}
+                style={{
+                  border: "1px solid #e6e3da",
+                  background: "#fcfbf7",
+                  color: "#111622",
+                  borderRadius: "8px",
+                  width: "32px",
+                  height: "32px",
+                  fontSize: "16px",
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                ×
+              </button>
+            </div>
+
+            <ol
+              style={{
+                margin: "0 0 18px 0",
+                paddingLeft: "20px",
+                listStyleType: "decimal",
+                display: "grid",
+                gap: "8px",
+                fontSize: "14px",
+                color: "#111622",
+                lineHeight: 1.55,
+              }}
+            >
+              <li>Open the Gocara plugin in Figma Desktop.</li>
+              <li>Select a frame.</li>
+              <li>Send it to Gocara.</li>
+              <li>The audit opens automatically in Gocara.</li>
+            </ol>
+
+            {renderPluginTokenCard("modal")}
+
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setShowPluginGuideModal(false)}
+                style={{
+                  padding: "9px 18px",
+                  borderRadius: "8px",
+                  border: "none",
+                  background: "#111622",
+                  color: "#ffffff",
+                  fontSize: "13.5px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
