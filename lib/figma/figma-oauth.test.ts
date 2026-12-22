@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  FIGMA_OAUTH_DEFAULT_REDIRECT_URI,
   InMemoryFigmaOAuthStore,
   buildFigmaAuthorizationUrl,
   buildFigmaConnectionStatus,
@@ -9,8 +10,11 @@ import {
   createSignedFigmaOAuthStateCookie,
   exchangeFigmaCodeForTokens,
   generateFigmaStateToken,
+  getFigmaOAuthConfig,
   maskFigmaClientId,
+  normalizeFigmaRedirectUri,
   readEncryptedFigmaTokenCookie,
+  resolveFigmaRequestOrigin,
   resolveUserFigmaOAuthCredential,
   sanitizeFigmaReturnPath,
   saveUserFigmaOAuthCredential,
@@ -306,4 +310,77 @@ test("Safe Figma OAuth diagnostics mask clientId and never expose secrets or tok
   assert.equal(diagnostics.scope, "file_content:read");
   assert.equal(serialized.includes("super-secret-figma-client-secret"), false);
   assert.equal(serialized.includes("0XT7sH4ZBfRUJ04UWvDyV2"), false);
+});
+
+test("Figma OAuth config resolves canonical www.gocaradesign.in production callback, normalizes FIGMA_REDIRECT_URI, and preserves localhost", () => {
+  assert.equal(
+    FIGMA_OAUTH_DEFAULT_REDIRECT_URI,
+    "https://www.gocaradesign.in/api/auth/figma/callback",
+  );
+  assert.equal(
+    normalizeFigmaRedirectUri(" https://www.gocaradesign.in/api/auth/figma/callback/ "),
+    "https://www.gocaradesign.in/api/auth/figma/callback",
+  );
+
+  const prevClientId = process.env.FIGMA_CLIENT_ID;
+  const prevClientSecret = process.env.FIGMA_CLIENT_SECRET;
+  const prevRedirectUri = process.env.FIGMA_REDIRECT_URI;
+  const prevAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+
+  try {
+    process.env.FIGMA_CLIENT_ID = "0XT7sH4ZBfRUJ04UWvDyV2";
+    process.env.FIGMA_CLIENT_SECRET = "figma-secret-placeholder";
+    delete process.env.FIGMA_REDIRECT_URI;
+    process.env.NEXT_PUBLIC_APP_URL = "https://www.gocaradesign.in";
+
+    // 1. Direct production request resolves to https://www.gocaradesign.in/api/auth/figma/callback
+    const prodConfig = getFigmaOAuthConfig("https://www.gocaradesign.in/api/auth/figma");
+    assert.equal(prodConfig?.redirectUri, "https://www.gocaradesign.in/api/auth/figma/callback");
+
+    // 2. Reverse proxy x-forwarded-host resolves to https://www.gocaradesign.in/api/auth/figma/callback
+    const forwardedHeaders = new Headers({
+      "x-forwarded-host": "www.gocaradesign.in",
+      "x-forwarded-proto": "https",
+    });
+    assert.equal(
+      resolveFigmaRequestOrigin("http://localhost:3000/api/auth/figma", forwardedHeaders),
+      "https://www.gocaradesign.in",
+    );
+    const proxiedConfig = getFigmaOAuthConfig(
+      "http://localhost:3000/api/auth/figma/callback",
+      forwardedHeaders,
+    );
+    assert.equal(
+      proxiedConfig?.redirectUri,
+      "https://www.gocaradesign.in/api/auth/figma/callback",
+    );
+
+    // 3. Fallback when no requestUrl/headers are provided uses NEXT_PUBLIC_APP_URL / canonical default
+    const fallbackConfig = getFigmaOAuthConfig();
+    assert.equal(
+      fallbackConfig?.redirectUri,
+      "https://www.gocaradesign.in/api/auth/figma/callback",
+    );
+
+    // 4. Local development preserves http://localhost:3000/api/auth/figma/callback
+    const localConfig = getFigmaOAuthConfig("http://localhost:3000/api/auth/figma");
+    assert.equal(localConfig?.redirectUri, "http://localhost:3000/api/auth/figma/callback");
+
+    // 5. Explicit FIGMA_REDIRECT_URI strips whitespace and trailing slashes
+    process.env.FIGMA_REDIRECT_URI = " https://www.gocaradesign.in/api/auth/figma/callback/ ";
+    const explicitConfig = getFigmaOAuthConfig("https://gocara-pi.vercel.app/api/auth/figma");
+    assert.equal(
+      explicitConfig?.redirectUri,
+      "https://www.gocaradesign.in/api/auth/figma/callback",
+    );
+  } finally {
+    if (prevClientId === undefined) delete process.env.FIGMA_CLIENT_ID;
+    else process.env.FIGMA_CLIENT_ID = prevClientId;
+    if (prevClientSecret === undefined) delete process.env.FIGMA_CLIENT_SECRET;
+    else process.env.FIGMA_CLIENT_SECRET = prevClientSecret;
+    if (prevRedirectUri === undefined) delete process.env.FIGMA_REDIRECT_URI;
+    else process.env.FIGMA_REDIRECT_URI = prevRedirectUri;
+    if (prevAppUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+    else process.env.NEXT_PUBLIC_APP_URL = prevAppUrl;
+  }
 });

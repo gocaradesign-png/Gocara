@@ -60,7 +60,7 @@ export async function GET(request: NextRequest) {
   );
   const fallbackReturnPath = verifiedState?.redirectTo ?? "/projects";
 
-  const config = getFigmaOAuthConfig(request.url);
+  const config = getFigmaOAuthConfig(request.url, request.headers);
   const figmaError = request.nextUrl.searchParams.get("error");
   if (figmaError) {
     console.warn("[figma-oauth] Figma returned OAuth error to callback.", {

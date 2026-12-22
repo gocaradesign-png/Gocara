@@ -8,6 +8,7 @@ import {
   createSignedFigmaOAuthStateCookie,
   generateFigmaStateToken,
   getFigmaOAuthConfig,
+  resolveFigmaRequestOrigin,
   sanitizeFigmaReturnPath,
 } from "@/lib/figma/figma-oauth";
 
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
     return response;
   }
 
-  const config = getFigmaOAuthConfig(request.url);
+  const config = getFigmaOAuthConfig(request.url, request.headers);
   if (!config) {
     console.warn(
       "[figma-oauth] OAuth start blocked: missing configuration.",
@@ -33,6 +34,17 @@ export async function GET(request: NextRequest) {
     returnUrl.searchParams.delete("figma_connected");
     returnUrl.searchParams.set("figma_error", "figma_not_configured");
     const response = NextResponse.redirect(returnUrl, { status: 302 });
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
+
+  // Ensure the state cookie is set on the exact canonical origin that will receive Figma's callback.
+  const requestOrigin = resolveFigmaRequestOrigin(request.url, request.headers);
+  const callbackOrigin = new URL(config.redirectUri).origin;
+  if (requestOrigin && callbackOrigin !== requestOrigin) {
+    const canonicalStartUrl = new URL("/api/auth/figma", callbackOrigin);
+    canonicalStartUrl.search = request.nextUrl.search;
+    const response = NextResponse.redirect(canonicalStartUrl, { status: 302 });
     response.headers.set("Cache-Control", "no-store");
     return response;
   }

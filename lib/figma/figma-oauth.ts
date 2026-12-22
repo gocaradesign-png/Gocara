@@ -14,7 +14,7 @@ export const FIGMA_OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const FIGMA_OAUTH_DEFAULT_SCOPE = "file_content:read";
 export const FIGMA_OAUTH_AUTHORIZATION_URL = "https://www.figma.com/oauth";
 export const FIGMA_OAUTH_TOKEN_URL = "https://api.figma.com/v1/oauth/token";
-export const FIGMA_OAUTH_DEFAULT_REDIRECT_URI = "https://gocara-pi.vercel.app/api/auth/figma/callback";
+export const FIGMA_OAUTH_DEFAULT_REDIRECT_URI = "https://www.gocaradesign.in/api/auth/figma/callback";
 
 const DEFAULT_TOKEN_TTL_SECONDS = 90 * 24 * 60 * 60; // 90 days fallback if expires_in omitted
 
@@ -87,10 +87,64 @@ export function sanitizeFigmaReturnPath(rawRedirect?: string | null): string {
 }
 
 /**
+ * Normalize an explicit Figma callback URL by trimming whitespace and stripping trailing slashes.
+ */
+export function normalizeFigmaRedirectUri(rawUri: string): string | null {
+  try {
+    const parsed = new URL(rawUri.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, "") || "/";
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve the external request origin, honoring proxy headers behind Vercel/CDN reverse proxies.
+ */
+export function resolveFigmaRequestOrigin(
+  requestUrl?: string,
+  headers?: Pick<Headers, "get">,
+): string {
+  const forwardedHostRaw = headers?.get("x-forwarded-host")?.trim();
+  const forwardedProtoRaw = headers?.get("x-forwarded-proto")?.trim();
+  if (forwardedHostRaw) {
+    const host = forwardedHostRaw.split(",")[0]?.trim();
+    const proto = (forwardedProtoRaw?.split(",")[0]?.trim() || "https").toLowerCase();
+    if (host && (proto === "http" || proto === "https")) {
+      try {
+        return new URL(`${proto}://${host}`).origin;
+      } catch {
+        // Fallback to requestUrl below
+      }
+    }
+  }
+
+  if (requestUrl) {
+    try {
+      const parsed = new URL(requestUrl);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      // Fallback to NEXT_PUBLIC_APP_URL below
+    }
+  }
+
+  return "";
+}
+
+/**
  * Resolve Figma OAuth 2.0 client credentials and callback URL from environment variables.
  * Never returns or defaults credentials when FIGMA_CLIENT_ID or FIGMA_CLIENT_SECRET is missing.
  */
-export function getFigmaOAuthConfig(requestUrl?: string): FigmaOAuthConfig | null {
+export function getFigmaOAuthConfig(
+  requestUrl?: string,
+  headers?: Pick<Headers, "get">,
+): FigmaOAuthConfig | null {
   const clientId = process.env.FIGMA_CLIENT_ID?.trim();
   const clientSecret = process.env.FIGMA_CLIENT_SECRET?.trim();
   if (!clientId || !clientSecret) {
@@ -99,24 +153,18 @@ export function getFigmaOAuthConfig(requestUrl?: string): FigmaOAuthConfig | nul
 
   const explicitRedirectUri = process.env.FIGMA_REDIRECT_URI?.trim();
   if (explicitRedirectUri) {
+    const normalized = normalizeFigmaRedirectUri(explicitRedirectUri);
+    if (!normalized) {
+      return null;
+    }
     return {
       clientId,
       clientSecret,
-      redirectUri: explicitRedirectUri,
+      redirectUri: normalized,
     };
   }
 
-  let origin = "";
-  if (requestUrl) {
-    try {
-      const parsed = new URL(requestUrl);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        origin = parsed.origin;
-      }
-    } catch {
-      origin = "";
-    }
-  }
+  let origin = resolveFigmaRequestOrigin(requestUrl, headers);
 
   if (!origin) {
     const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();

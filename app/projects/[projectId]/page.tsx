@@ -11,7 +11,7 @@ import {
 import { getSession } from "@/lib/auth/server";
 import { getDatabase } from "@/lib/db";
 import { resolveProjectAccess } from "@/lib/collaboration/permissions";
-import { ProjectWorkspace } from "@/components/project-workspace";
+import { ProjectWorkspace, type PersistedFigmaPluginAudit } from "@/components/project-workspace";
 import { ApplicationState } from "@/components/application-state";
 
 export const instant = false;
@@ -27,6 +27,7 @@ export default async function ProjectPage({
     captureUrl?: string;
     viewport?: string;
     figmaUrl?: string;
+    auditId?: string;
   }>;
 }) {
   const { projectId } = await params;
@@ -81,6 +82,51 @@ export default async function ProjectPage({
     );
   }
 
+  let initialPersistedAudit: PersistedFigmaPluginAudit | undefined;
+  if (query.demo !== "1" && !query.source && session?.user && !session.user.isGuest) {
+    try {
+      const db = getDatabase();
+      await db.init();
+      const [audits, designInputs] = await Promise.all([
+        db.audits.findByProjectId(projectId),
+        db.designInputs.findByProjectId(projectId),
+      ]);
+      const requestedAudit = query.auditId
+        ? audits.find((entry) => entry.id === query.auditId)
+        : undefined;
+      const latestAudit =
+        requestedAudit ??
+        (audits.length > 0 ? audits[audits.length - 1] : undefined);
+
+      if (latestAudit) {
+        const matchedInput =
+          designInputs.find((inp) => latestAudit.inputIds.includes(inp.id)) ??
+          designInputs[designInputs.length - 1];
+        if (
+          matchedInput?.figma?.source === "figma-plugin" &&
+          matchedInput.figma.figmaFrame
+        ) {
+          const persistedIssues = await db.audits.findIssuesByAuditId(latestAudit.id);
+          initialPersistedAudit = {
+            auditId: latestAudit.id,
+            inputId: matchedInput.id,
+            sourceLabel: matchedInput.figma.rootNodeName
+              ? `Figma · ${matchedInput.figma.rootNodeName}`
+              : "Figma Plugin Frame",
+            figmaFrame: matchedInput.figma.figmaFrame,
+            ...(matchedInput.figma.imageDataUrl
+              ? { imageDataUrl: matchedInput.figma.imageDataUrl }
+              : {}),
+            issues: persistedIssues,
+            score: latestAudit.score,
+          };
+        }
+      }
+    } catch {
+      // Non-fatal hydration fallback: allow normal project workspace input view
+    }
+  }
+
   return (
     <ProjectWorkspace
       project={project}
@@ -92,6 +138,7 @@ export default async function ProjectPage({
         viewport: query.viewport,
         figmaUrl: query.figmaUrl,
       }}
+      initialPersistedAudit={initialPersistedAudit}
     />
   );
 }

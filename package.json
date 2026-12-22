@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test"
+    "test": "node --experimental-strip-types --test",
+    "figma-plugin:build": "tsc -p figma-plugin/tsconfig.json"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

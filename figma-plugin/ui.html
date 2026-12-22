@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gocara – AI UX Audit</title>
+    <style>
+      :root {
+        --bg: #fcfbf7;
+        --surface: #ffffff;
+        --surface-soft: #f7f5ed;
+        --text: #111622;
+        --text-muted: #657082;
+        --text-secondary: #3c4453;
+        --border: #e6e3da;
+        --border-strong: #d5d1c5;
+        --accent: #111622;
+        --success-bg: #f0fdf4;
+        --success-border: #bbf7d0;
+        --success-text: #166534;
+        --error-bg: #fef2f2;
+        --error-border: #fecaca;
+        --error-text: #991b1b;
+        --warn-bg: #fffbeb;
+        --warn-border: #fde68a;
+        --warn-text: #92400e;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 16px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+
+      .shell {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+
+      .brand-name {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--text);
+      }
+
+      .brand-tag {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-muted);
+        background: var(--surface-soft);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 2px 8px;
+      }
+
+      .settings-toggle {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-secondary);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 5px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+
+      .settings-toggle:hover {
+        border-color: var(--border-strong);
+        color: var(--text);
+      }
+
+      .subtitle {
+        margin: 0;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px;
+        box-shadow: 0 1px 3px rgba(17, 22, 34, 0.04);
+      }
+
+      .card-label {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        margin-bottom: 6px;
+      }
+
+      .frame-title {
+        font-size: 14.5px;
+        font-weight: 600;
+        color: var(--text);
+        word-break: break-word;
+      }
+
+      .frame-meta {
+        margin-top: 4px;
+        font-size: 12px;
+        color: var(--text-muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .pill {
+        background: var(--surface-soft);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 2px 7px;
+        font-size: 11.5px;
+        color: var(--text-secondary);
+      }
+
+      .empty-selection {
+        padding: 12px;
+        border-radius: 9px;
+        background: var(--warn-bg);
+        border: 1px solid var(--warn-border);
+        color: var(--warn-text);
+        font-size: 12.5px;
+        font-weight: 500;
+      }
+
+      .field-group {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      label {
+        display: block;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text);
+        margin-bottom: 4px;
+      }
+
+      input,
+      select {
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        background: var(--bg);
+        color: var(--text);
+        font-size: 12.5px;
+        outline: none;
+      }
+
+      input:focus,
+      select:focus {
+        border-color: var(--accent);
+        background: var(--surface);
+      }
+
+      .helper {
+        margin-top: 4px;
+        font-size: 11.5px;
+        color: var(--text-muted);
+      }
+
+      .primary-btn {
+        width: 100%;
+        min-height: 44px;
+        padding: 10px 16px;
+        border: none;
+        border-radius: 10px;
+        background: var(--accent);
+        color: #ffffff;
+        font-size: 13.5px;
+        font-weight: 600;
+        cursor: pointer;
+        box-shadow: 0 3px 10px rgba(17, 22, 34, 0.14);
+      }
+
+      .primary-btn:hover:not(:disabled) {
+        opacity: 0.94;
+      }
+
+      .primary-btn:disabled {
+        opacity: 0.48;
+        cursor: not-allowed;
+        box-shadow: none;
+      }
+
+      .secondary-btn {
+        width: 100%;
+        min-height: 38px;
+        padding: 8px 14px;
+        border-radius: 9px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .status-banner {
+        border-radius: 10px;
+        padding: 12px 13px;
+        font-size: 12.5px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .status-ready {
+        background: var(--surface-soft);
+        border: 1px solid var(--border);
+        color: var(--text-secondary);
+      }
+
+      .status-working {
+        background: #f0f9ff;
+        border: 1px solid #bae6fd;
+        color: #0c4a6e;
+      }
+
+      .status-success {
+        background: var(--success-bg);
+        border: 1px solid var(--success-border);
+        color: var(--success-text);
+      }
+
+      .status-error {
+        background: var(--error-bg);
+        border: 1px solid var(--error-border);
+        color: var(--error-text);
+      }
+
+      .score-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="header">
+        <div class="brand">
+          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+            <defs>
+              <linearGradient id="gocaraRibbon" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#2563EB" />
+                <stop offset="55%" stop-color="#7C3AED" />
+                <stop offset="100%" stop-color="#84CC16" />
+              </linearGradient>
+            </defs>
+            <rect width="24" height="24" rx="6" fill="url(#gocaraRibbon)" />
+            <path d="M7.5 12.2c0-2.6 2-4.6 4.6-4.6 1.5 0 2.7.6 3.5 1.6l-1.7 1.4c-.5-.6-1.1-.9-1.8-.9-1.4 0-2.4 1-2.4 2.5s1 2.5 2.4 2.5c1.1 0 1.9-.6 2.1-1.6h-2.1v-1.8h4.2v.8c0 2.7-1.7 4.6-4.2 4.6-2.6 0-4.6-2-4.6-4.5z" fill="#ffffff" />
+          </svg>
+          <div>
+            <div class="brand-name">Gocara</div>
+          </div>
+          <span class="brand-tag">AI UX Audit</span>
+        </div>
+        <button id="toggleSettingsBtn" type="button" class="settings-toggle">Connection</button>
+      </header>
+
+      <p class="subtitle">Analyze your selected design with Gocara.</p>
+
+      <section class="card" aria-live="polite">
+        <div class="card-label">Selected Frame</div>
+        <div id="selectionReadyBox" class="hidden">
+          <div id="selectedFrameName" class="frame-title"></div>
+          <div id="selectedFrameMeta" class="frame-meta"></div>
+        </div>
+        <div id="selectionEmptyBox" class="empty-selection">
+          Select a frame in Figma to continue.
+        </div>
+      </section>
+
+      <section id="settingsPanel" class="card field-group">
+        <div class="card-label">Gocara Connection</div>
+        <div>
+          <label for="environmentPreset">Gocara Environment</label>
+          <select id="environmentPreset">
+            <option value="https://www.gocaradesign.in">Production (www.gocaradesign.in)</option>
+            <option value="http://localhost:3000">Local Development (localhost:3000)</option>
+            <option value="custom">Custom URL</option>
+          </select>
+        </div>
+        <div id="customUrlRow" class="hidden">
+          <label for="apiBaseUrlInput">Custom Gocara URL</label>
+          <input
+            id="apiBaseUrlInput"
+            type="url"
+            placeholder="https://www.gocaradesign.in"
+            autocomplete="off"
+          />
+        </div>
+        <div>
+          <label for="pluginTokenInput">Gocara Plugin Token</label>
+          <input
+            id="pluginTokenInput"
+            type="password"
+            placeholder="Paste token from Gocara → Use Gocara Figma Plugin"
+            autocomplete="off"
+          />
+          <div class="helper" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span>Generate your token in Gocara under Add a design to audit → Use Gocara Figma Plugin.</span>
+            <button
+              id="openGocaraAuthBtn"
+              type="button"
+              style="border:none;background:none;padding:0;color:#111622;font-size:11.5px;font-weight:600;text-decoration:underline;cursor:pointer;"
+            >
+              Open Gocara ↗
+            </button>
+          </div>
+        </div>
+        <div>
+          <label for="targetProjectIdInput">Target Project ID (Optional)</label>
+          <input
+            id="targetProjectIdInput"
+            type="text"
+            placeholder="Leave empty to create a new Gocara project"
+            autocomplete="off"
+          />
+        </div>
+      </section>
+
+      <button id="sendBtn" type="button" class="primary-btn" disabled>
+        Send to Gocara Audit
+      </button>
+
+      <section id="statusBox" class="status-banner status-ready" role="status" aria-live="polite">
+        <div id="statusHeadline" style="font-weight: 600;">Ready</div>
+        <div id="statusDetail">Select a frame in Figma and click Send to Gocara Audit.</div>
+        <div id="resultSummary" class="hidden score-row"></div>
+        <button id="openAuditBtn" type="button" class="primary-btn hidden">
+          Open Gocara Audit
+        </button>
+      </section>
+    </div>
+
+    <script>
+      (function () {
+        var PRESET_URLS = [
+          "https://www.gocaradesign.in",
+          "http://localhost:3000",
+        ];
+
+        var state = {
+          selectionStatus: "empty",
+          workflowStatus: "ready",
+          apiBaseUrl: "https://www.gocaradesign.in",
+          pluginToken: "",
+          projectId: "",
+          lastAuditUrl: "",
+        };
+
+        var selectionReadyBox = document.getElementById("selectionReadyBox");
+        var selectionEmptyBox = document.getElementById("selectionEmptyBox");
+        var selectedFrameName = document.getElementById("selectedFrameName");
+        var selectedFrameMeta = document.getElementById("selectedFrameMeta");
+        var settingsPanel = document.getElementById("settingsPanel");
+        var toggleSettingsBtn = document.getElementById("toggleSettingsBtn");
+        var environmentPreset = document.getElementById("environmentPreset");
+        var customUrlRow = document.getElementById("customUrlRow");
+        var apiBaseUrlInput = document.getElementById("apiBaseUrlInput");
+        var pluginTokenInput = document.getElementById("pluginTokenInput");
+        var targetProjectIdInput = document.getElementById("targetProjectIdInput");
+        var sendBtn = document.getElementById("sendBtn");
+        var statusBox = document.getElementById("statusBox");
+        var statusHeadline = document.getElementById("statusHeadline");
+        var statusDetail = document.getElementById("statusDetail");
+        var resultSummary = document.getElementById("resultSummary");
+        var openAuditBtn = document.getElementById("openAuditBtn");
+        var openGocaraAuthBtn = document.getElementById("openGocaraAuthBtn");
+
+        function normalizeBaseUrl(raw) {
+          var value = String(raw || "").trim().replace(/\/+$/, "");
+          return value || "https://www.gocaradesign.in";
+        }
+
+        function setWorkflowStatus(kind, headline, detail, result) {
+          state.workflowStatus = kind;
+          statusBox.className = "status-banner";
+          if (kind === "preparing" || kind === "sending") {
+            statusBox.classList.add("status-working");
+          } else if (kind === "success") {
+            statusBox.classList.add("status-success");
+          } else if (kind === "error") {
+            statusBox.classList.add("status-error");
+          } else {
+            statusBox.classList.add("status-ready");
+          }
+
+          statusHeadline.textContent = headline;
+          statusDetail.textContent = detail;
+
+          if (kind === "success" && result && state.lastAuditUrl) {
+            var scoreText =
+              result.score && typeof result.score.overall === "number"
+                ? "Score: " + Math.round(result.score.overall) + "/100"
+                : "Audit completed";
+            var issuesText =
+              typeof result.issuesCount === "number"
+                ? result.issuesCount + " issue" + (result.issuesCount === 1 ? "" : "s") + " found"
+                : "";
+            resultSummary.textContent = "";
+            var left = document.createElement("span");
+            left.textContent = scoreText;
+            var right = document.createElement("span");
+            right.textContent = issuesText;
+            resultSummary.appendChild(left);
+            resultSummary.appendChild(right);
+            resultSummary.classList.remove("hidden");
+            openAuditBtn.classList.remove("hidden");
+          } else {
+            resultSummary.classList.add("hidden");
+            openAuditBtn.classList.add("hidden");
+          }
+
+          updateButtonState();
+        }
+
+        function updateButtonState() {
+          var busy = state.workflowStatus === "preparing" || state.workflowStatus === "sending";
+          sendBtn.disabled = busy || state.selectionStatus !== "ready";
+          if (state.workflowStatus === "preparing") {
+            sendBtn.textContent = "Preparing design…";
+          } else if (state.workflowStatus === "sending") {
+            sendBtn.textContent = "Sending to Gocara…";
+          } else {
+            sendBtn.textContent = "Send to Gocara Audit";
+          }
+        }
+
+        function persistSettings() {
+          var apiBaseUrl = normalizeBaseUrl(
+            environmentPreset.value === "custom" ? apiBaseUrlInput.value : environmentPreset.value,
+          );
+          state.apiBaseUrl = apiBaseUrl;
+          state.pluginToken = pluginTokenInput.value.trim();
+          state.projectId = targetProjectIdInput.value.trim();
+          parent.postMessage(
+            {
+              pluginMessage: {
+                type: "save-settings",
+                apiBaseUrl: state.apiBaseUrl,
+                pluginToken: state.pluginToken,
+                projectId: state.projectId,
+              },
+            },
+            "*",
+          );
+        }
+
+        function applySettings(settings) {
+          var savedUrl = normalizeBaseUrl(settings && settings.apiBaseUrl);
+          state.apiBaseUrl = savedUrl;
+          if (PRESET_URLS.indexOf(savedUrl) >= 0) {
+            environmentPreset.value = savedUrl;
+            customUrlRow.classList.add("hidden");
+          } else {
+            environmentPreset.value = "custom";
+            customUrlRow.classList.remove("hidden");
+          }
+          apiBaseUrlInput.value = savedUrl;
+
+          if (settings && typeof settings.pluginToken === "string" && settings.pluginToken.trim()) {
+            state.pluginToken = settings.pluginToken.trim();
+            pluginTokenInput.value = state.pluginToken;
+            settingsPanel.classList.add("hidden");
+          }
+          if (settings && typeof settings.projectId === "string") {
+            state.projectId = settings.projectId.trim();
+            targetProjectIdInput.value = state.projectId;
+          }
+        }
+
+        async function uploadPreparedDesign(payload) {
+          persistSettings();
+          if (!state.pluginToken) {
+            settingsPanel.classList.remove("hidden");
+            setWorkflowStatus(
+              "error",
+              "Connection required",
+              "Paste your Gocara Plugin Token from Gocara → Use Gocara Figma Plugin before sending.",
+            );
+            return;
+          }
+
+          if (state.projectId) {
+            payload.projectId = state.projectId;
+          }
+
+          setWorkflowStatus("sending", "Sending to Gocara…", "Running Gocara UI & UX audit on your frame.");
+
+          try {
+            var endpoint = normalizeBaseUrl(state.apiBaseUrl) + "/api/figma-plugin/import";
+            var response = await fetch(endpoint, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: "Bearer " + state.pluginToken,
+              },
+              body: JSON.stringify(payload),
+            });
+
+            var data = await response.json().catch(function () {
+              return null;
+            });
+
+            if (!response.ok || !data || !data.ok) {
+              var errMsg =
+                (data && data.error) ||
+                "Gocara returned HTTP " + response.status + ". Check your token and try again.";
+              if (response.status === 401) {
+                settingsPanel.classList.remove("hidden");
+              }
+              setWorkflowStatus("error", "Import failed", errMsg);
+              return;
+            }
+
+            var targetUrl =
+              data.fullAuditUrl ||
+              normalizeBaseUrl(state.apiBaseUrl) + (data.auditUrl || "/projects/" + data.projectId);
+            state.lastAuditUrl = targetUrl;
+            setWorkflowStatus(
+              "success",
+              "Audit ready",
+              "Design sent to Gocara successfully.",
+              data,
+            );
+          } catch (err) {
+            setWorkflowStatus(
+              "error",
+              "Connection failed",
+              "Unable to reach " + normalizeBaseUrl(state.apiBaseUrl) + ". Verify your connection URL and network access.",
+            );
+          }
+        }
+
+        toggleSettingsBtn.addEventListener("click", function () {
+          settingsPanel.classList.toggle("hidden");
+        });
+
+        environmentPreset.addEventListener("change", function () {
+          if (environmentPreset.value === "custom") {
+            customUrlRow.classList.remove("hidden");
+          } else {
+            customUrlRow.classList.add("hidden");
+            apiBaseUrlInput.value = environmentPreset.value;
+          }
+          persistSettings();
+        });
+
+        apiBaseUrlInput.addEventListener("change", persistSettings);
+        pluginTokenInput.addEventListener("change", persistSettings);
+        targetProjectIdInput.addEventListener("change", persistSettings);
+
+        sendBtn.addEventListener("click", function () {
+          if (state.selectionStatus !== "ready") return;
+          persistSettings();
+          if (!state.pluginToken) {
+            settingsPanel.classList.remove("hidden");
+            setWorkflowStatus(
+              "error",
+              "Connection required",
+              "Paste your Gocara Plugin Token from Gocara → Use Gocara Figma Plugin.",
+            );
+            return;
+          }
+          state.lastAuditUrl = "";
+          setWorkflowStatus("preparing", "Preparing design…", "Extracting Figma layer hierarchy and rendering PNG preview.");
+          parent.postMessage({ pluginMessage: { type: "prepare-design" } }, "*");
+        });
+
+        openAuditBtn.addEventListener("click", function () {
+          if (!state.lastAuditUrl) return;
+          parent.postMessage(
+            { pluginMessage: { type: "open-external", url: state.lastAuditUrl } },
+            "*",
+          );
+        });
+
+        openGocaraAuthBtn.addEventListener("click", function () {
+          var targetBase = normalizeBaseUrl(
+            environmentPreset.value === "custom" ? apiBaseUrlInput.value : environmentPreset.value,
+          );
+          parent.postMessage(
+            { pluginMessage: { type: "open-external", url: targetBase + "/projects" } },
+            "*",
+          );
+        });
+
+        window.onmessage = function (event) {
+          var msg = event && event.data ? event.data.pluginMessage : null;
+          if (!msg || typeof msg !== "object") return;
+
+          if (msg.type === "settings-loaded") {
+            applySettings(msg.settings || {});
+            return;
+          }
+
+          if (msg.type === "selection-state") {
+            state.selectionStatus = msg.status || "empty";
+            if (msg.status === "ready") {
+              selectedFrameName.textContent = msg.frameName || "Selected Frame";
+              selectedFrameMeta.innerHTML = "";
+              var dims = document.createElement("span");
+              dims.className = "pill";
+              dims.textContent = (msg.width || 0) + " × " + (msg.height || 0);
+              var typePill = document.createElement("span");
+              typePill.className = "pill";
+              typePill.textContent = msg.nodeType || "FRAME";
+              var layersPill = document.createElement("span");
+              layersPill.className = "pill";
+              layersPill.textContent = (msg.layerCount || 1) + " layers";
+              selectedFrameMeta.appendChild(dims);
+              selectedFrameMeta.appendChild(typePill);
+              selectedFrameMeta.appendChild(layersPill);
+
+              selectionReadyBox.classList.remove("hidden");
+              selectionEmptyBox.classList.add("hidden");
+              if (state.workflowStatus !== "preparing" && state.workflowStatus !== "sending") {
+                setWorkflowStatus(
+                  "ready",
+                  "Ready",
+                  "Ready to send \"" + (msg.frameName || "frame") + "\" to Gocara.",
+                );
+              }
+            } else {
+              selectionReadyBox.classList.add("hidden");
+              selectionEmptyBox.classList.remove("hidden");
+              selectionEmptyBox.textContent = msg.message || "Select a frame in Figma to continue.";
+              if (state.workflowStatus !== "error") {
+                setWorkflowStatus("ready", "Ready", msg.message || "Select a frame in Figma to continue.");
+              }
+            }
+            updateButtonState();
+            return;
+          }
+
+          if (msg.type === "prepare-error") {
+            setWorkflowStatus(
+              "error",
+              "Selection error",
+              msg.message || "Unable to prepare selected frame.",
+            );
+            return;
+          }
+
+          if (msg.type === "design-prepared") {
+            void uploadPreparedDesign(msg.payload);
+          }
+        };
+
+        parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
+      })();
+    </script>
+  </body>
+</html>

@@ -63,7 +63,20 @@ export interface DesignInputRecord {
     sizeBytes?: number;
   };
   website?: { url: string };
-  figma?: { fileKey?: string; nodeId?: string; connectionState: "not-connected" | "connected" };
+  figma?: {
+    fileKey?: string;
+    nodeId?: string;
+    connectionState: "not-connected" | "connected";
+    source?: "figma-oauth" | "figma-plugin";
+    fileName?: string;
+    pageName?: string;
+    rootNodeName?: string;
+    width?: number;
+    height?: number;
+    backgroundColor?: string;
+    figmaFrame?: import("../domain/figma.ts").FigmaExtractedFrameData;
+    imageDataUrl?: string;
+  };
   errorMessage?: string;
 }
 

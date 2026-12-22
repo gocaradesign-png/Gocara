@@ -1,0 +1,19 @@
+{
+  "name": "Gocara – AI UX Audit",
+  "id": "gocara-ai-ux-audit",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "networkAccess": {
+    "allowedDomains": [
+      "https://www.gocaradesign.in",
+      "https://gocaradesign.in",
+      "https://gocara-pi.vercel.app"
+    ],
+    "devAllowedDomains": [
+      "http://localhost:3000"
+    ],
+    "reasoning": "Sends the user-selected Figma frame structure and rendered PNG preview directly to Gocara for UI/UX auditing when triggered by the user."
+  }
+}
