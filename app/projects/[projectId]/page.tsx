@@ -13,6 +13,7 @@ import { getDatabase } from "@/lib/db";
 import { resolveProjectAccess } from "@/lib/collaboration/permissions";
 import { ProjectWorkspace, type PersistedFigmaPluginAudit } from "@/components/project-workspace";
 import { ApplicationState } from "@/components/application-state";
+import { hydrateProjectPersistedAudit } from "@/lib/projects/audit-hydration";
 
 export const instant = false;
 
@@ -84,46 +85,34 @@ export default async function ProjectPage({
 
   let initialPersistedAudit: PersistedFigmaPluginAudit | undefined;
   if (query.demo !== "1" && !query.source && session?.user && !session.user.isGuest) {
-    try {
-      const db = getDatabase();
-      await db.init();
-      const [audits, designInputs] = await Promise.all([
-        db.audits.findByProjectId(projectId),
-        db.designInputs.findByProjectId(projectId),
-      ]);
-      const requestedAudit = query.auditId
-        ? audits.find((entry) => entry.id === query.auditId)
-        : undefined;
-      const latestAudit =
-        requestedAudit ??
-        (audits.length > 0 ? audits[audits.length - 1] : undefined);
-
-      if (latestAudit) {
-        const matchedInput =
-          designInputs.find((inp) => latestAudit.inputIds.includes(inp.id)) ??
-          designInputs[designInputs.length - 1];
-        if (
-          matchedInput?.figma?.source === "figma-plugin" &&
-          matchedInput.figma.figmaFrame
-        ) {
-          const persistedIssues = await db.audits.findIssuesByAuditId(latestAudit.id);
-          initialPersistedAudit = {
-            auditId: latestAudit.id,
-            inputId: matchedInput.id,
-            sourceLabel: matchedInput.figma.rootNodeName
-              ? `Figma · ${matchedInput.figma.rootNodeName}`
-              : "Figma Plugin Frame",
-            figmaFrame: matchedInput.figma.figmaFrame,
-            ...(matchedInput.figma.imageDataUrl
-              ? { imageDataUrl: matchedInput.figma.imageDataUrl }
-              : {}),
-            issues: persistedIssues,
-            score: latestAudit.score,
-          };
-        }
-      }
-    } catch {
-      // Non-fatal hydration fallback: allow normal project workspace input view
+    const db = getDatabase();
+    const hydration = await hydrateProjectPersistedAudit(db, {
+      projectId,
+      requestedAuditId: query.auditId,
+    });
+    if (hydration.status === "error") {
+      return (
+        <AppShell currentPage="Projects" requireAuth>
+          <main className="workspace-content">
+            <ApplicationState
+              tone="error"
+              title="Could not load this audit"
+              description={hydration.message}
+              action={
+                <Link
+                  className="button button-primary"
+                  href={`/projects/${encodeURIComponent(projectId)}`}
+                >
+                  Open project workspace
+                </Link>
+              }
+            />
+          </main>
+        </AppShell>
+      );
+    }
+    if (hydration.status === "hydrated") {
+      initialPersistedAudit = hydration.audit;
     }
   }
 

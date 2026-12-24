@@ -215,10 +215,30 @@ test("createBetaErrorRecovery turns raw errors into calm actionable messages wit
   assert.equal(blockedRec.message, "HTTP 403 Forbidden Cloudflare access denied");
   assert.equal(blockedRec.canChangeUrl, true);
 
-  const screenshotRec = createBetaErrorRecovery("Failed to decode image buffer", "screenshot");
+  const screenshotRec = createBetaErrorRecovery(
+    "Error: Failed to decode image buffer\n    at decodePng (image.ts:12)",
+    "screenshot",
+  );
   assert.equal(screenshotRec.title, "Could not process this screenshot");
+  assert.equal(screenshotRec.message, "Failed to decode image buffer");
+  assert.equal(screenshotRec.suggestions[0], "Use a valid PNG, JPG, or WebP image under 8 MB.");
   assert.equal(screenshotRec.canRetry, true);
   assert.equal(screenshotRec.canChangeUrl, false);
+
+  const screenshotSecretRec = createBetaErrorRecovery(
+    "bearer super-secret-token-value",
+    "screenshot",
+  );
+  assert.equal(
+    screenshotSecretRec.message,
+    "Something went wrong while preparing your screenshot for audit.",
+  );
+
+  const screenshotEmptyRec = createBetaErrorRecovery("", "screenshot");
+  assert.equal(
+    screenshotEmptyRec.message,
+    "Something went wrong while preparing your screenshot for audit.",
+  );
 
   const figmaRec = createBetaErrorRecovery("Invalid node", "figma");
   assert.equal(figmaRec.title, "Could not load this Figma frame");

@@ -149,6 +149,20 @@ export function buildSafeDiagnosticContext(input: {
   return ctx;
 }
 
+function sanitizeRecoveryMessage(raw: string): string {
+  const firstLine = raw.split(/\r?\n/, 1)[0]?.trim() ?? "";
+  const hasSecretPattern =
+    /figd_|bearer\s+|token=|api_key=|password=|postgres(?:ql)?:\/\//i.test(firstLine);
+  if (!firstLine || hasSecretPattern) {
+    return "";
+  }
+  return firstLine
+    .replace(/^Error:\s*/i, "")
+    .replace(/(?:[A-Za-z]:\\[^\s:)]+)/g, "[path]")
+    .trim()
+    .slice(0, 220);
+}
+
 /**
  * Converts low-level capture/audit errors into understandable Early Access recovery
  * messages without stack traces.
@@ -161,16 +175,7 @@ export function createBetaErrorRecovery(
   const lower = raw.toLowerCase();
 
   if (sourceKind === "website") {
-    const firstLine = raw.split(/\r?\n/, 1)[0]?.trim() ?? "";
-    const hasSecretPattern = /figd_|bearer\s+|token=|api_key=|password=/i.test(firstLine);
-    const safeBackendMessage =
-      firstLine && !hasSecretPattern
-        ? firstLine
-            .replace(/^Error:\s*/i, "")
-            .replace(/(?:[A-Za-z]:\\[^\s:)]+)/g, "[path]")
-            .trim()
-            .slice(0, 220)
-        : "";
+    const safeBackendMessage = sanitizeRecoveryMessage(raw);
 
     if (
       lower.includes("403") ||
@@ -236,11 +241,14 @@ export function createBetaErrorRecovery(
   }
 
   if (sourceKind === "screenshot") {
+    const safeBackendMessage = sanitizeRecoveryMessage(raw);
     return {
       title: "Could not process this screenshot",
-      message: "Something went wrong while preparing your screenshot for audit.",
+      message:
+        safeBackendMessage ||
+        "Something went wrong while preparing your screenshot for audit.",
       suggestions: [
-        "Use a valid PNG, JPG, or WebP image under 10 MB.",
+        "Use a valid PNG, JPG, or WebP image under 8 MB.",
         "Try uploading the image again or choose a clearer screenshot.",
       ],
       canRetry: true,
@@ -249,12 +257,9 @@ export function createBetaErrorRecovery(
   }
 
   if (sourceKind === "figma") {
-    const firstLine = raw.split(/\r?\n/, 1)[0]?.trim() ?? "";
-    const hasSecretPattern = /figd_|bearer\s+|token=|api_key=/i.test(firstLine);
     const safeBackendMessage =
-      firstLine && !hasSecretPattern
-        ? firstLine.slice(0, 220)
-        : "Something went wrong while connecting or reading the Figma selection.";
+      sanitizeRecoveryMessage(raw) ||
+      "Something went wrong while connecting or reading the Figma selection.";
 
     return {
       title: "Could not load this Figma frame",
