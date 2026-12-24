@@ -609,6 +609,42 @@
           }
         }
 
+        function sanitizeBackendErrorMessage(raw) {
+          var text = typeof raw === "string" ? raw.split(/\r?\n/, 1)[0].trim() : "";
+          if (!text) return "";
+          if (/figd_|bearer\s+|token=|api_key=|password=|postgres(?:ql)?:\/\//i.test(text)) {
+            return "";
+          }
+          return text.slice(0, 240);
+        }
+
+        function validatePluginTokenStructure(rawToken) {
+          var token = String(rawToken || "").trim();
+          if (!token || token.length > 2048) {
+            return { ok: false, reason: "Paste the full Gocara Plugin Token generated from Gocara → Use Gocara Figma Plugin." };
+          }
+          var parts = token.split(".");
+          if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+            return { ok: false, reason: "This token is incomplete or malformed. Copy the full token again from Gocara and click Connect." };
+          }
+          var hints = parsePluginTokenHints(token);
+          if (typeof hints.exp !== "number" || !isFinite(hints.exp) || hints.exp <= 0) {
+            return { ok: false, reason: "Could not read token expiration metadata. Copy a fresh token from Gocara and click Connect." };
+          }
+          return { ok: true, token: token, hints: hints };
+        }
+
+        function isTokenExpiryOrCredential401(data) {
+          var errText = data && typeof data.error === "string" ? data.error : "";
+          var code = data && typeof data.code === "string" ? data.code : "";
+          if (code === "expired_handoff") return true;
+          if (!errText) return false;
+          return (
+            /invalid,\s*expired,\s*or\s*wrong-environment/i.test(errText) ||
+            /authentication required/i.test(errText)
+          );
+        }
+
         function handleExpiredTokenUi() {
           var envUrl = normalizeBaseUrl(state.apiBaseUrl);
           delete state.tokensByEnv[envUrl];
@@ -625,6 +661,19 @@
             "error",
             "Your Gocara connection has expired.",
             "Paste a fresh Gocara Plugin Token from " + getEnvironmentLabel(envUrl) + " above and click Reconnect to continue.",
+          );
+        }
+
+        function handleHttp401Response(data, headlineFallback) {
+          if (isTokenExpiryOrCredential401(data)) {
+            handleExpiredTokenUi();
+            return;
+          }
+          var safeMessage = sanitizeBackendErrorMessage(data && data.error);
+          setWorkflowStatus(
+            "error",
+            headlineFallback || "Authorization failed (HTTP 401)",
+            safeMessage || "Gocara rejected the request (HTTP 401). Please verify your Gocara account and try again.",
           );
         }
 
@@ -707,8 +756,8 @@
         }
 
         function connectWithInputToken() {
-          var token = pluginTokenInput.value.trim();
-          if (!token) {
+          var rawInput = pluginTokenInput.value.trim();
+          if (!rawInput) {
             settingsPanel.classList.remove("hidden");
             tokenConnectFields.classList.remove("hidden");
             setWorkflowStatus(
@@ -719,8 +768,17 @@
             return false;
           }
 
-          var hints = parsePluginTokenHints(token);
-          if (typeof hints.exp === "number" && hints.exp <= Date.now()) {
+          var check = validatePluginTokenStructure(rawInput);
+          if (!check.ok) {
+            state.connectionExpired = false;
+            updateConnectionUi({ expandWhenDisconnected: true });
+            setWorkflowStatus("error", "Invalid Gocara Plugin Token", check.reason);
+            return false;
+          }
+
+          var token = check.token;
+          var hints = check.hints;
+          if (hints.exp <= Date.now()) {
             state.connectionExpired = true;
             updateConnectionUi({ expandWhenDisconnected: true });
             setWorkflowStatus(
@@ -917,7 +975,7 @@
             });
 
             if (response.status === 401) {
-              handleExpiredTokenUi();
+              handleHttp401Response(data, "Authorization failed (HTTP 401)");
               return;
             }
 
@@ -1015,6 +1073,21 @@
         });
         targetProjectIdInput.addEventListener("change", persistSettings);
 
+        pluginTokenInput.addEventListener("input", function () {
+          if (state.connectionExpired || state.workflowStatus === "error") {
+            state.connectionExpired = false;
+            updateConnectionUi({ editingToken: true, expandWhenDisconnected: true });
+            var hasValue = Boolean(pluginTokenInput.value.trim());
+            setWorkflowStatus(
+              "ready",
+              hasValue ? "Ready to connect" : "Not connected",
+              hasValue
+                ? "Click Connect to save your Gocara Plugin Token."
+                : "Paste a Gocara Plugin Token above and click Connect.",
+            );
+          }
+        });
+
         pluginTokenInput.addEventListener("keydown", function (event) {
           if (event.key === "Enter") {
             event.preventDefault();
@@ -1064,13 +1137,13 @@
                 auditId: state.lastAuditResult.auditId,
               }),
             });
-            if (resp.status === 401) {
-              handleExpiredTokenUi();
-              return;
-            }
             var body = await resp.json().catch(function () {
               return null;
             });
+            if (resp.status === 401) {
+              handleHttp401Response(body, "Unable to open Gocara audit (HTTP 401)");
+              return;
+            }
             var targetUrl =
               resp.ok && body && body.ok && body.handoffUrl && isSameEnvironmentUrl(body.handoffUrl, activeEnv)
                 ? body.handoffUrl
