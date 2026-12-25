@@ -1,22 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { CreateProjectDialog } from "@/components/create-project-dialog";
+import { DesignToCodeDialog } from "@/components/design-to-code-dialog";
 import { ProjectCard } from "@/components/project-card";
-import { EarlyAccessOnboarding } from "@/components/beta/early-access-onboarding";
 import { ArrowRightIcon, PlusIcon } from "@/components/ui/icons";
-import { useSession } from "@/lib/auth/client";
 import type { Project } from "@/lib/domain";
+import { UX_AUDIT_EXPORT_FORMAT_OPTIONS } from "@/lib/workspace/ux-audit-export";
 
 export function Dashboard() {
-  const router = useRouter();
-  const { user } = useSession();
   const [projects, setProjects] = useState<Project[]>([]);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [isDesignToCodeOpen, setIsDesignToCodeOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,12 +99,14 @@ export function Dashboard() {
           <div>
             <p className="eyebrow">Workspace</p>
             <h1>Your workspace</h1>
-            <p className="page-description">Keep the experiences you want to improve in one focused workspace</p>
+            <p className="page-description">Choose a workflow to inspect a screen or convert a design directly to code</p>
           </div>
-          <button className="button button-primary" type="button" onClick={() => setIsCreating(true)}>
-            <PlusIcon size={16} />
-            <span>New project</span>
-          </button>
+          {projects.length > 0 && (
+            <button className="button button-primary" type="button" onClick={() => setIsCreating(true)}>
+              <PlusIcon size={16} />
+              <span>New project</span>
+            </button>
+          )}
         </header>
 
         <section className="dashboard-stats" aria-label="Workspace summary">
@@ -127,11 +127,146 @@ export function Dashboard() {
           </div>
         </section>
 
-        <EarlyAccessOnboarding
-          userId={user?.id}
-          onCreateProject={() => setIsCreating(true)}
-          onOpenDemo={() => router.push("/projects/northstar?demo=1")}
-        />
+        {/* Two Equal-Width Workflow Cards above Recent projects */}
+        <section
+          aria-label="Choose Design Audit or Design to Code"
+          data-testid="dashboard-workflow-hub"
+          className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch"
+          style={{ marginBottom: "32px" }}
+        >
+          <div
+            data-testid="workflow-card-audit"
+            style={{
+              background: "#FDFCF9",
+              border: "1px solid #E5E2D9",
+              borderRadius: "16px",
+              padding: "24px",
+              height: "100%",
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "space-between",
+              gap: "24px",
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+                <h2 style={{ margin: 0, fontSize: "19px", fontWeight: 700, color: "#0F172A", letterSpacing: "-0.01em" }}>
+                  Design Audit
+                </h2>
+                <span
+                  style={{
+                    fontSize: "11.5px",
+                    fontWeight: 600,
+                    padding: "4px 10px",
+                    borderRadius: "999px",
+                    background: "#B4F056",
+                    color: "#0F172A",
+                  }}
+                >
+                  Clone &amp; Fix Ready
+                </span>
+              </div>
+              <p style={{ margin: 0, fontSize: "14px", lineHeight: 1.6, color: "#475569" }}>
+                Upload a screenshot, paste a website URL, or connect a Figma frame to uncover real UI/UX issues, compare Before/After scores, and push non-destructive fixes back to Figma.
+              </p>
+            </div>
+            <div>
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => setIsCreating(true)}
+                data-testid="dashboard-start-audit-btn"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  background: "#0F172A",
+                  color: "#FFFFFF",
+                }}
+              >
+                <span>Start Design Audit</span>
+                <ArrowRightIcon size={14} />
+              </button>
+            </div>
+          </div>
+
+          <div
+            data-testid="workflow-card-code"
+            style={{
+              background: "#FDFCF9",
+              border: "1px solid #E5E2D9",
+              borderRadius: "16px",
+              padding: "24px",
+              height: "100%",
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "space-between",
+              gap: "24px",
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+                <h2 style={{ margin: 0, fontSize: "19px", fontWeight: 700, color: "#0F172A", letterSpacing: "-0.01em" }}>
+                  Design to Code
+                </h2>
+                <span
+                  style={{
+                    fontSize: "11.5px",
+                    fontWeight: 600,
+                    padding: "4px 10px",
+                    borderRadius: "999px",
+                    background: "#F9F8F4",
+                    border: "1px solid #E5E2D9",
+                    color: "#334155",
+                  }}
+                >
+                  Direct Conversion
+                </span>
+              </div>
+              <p style={{ margin: 0, fontSize: "14px", lineHeight: 1.6, color: "#475569" }}>
+                Upload a screen or design screenshot and turn it into clean, production-ready code without running a full UX audit first.
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", paddingTop: "4px" }}>
+                {UX_AUDIT_EXPORT_FORMAT_OPTIONS.map((fmt) => (
+                  <span
+                    key={fmt.id}
+                    style={{
+                      fontSize: "12px",
+                      fontWeight: 500,
+                      padding: "4px 10px",
+                      borderRadius: "8px",
+                      background: "#F9F8F4",
+                      border: "1px solid #E5E2D9",
+                      color: "#0F172A",
+                    }}
+                  >
+                    {fmt.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div>
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setIsDesignToCodeOpen(true)}
+                data-testid="dashboard-code-engine-btn"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  background: "#FFFFFF",
+                  border: "1.5px solid #0F172A",
+                  color: "#0F172A",
+                  fontWeight: 600,
+                }}
+              >
+                <span>Convert Design to Code</span>
+                <ArrowRightIcon size={14} />
+              </button>
+            </div>
+          </div>
+        </section>
 
         <section className="projects-section" aria-labelledby="projects-heading">
           <div className="section-header">
@@ -149,17 +284,8 @@ export function Dashboard() {
             <div className="beta-empty-workspace" data-testid="dashboard-empty-state">
               <div className="beta-empty-primary">
                 <span className="eyebrow">First project</span>
-                <h3>No projects yet</h3>
-                <p>Start with a screenshot, website URL, or Figma frame</p>
-                <button
-                  type="button"
-                  className="button button-primary"
-                  data-testid="empty-new-project-btn"
-                  onClick={() => setIsCreating(true)}
-                >
-                  <PlusIcon size={16} />
-                  <span>New project</span>
-                </button>
+                <h3>No saved projects yet</h3>
+                <p>Choose Design Audit or Design to Code above, or explore the sample workspace beside this card.</p>
               </div>
               <div className="beta-demo-callout" data-testid="demo-project-card">
                 <div className="beta-demo-callout-head">
@@ -191,20 +317,13 @@ export function Dashboard() {
                   onDelete={handleDelete}
                 />
               ))}
-              <button className="new-project-card" type="button" onClick={() => setIsCreating(true)}>
-                <span className="new-project-icon" aria-hidden="true">
-                  <PlusIcon size={18} />
-                </span>
-                <strong>New project</strong>
-                <span>Start with a screenshot, website URL, or Figma frame</span>
-              </button>
               <Link
                 href="/projects/northstar?demo=1"
                 className="new-project-card beta-demo-card-link"
                 data-testid="open-demo-project-btn"
               >
                 <span className="beta-demo-badge">Demo Project</span>
-                <strong>Explore Sample Project</strong>
+                <strong>Northstar Studio (Sample)</strong>
                 <span>Isolated interactive sandbox that does not affect real projects</span>
               </Link>
             </div>
@@ -216,6 +335,11 @@ export function Dashboard() {
         isOpen={isCreating}
         onClose={() => setIsCreating(false)}
         onCreate={(project) => setProjects((current) => [project, ...current])}
+      />
+
+      <DesignToCodeDialog
+        isOpen={isDesignToCodeOpen}
+        onClose={() => setIsDesignToCodeOpen(false)}
       />
     </AppShell>
   );
